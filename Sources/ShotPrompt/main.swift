@@ -172,6 +172,16 @@ class FirstMouseButton: NSButton {
     }
 }
 
+// A copy button on a code block or quote: it carries the text it copies.
+final class CopyButton: FirstMouseButton {
+    var text = ""
+}
+
+// The reply's document view: its blocks stack down from the top.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 // NSTextView has no placeholder of its own.
 final class PromptTextView: NSTextView {
     var placeholder = ""
@@ -1516,6 +1526,8 @@ final class Controller: NSObject, NSTextViewDelegate {
             let m = fitMirror(replyContent: replyScroll?.documentView?.frame.height ?? 0, promptHeight: fit.height,
                               chips: chipsHeight, visibleHeight: (p.screen ?? NSScreen.main!).visibleFrame.height)
             height = m.panelHeight
+            replyScroll?.frame = NSRect(x: 12, y: m.replyY, width: PanelMetrics.width - 24, height: m.replyHeight)
+            replyScroll?.hasVerticalScroller = m.scrolls
         }
         if panelTarget != height {
             panelTarget = height
@@ -1662,6 +1674,51 @@ final class Controller: NSObject, NSTextViewDelegate {
         content.addSubview(label)
         sentLabel = label; closeButton = close
 
+        // The reply, between the header and the follow-up box. fitPrompt places it.
+        let rs = NSScrollView(frame: NSRect(x: 12, y: PanelMetrics.bottom, width: PanelMetrics.width - 24,
+                                            height: MirrorMetrics.minReply))
+        rs.drawsBackground = false
+        rs.borderType = .noBorder
+        rs.automaticallyAdjustsContentInsets = false
+        rs.verticalScroller = ThinScroller()
+        rs.hasVerticalScroller = false
+        rs.autohidesScrollers = true
+        rs.autoresizingMask = []
+        let doc = FlippedView(frame: NSRect(x: 0, y: 0, width: rs.contentSize.width, height: 0))
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: doc.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+        ])
+        rs.documentView = doc
+        content.addSubview(rs)
+        let copy = FirstMouseButton(title: "Copy", target: self, action: #selector(copyReply(_:)))
+        copy.bezelStyle = .inline
+        copy.controlSize = .small
+        copy.font = .systemFont(ofSize: 11)
+        copy.toolTip = "Copy the reply's markdown"
+        copy.sizeToFit()
+        copy.frame.origin = NSPoint(x: PanelMetrics.width - 12 - copy.frame.width, y: 10)
+        copy.isHidden = true
+        content.addSubview(copy)
+        let open = FirstMouseButton(title: "", target: self, action: #selector(openInT3))
+        open.isBordered = false
+        open.attributedTitle = NSAttributedString(string: "Open in T3", attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.linkColor,
+        ])
+        open.toolTip = "Open this thread in T3 Code"
+        open.sizeToFit()
+        open.frame.origin = NSPoint(x: copy.frame.minX - 8 - open.frame.width, y: 10)
+        open.isHidden = true
+        content.addSubview(open)
+        replyScroll = rs; replyStack = stack; copyButton = copy; openButton = open
+
         f.string = ""
         f.placeholder = "Type a follow-up"
         f.isEditable = true
@@ -1727,7 +1784,206 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     private func showReply(_ view: ReplyView) {
-        status?.stringValue = view.status
+        guard let m = mirror, let rs = replyScroll, let stack = replyStack, let doc = rs.documentView else { return }
+        let stick = followsBottom(visibleMaxY: rs.contentView.bounds.maxY, documentHeight: doc.frame.height)
+        let blocks = mirrorBlocks(m.turns + [MirrorTurn(prompt: m.typed, markdown: view.markdown)])
+        let from = firstChange(shownBlocks, blocks)
+        for v in stack.arrangedSubviews.dropFirst(from) {
+            stack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        for block in blocks[from...] {
+            let v = blockView(block)
+            stack.addArrangedSubview(v)
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        shownBlocks = blocks
+        stack.layoutSubtreeIfNeeded()
+        doc.frame = NSRect(x: 0, y: 0, width: rs.contentSize.width, height: stack.fittingSize.height)
+        applyStatus(view)
+        fitPrompt()
+        if stick {
+            rs.contentView.scroll(to: NSPoint(x: 0, y: max(doc.frame.height - rs.contentView.bounds.height, 0)))
+            rs.reflectScrolledClipView(rs.contentView)
+        }
+    }
+
+    // The status line, its colour and the buttons beside it, for the reply's view.
+    private func applyStatus(_ view: ReplyView) {
+        guard let m = mirror, let s = status, let content = s.superview else { return }
+        let chrome = replyChrome(view: view, hasURL: m.url != nil)
+        openButton?.isHidden = !chrome.showsOpen
+        copyButton?.isHidden = !chrome.showsCopy
+        if !statusHeld(sending: followUpSending, failed: followUpFailed, typedSinceFailure: typedSinceFailure) {
+            s.stringValue = view.status
+            s.toolTip = nil
+            switch chrome.tone {
+            case .attention: s.textColor = .systemOrange
+            case .error: s.textColor = .systemRed
+            case .normal: s.textColor = .secondaryLabelColor
+            }
+        }
+        // The buttons come and go, so the width is set each time.
+        let right: CGFloat
+        if let b = openButton, !b.isHidden { right = b.frame.minX - 8 }
+        else if let b = copyButton, !b.isHidden { right = b.frame.minX - 8 }
+        else { right = content.bounds.width - 12 }
+        s.frame.size.width = max(right - s.frame.minX, 0)
+    }
+
+    // The width a reply label wraps at, after what its box takes on the sides.
+    private func replyWidth(less indent: CGFloat) -> CGFloat {
+        (replyScroll?.contentSize.width ?? PanelMetrics.width - 24) - indent
+    }
+
+    private func wrappingLabel(_ text: NSAttributedString, indent: CGFloat) -> NSTextField {
+        let l = NSTextField(labelWithAttributedString: text)
+        l.isSelectable = false
+        l.lineBreakMode = .byWordWrapping
+        l.maximumNumberOfLines = 0
+        l.cell?.wraps = true
+        l.preferredMaxLayoutWidth = replyWidth(less: indent)
+        l.setContentCompressionResistancePriority(.required, for: .vertical)
+        return l
+    }
+
+    // Bold, italic and code from the inline markdown; a link comes as "text (url)".
+    private func inlineText(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSMutableAttributedString {
+        let out = NSMutableAttributedString()
+        for span in inlineSpans(text) {
+            var f = font
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+            if span.code {
+                f = .monospacedSystemFont(ofSize: 12, weight: .regular)
+                attrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.08)
+            }
+            if span.bold { f = NSFontManager.shared.convert(f, toHaveTrait: .boldFontMask) }
+            if span.italic { f = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask) }
+            attrs[.font] = f
+            out.append(NSAttributedString(string: span.text, attributes: attrs))
+        }
+        return out
+    }
+
+    // A box with a copy button at its top right, for a code block or a quote.
+    private func copyBox(_ label: NSTextField, copy text: String, leading: CGFloat, fill: NSColor?,
+                         bar: Bool) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        if let fill {
+            box.effectiveAppearance.performAsCurrentDrawingAppearance { box.layer?.backgroundColor = fill.cgColor }
+            box.layer?.cornerRadius = 6
+        }
+        let b = CopyButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")!,
+                           target: self, action: #selector(copyBlock(_:)))
+        b.text = text
+        b.isBordered = false
+        b.contentTintColor = .secondaryLabelColor
+        b.toolTip = "Copy"
+        for v in [label, b] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(v)
+        }
+        var constraints = [
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: leading),
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 6),
+            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: b.leadingAnchor, constant: -4),
+            b.topAnchor.constraint(equalTo: box.topAnchor, constant: 4),
+            b.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -4),
+            b.widthAnchor.constraint(equalToConstant: 18),
+            b.heightAnchor.constraint(equalToConstant: 18),
+        ]
+        if bar {
+            let line = NSBox()
+            line.boxType = .custom
+            line.borderWidth = 0
+            line.fillColor = .tertiaryLabelColor
+            line.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(line)
+            constraints += [
+                line.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                line.topAnchor.constraint(equalTo: box.topAnchor, constant: 2),
+                line.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
+                line.widthAnchor.constraint(equalToConstant: 3),
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
+        return box
+    }
+
+    // One view per markdown block. No label is selectable: a click on the
+    // reply leaves the follow-up box as the first responder.
+    private func blockView(_ block: MarkdownBlock) -> NSView {
+        let body = NSFont.systemFont(ofSize: 13)
+        switch block {
+        case .paragraph(let text):
+            return wrappingLabel(inlineText(text, font: body), indent: 0)
+        case .heading(let level, let text):
+            let font = NSFont.systemFont(ofSize: level <= 2 ? 14 : 13, weight: .semibold)
+            return wrappingLabel(inlineText(text, font: font), indent: 0)
+        case .listItem(let marker, let depth, let text):
+            let indent = CGFloat(depth) * 14
+            let para = NSMutableParagraphStyle()
+            para.firstLineHeadIndent = indent
+            para.headIndent = indent + 16
+            para.tabStops = [NSTextTab(textAlignment: .left, location: indent + 16)]
+            let line = NSMutableAttributedString(string: marker + "\t", attributes: [
+                .font: body, .foregroundColor: NSColor.labelColor,
+            ])
+            line.append(inlineText(text, font: body))
+            line.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: line.length))
+            return wrappingLabel(line, indent: 0)
+        case .code(_, let text):
+            let label = wrappingLabel(NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.labelColor,
+            ]), indent: 8 + 4 + 18 + 4)
+            return copyBox(label, copy: copyText(block) ?? text, leading: 8,
+                           fill: NSColor.labelColor.withAlphaComponent(0.08), bar: false)
+        case .quote(let text):
+            let label = wrappingLabel(inlineText(text, font: body, color: .secondaryLabelColor), indent: 3 + 8 + 4 + 18 + 4)
+            return copyBox(label, copy: copyText(block) ?? text, leading: 11, fill: nil, bar: true)
+        case .prompt(let text):
+            let rule = NSBox()
+            rule.boxType = .separator
+            let label = wrappingLabel(NSAttributedString(string: "You: " + text, attributes: [
+                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+            ]), indent: 0)
+            let v = NSStackView(views: [rule, label])
+            v.orientation = .vertical
+            v.alignment = .leading
+            v.spacing = 6
+            rule.widthAnchor.constraint(equalTo: v.widthAnchor).isActive = true
+            return v
+        }
+    }
+
+    @objc private func copyBlock(_ sender: CopyButton) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(sender.text, forType: .string)
+        sender.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in
+            sender?.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")
+        }
+    }
+
+    // `Copy`: the latest reply's markdown source.
+    @objc private func copyReply(_ sender: NSButton) {
+        guard let text = mirrorView?.markdown else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        sender.title = "Copied"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in sender?.title = "Copy" }
+    }
+
+    // `Open in T3`: the thread's link, in the T3 app when it is installed.
+    @objc private func openInT3() {
+        guard let url = mirror?.url else { return }
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) {
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     // "✓ Added to <thread>" across the status row for a moment, while the

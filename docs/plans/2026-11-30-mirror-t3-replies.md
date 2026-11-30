@@ -334,8 +334,8 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 
 ### Task 2.3: Show the reply: markdown, growth, scrolling, copy, Open in T3 (decisions 3, 8 and the defaults)
 **Files:** Modify: `Sources/ShotPrompt/main.swift`
-- [ ] Views, built in `startMirror` on the first turn (their properties and their reset in `dismiss()` are in Task 2.2): `replyScroll` (an `NSScrollView` with `ThinScroller`, no background, `x = 12`, width `PanelMetrics.width - 24`), its document view (a flipped container) holding `replyStack` (a vertical `NSStackView`, spacing 8, leading alignment, pinned to the container's top, leading and trailing edges, so its width is the scroll view's content width), `copyButton` (`FirstMouseButton` titled `Copy`, at the right end of the status row where the chip was) and `openButton` (`FirstMouseButton` titled `Open in T3`, link-coloured, left of `copyButton`).
-- [ ] `func blockView(_ block: MarkdownBlock) -> NSView`, one small view per block:
+- [x] Views, built in `startMirror` on the first turn (their properties and their reset in `dismiss()` are in Task 2.2): `replyScroll` (an `NSScrollView` with `ThinScroller`, no background, `x = 12`, width `PanelMetrics.width - 24`), its document view (a flipped container) holding `replyStack` (a vertical `NSStackView`, spacing 8, leading alignment, pinned to the container's top, leading and trailing edges, so its width is the scroll view's content width), `copyButton` (`FirstMouseButton` titled `Copy`, at the right end of the status row where the chip was) and `openButton` (`FirstMouseButton` titled `Open in T3`, link-coloured, left of `copyButton`).
+- [x] `func blockView(_ block: MarkdownBlock) -> NSView`, one small view per block:
   - No reply label is selectable: a click anywhere on the reply must leave the follow-up box as the first responder (decision 10), and the copy buttons cover copying.
   - Every wrapping label gets `preferredMaxLayoutWidth = replyScroll.contentSize.width - indent`, where `indent` is what its box takes on the sides (0 for a paragraph, a heading and a list item; the padding and the copy button's column for a code box; the bar and its gap for a quote). Without it a wrapping label reports a one-line height and the reply's height comes out wrong.
   - Paragraph, heading, list item: a wrapping label whose attributed text comes from `inlineSpans(text)`: 13 pt system; bold and italic through font traits; `code` spans in 12 pt monospaced on a faint background; a link arrives from Core already as `text (url)` and is drawn as plain text. Heading: 14 pt semibold for levels 1 and 2, 13 pt semibold below. List item: `"<marker>\t"` in front, with a paragraph style whose `firstLineHeadIndent` is `depth * 14` and `headIndent` is `depth * 14 + 16`.
@@ -343,7 +343,7 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
   - Quote: a 3 pt bar on the left, the text in `secondaryLabelColor`, and the same copy button at the top right.
   - Prompt: a hairline, then `You: <text>` in 11 pt `secondaryLabelColor`.
   - A copy button carries its text (`copyText(block)`) in a small `FirstMouseButton` subclass property; its action puts that string on `NSPasteboard.general` and shows a checkmark for a second.
-- [ ] `showReply(_ view: ReplyView)`:
+- [x] `showReply(_ view: ReplyView)`:
   - `let stick = followsBottom(visibleMaxY: replyScroll.contentView.bounds.maxY, documentHeight: replyScroll.documentView!.frame.height)`, read before anything changes.
   - `let blocks = mirrorBlocks(mirror.turns + [MirrorTurn(prompt: mirror.typed, markdown: view.markdown)])`; `let from = firstChange(shownBlocks, blocks)`; remove the arranged subviews from index `from` on and append `blockView` for `blocks[from...]`; `shownBlocks = blocks`. Unchanged blocks keep their views.
   - After the subviews changed: `replyStack.layoutSubtreeIfNeeded()`, then set the document container's frame to the content width by `replyStack.fittingSize.height`. That frame height is the one document height everywhere: for `followsBottom` above and for `fitMirror` in `fitPrompt()`.
@@ -351,10 +351,10 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
   - Status text: `view.status`, unless `statusHeld(sending: followUpSending, failed: followUpFailed, typedSinceFailure: typedSinceFailure)` (always false until Task 2.4 sets the flags).
   - Status width, set again on every `showReply` because the buttons come and go: `status.frame.size.width = openButton.frame.minX - status.frame.minX - 8` while `openButton` shows; with it hidden, the same from `copyButton.frame.minX`; with both hidden, from the row's right edge (content width − 12).
   - `fitPrompt()`, then scroll the reply to its end when `stick`.
-- [ ] `fitPrompt()`: the `MirrorFit` that Task 2.2 already takes now also places the reply: `replyScroll.frame` = (12, `m.replyY`, width − 24, `m.replyHeight`) and `replyScroll.hasVerticalScroller = m.scrolls`. Its `replyContent` is the document container's frame height that `showReply` just set.
-- [ ] `copyButton` action: the latest reply's markdown source (`mirrorView?.markdown`) goes on the pasteboard; the title reads `Copied` for a second.
-- [ ] `openButton` action: open `mirror.url` with the T3 app when it is installed (`NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID)`, then `NSWorkspace.shared.open([url], withApplicationAt:configuration:)`; T3 registers as a viewer for `http` links), else `NSWorkspace.shared.open(url)`.
-- [ ] Verify: `swift build -c release --product ShotPrompt` → `Build complete!`. Live (fixture), one screenshot per check, cropped to the panel, and looked at:
+- [x] `fitPrompt()`: the `MirrorFit` that Task 2.2 already takes now also places the reply: `replyScroll.frame` = (12, `m.replyY`, width − 24, `m.replyHeight`) and `replyScroll.hasVerticalScroller = m.scrolls`. Its `replyContent` is the document container's frame height that `showReply` just set.
+- [x] `copyButton` action: the latest reply's markdown source (`mirrorView?.markdown`) goes on the pasteboard; the title reads `Copied` for a second.
+- [x] `openButton` action: open `mirror.url` with the T3 app when it is installed (`NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID)`, then `NSWorkspace.shared.open([url], withApplicationAt:configuration:)`; T3 registers as a viewer for `http` links), else `NSWorkspace.shared.open(url)`.
+- [x] Verify: `swift build -c release --product ShotPrompt` → `Build complete!`. Live (fixture), one screenshot per check, cropped to the panel, and looked at:
   1. Default feed: the first text block shows bold, italic, inline code, the link as `link (https://example.com)` and a three-item list, each wrapped line fully visible (no label cut to one line); the second adds a grey code box and a barred quote, each with a copy button; the panel grows downward from its top edge with each block; the status ends on `done · 3 tools`.
   2. Click the code block's copy button: `pbpaste` prints the code as written; the quote's button gives the quote's two lines without `>`; `Copy` gives the whole reply's markdown source (both text blocks, a blank line between). After the three clicks, three typed letters land in `draft.txt` (undo them): the clicks did not take the keys.
   3. `FEED_MODE=long`: the panel stops growing at the cap and the reply scrolls, staying on the newest text. Scroll up with the wheel (post a scroll-wheel `CGEvent` at the panel, or hand it to Codex computer use with the laptop-display rectangle): the view stays where it is while rows keep arriving; scroll back to the end and it follows again.
@@ -363,7 +363,7 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
   6. `FEED_MODE=fail`: red `T3 failed: Usage limit reached` with `Open in T3`.
   7. Near the bottom of the screen (drop the capture low on the display): the panel moves up instead of leaving the screen.
   8. With a finished reply and TextEdit in front, click in the middle of the reply text and type three letters: they land in the follow-up box, not in TextEdit and not nowhere.
-- [ ] Commit: `Show the T3 reply under the prompt with markdown and copy buttons`
+- [x] Commit: `Show the T3 reply under the prompt with markdown and copy buttons`
 
 ### Task 2.4: Follow-ups and captures that join the open reply (decisions 4, 9, 10)
 **Files:** Modify: `Sources/ShotPrompt/main.swift`
@@ -495,7 +495,7 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 | Task 2.1: the scratch folder `$S` is `<session scratchpad>/mirror`; `fake-dispatch` passes the run ordinal to `feed.sh` as a fourth argument, runs its `sqlite3` writes with `.timeout 3000` and exits 1 when one fails; `make-fixture.sh` leaves an existing `draft.txt` alone (TextEdit keeps it open) | A locked fixture would otherwise print the URL with no rows written and look like an app bug; rewriting the open file under TextEdit would disturb the stock app |
 | Task 2.2: `FirstMouseButton` is a non-final class that sets `refusesFirstResponder` in its initializers | Task 2.3's copy buttons subclass it to carry their text |
 | Task 2.2 live checks: the fixture target was `+ blog`, not `+ notes` | The capture reads TextEdit's `draft.txt` under `projects/blog`, and the project match picks that folder. The status flow is the same |
-
+| Task 2.3: the `Copy` button is an `.inline` bezel, which AppKit draws dimmed while the panel is not key; it still copies on the first click | Seen in check 2; the colour follows the system's inactive-window look, not a disabled state |
 ---
 
 ## Errors Encountered
@@ -507,6 +507,7 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 | `screen-lease request --est 90m` (Phase 2 intro) fails: `estimate must be between 30s and 30m` | 1 | One 30-minute lease per batch of checks. The run is a subagent, so it waits on the background request instead of `t3_background_wait` and ending the turn |
 | Scripted Tab (`osascript … key code 48`) did not open the target popup on the Task 2.2 build (two tries); this path is unchanged by the task (`mirroring` is false on a first send) | 2 | Check 6 opened the popup with a click on the target chip, then typed and pressed Return as planned |
 | Scripted typing right after the panel opens dropped trailing letters (`hello` sent as `hel`), on the base build too | 2 | Harness timing, not a regression: the driver now types one key per `osascript` call |
+| Scripted typing after `set text of document 1` went nowhere: TextEdit's text view had lost the first responder, so check 2's letters seemed lost | 1 | Harness: the driver clicks inside TextEdit (outside the panel) before typing into it. Rerun passed |
 
 ## Diagrams
 
