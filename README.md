@@ -42,7 +42,7 @@ Pick where Enter sends in the menu bar menu (the viewfinder icon), under **Send 
   - Basic markdown: bold, italic, inline code, headings, lists, code blocks and quotes. A link shows as `text (url)`. **Copy** copies the whole reply's markdown, and each code block and quote has its own copy button.
   - A long reply scrolls and follows the newest text, unless you scrolled up.
   - When T3 asks you something, the status reads `T3 is waiting for you` with an **Open in T3** link.
-  - Click the panel to type a follow-up; Enter sends it into the same thread, and its reply shows under a `You: …` line. A new capture taken while the panel is open joins the follow-up (up to 4).
+  - Click the panel to type a follow-up; Enter sends it into the same thread, and its reply shows under a `You: …` line. Earlier replies fold to one line each, so the newest stays in view; click a line to open or close that reply. A new capture taken while the panel is open joins the follow-up (up to 4).
   - It closes only on Esc while it has the keyboard, or on its `×`; idle time and app switches leave it open.
   - Shift+Enter does the opposite of the setting for one send, a follow-up included: with the setting on, Shift+Enter sends and closes the panel (a follow-up shows `✓ Added to <thread>` for a second first).
   - With the setting off, a send into an open thread shows `✓ Added to <thread>` for a second and closes the panel, and a new thread closes it at once. The other targets always close the panel at once and you stay in your app.
