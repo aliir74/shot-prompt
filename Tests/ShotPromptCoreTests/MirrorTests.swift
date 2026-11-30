@@ -192,6 +192,15 @@ final class ReplyDBTests: XCTestCase {
         XCTAssertEqual(s?.items.map(\.ordinal), Array(7...14))
     }
 
+    func testOrdinalThatIsNotANumber() throws {
+        let path = try makeDB(schema + [
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+            run("r2", status: "running"),
+            "INSERT INTO orchestration_v2_projection_turn_items VALUES ('i1', 't', 'r2', 'x', 'command_execution', 'running', '2026-11-30T18:00:02.000Z', '{\"input\":\"ls\"}')",
+        ])
+        XCTAssertEqual(load(path)?.items.map(\.ordinal), [0])
+    }
+
     func testWorkspacePreparationIsNotATool() throws {
         let path = try makeDB(schema + [
             message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
@@ -319,6 +328,7 @@ final class ReplyViewMirrorTests: XCTestCase {
         XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Read ~/x/notes.md"), "Read notes.md")
         XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Skill: code-review"), "Skill: code-review")
         XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "/"), "/", "a bare slash is not a path")
+        XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Read //"), "Read //", "only slashes: no file name to cut to")
         XCTAssertEqual(toolLabel(type: "dynamic_tool", text: ""), "Tool")
         XCTAssertEqual(toolLabel(type: "subagent", text: "Fix review findings"), "Agent: Fix review findings")
         XCTAssertEqual(toolLabel(type: "subagent", text: ""), "Agent")
