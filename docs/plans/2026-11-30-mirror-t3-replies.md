@@ -233,7 +233,7 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
 
 ### Task 1.7: Panel rules and layout while a reply shows
 **Files:** Modify: `Sources/ShotPromptCore/Decisions.swift`, `Sources/ShotPromptCore/Layout.swift`, `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/DecisionTests.swift`, `Tests/ShotPromptCoreTests/LayoutTests.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`
-- [ ] Write failing tests:
+- [x] Write failing tests:
   - `captureAction(hasText: false, editable: true, count: 0, mirroring: true)` → `.addImage`; `count: 3` → `.addImage`; `count: 4` → `.full`; `(hasText: false, editable: true, count: 0, pasteIntoT3: true, mirroring: true)` → `.addImage` (the open reply panel wins over the paste into T3 and over a new icon); `(hasText: true, editable: false, count: 0, mirroring: true)` → `.ignore` (a follow-up is being sent). Every existing assertion still passes.
   - `emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: false, mirroring: false)` → `true`; `false` when any one of the five is `true` (five assertions).
   - `textCommand("insertTab:", hasPicker: true, mirroring: true)` → `.none`; `textCommand("insertNewline:", hasPicker: true, mirroring: true)` → `.send`; `textCommand("cancelOperation:", hasPicker: false, mirroring: true)` → `.dismiss`.
@@ -245,25 +245,25 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
   - `replyChrome(view:hasURL:)`, with views from `replyView`: the waiting view (`markdown "A"`), `hasURL: true` → `ReplyChrome(showsOpen: true, showsCopy: true, tone: .attention)`; the same with `hasURL: false` → `showsOpen false`; the done view with text → `(false, true, .normal)`; the done view of a tools-only run (`offersOpen true`, `markdown ""`), `hasURL: true` → `(true, false, .normal)`; the failed view, `hasURL: true` → `(true, false, .error)`; the working view with no text → `(false, false, .normal)`.
   - `fitMirror(replyContent: 100, promptHeight: 18, chips: 0, visibleHeight: 900)` → `replyY 68`, `replyHeight 100`, `scrolls false`, `panelHeight 260`. `replyContent: 1000` → `replyHeight 420`, `scrolls true`, `panelHeight 580`. `replyContent: 1000, visibleHeight: 400` → `replyHeight 224`, `panelHeight 384`. `replyContent: 10` → `replyHeight 44`, `scrolls false`. `replyContent: 500, visibleHeight: 100` → `replyHeight 44`, `scrolls true`. `replyContent: 100, promptHeight: 36, chips: 24` → `replyY 110`, `panelHeight 302`.
   - `followsBottom(visibleMaxY: 500, documentHeight: 510)` → `true`; `(300, 510)` → `false`; `(200, 100)` → `true`.
-- [ ] Run `swift test --filter 'DecisionTests|LayoutTests|MirrorTests'`, see red.
-- [ ] Implement in `Decisions.swift`:
+- [x] Run `swift test --filter 'DecisionTests|LayoutTests|MirrorTests'`, see red.
+- [x] Implement in `Decisions.swift`:
   - `captureAction` gets a trailing `mirroring: Bool = false`: when set, `editable ? (count < maxCaptures ? .addImage : .full) : .ignore`, before the `hasText` guard.
   - `public func emptyPanelCloses(hasText: Bool, menuOpen: Bool, popupOpen: Bool, sent: Bool, mirroring: Bool) -> Bool`
   - `textCommand` gets a trailing `mirroring: Bool = false`; Tab opens the popup only when `hasPicker && !mirroring`.
   - `public func mirrorClickFocuses(keyable: Bool, onButton: Bool) -> Bool`
   - `public func captureNumber(index: Int, hasFirst: Bool) -> Int`
   - `public func mirrorCaptureCount(mirroring: Bool, extra: Int) -> Int` (`mirroring ? extra : 1 + extra`, the `count` that `captureAction` gets).
-- [ ] Implement in `Mirror.swift`:
+- [x] Implement in `Mirror.swift`:
   - `public func followupPayload(typed: String, context: CaptureContext, images: [URL], extra: [URL], mirroring: Bool) -> (prompt: String, images: [URL])`: not mirroring, `(promptWithContext(typed, context, captures: 1 + extra.count), images + extra)`, which is what `send()` builds today; mirroring, `(typed, extra)`.
   - `public func statusHeld(sending: Bool, failed: Bool, typedSinceFailure: Bool) -> Bool` (`sending || (failed && !typedSinceFailure)`): while a follow-up is being sent, and while its failure shows and you have not typed since, a poll of the earlier turn must not overwrite the status line.
   - `public enum StatusTone: Equatable { case normal, attention, error }`, `public struct ReplyChrome: Equatable { public let showsOpen: Bool; public let showsCopy: Bool; public let tone: StatusTone }` and `public func replyChrome(view: ReplyView, hasURL: Bool) -> ReplyChrome`: `showsOpen = view.offersOpen && hasURL`; `showsCopy = !view.markdown.isEmpty`; `tone` is `.attention` for `.waiting`, `.error` for `.stopped`, else `.normal`.
-- [ ] Implement in `Layout.swift`:
+- [x] Implement in `Layout.swift`:
   - `public enum MirrorMetrics { header = 84 (the thumbnail row: PanelMetrics.thumb + 20), gap = 8, minReply = 44, maxReply = 420, followSlack = 24 }`
   - `public struct MirrorFit: Equatable { public let replyY: CGFloat; public let replyHeight: CGFloat; public let scrolls: Bool; public let panelHeight: CGFloat }`
   - `public func fitMirror(replyContent: CGFloat, promptHeight: CGFloat, chips: CGFloat, visibleHeight: CGFloat) -> MirrorFit`: `replyY = PanelMetrics.bottom + chips + promptHeight + gap`; `room = visibleHeight - 16 - replyY - gap - header`; `cap = max(minReply, min(maxReply, room))`; `replyHeight = min(max(ceil(replyContent), minReply), cap)`; `scrolls = ceil(replyContent) > cap`; `panelHeight = replyY + replyHeight + gap + header`.
   - `public func followsBottom(visibleMaxY: CGFloat, documentHeight: CGFloat) -> Bool` (`documentHeight - visibleMaxY <= MirrorMetrics.followSlack`).
-- [ ] Verify: `swift test --filter 'DecisionTests|LayoutTests|MirrorTests'` → pass; `swift build` → `Build complete!`.
-- [ ] Commit: `Add the panel rules and layout for a reply that stays open`
+- [x] Verify: `swift test --filter 'DecisionTests|LayoutTests|MirrorTests'` → pass; `swift build` → `Build complete!`.
+- [x] Commit: `Add the panel rules and layout for a reply that stays open`
 
 ### Verification
 - [ ] `scripts/coverage.sh` ends with `coverage: 100.00% >= 100%` and lists `Mirror.swift` and `Markdown.swift` with 0 missed lines.

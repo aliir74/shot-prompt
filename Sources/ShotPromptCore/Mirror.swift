@@ -263,3 +263,33 @@ public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread
 public func mirrorKeepsPolling(_ view: ReplyView, last: ReplyView?) -> Bool {
     view.polling || view != last
 }
+
+// What a send from the panel carries. The first message gets the capture
+// context and every screenshot; a follow-up in a reply panel only what you
+// typed and the captures taken since.
+public func followupPayload(typed: String, context: CaptureContext, images: [URL], extra: [URL],
+                            mirroring: Bool) -> (prompt: String, images: [URL]) {
+    mirroring ? (typed, extra) : (promptWithContext(typed, context, captures: 1 + extra.count), images + extra)
+}
+
+// While a follow-up is being sent, and while its failure shows until you type
+// again, a poll of the earlier turn must not overwrite the status line.
+public func statusHeld(sending: Bool, failed: Bool, typedSinceFailure: Bool) -> Bool {
+    sending || (failed && !typedSinceFailure)
+}
+
+public enum StatusTone: Equatable {
+    case normal, attention, error
+}
+
+// The buttons and status colour around a reply.
+public struct ReplyChrome: Equatable {
+    public let showsOpen: Bool
+    public let showsCopy: Bool
+    public let tone: StatusTone
+}
+
+public func replyChrome(view: ReplyView, hasURL: Bool) -> ReplyChrome {
+    let tone: StatusTone = view.phase == .waiting ? .attention : view.phase == .stopped ? .error : .normal
+    return ReplyChrome(showsOpen: view.offersOpen && hasURL, showsCopy: !view.markdown.isEmpty, tone: tone)
+}

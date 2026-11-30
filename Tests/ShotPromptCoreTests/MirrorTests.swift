@@ -337,6 +337,40 @@ final class ReplyViewMirrorTests: XCTestCase {
         }
     }
 
+    func testReplyChrome() {
+        let waiting = view(snap("running", ("assistant_message", "completed", "A"), ("user_input_request", "waiting", "")))
+        XCTAssertEqual(replyChrome(view: waiting, hasURL: true), ReplyChrome(showsOpen: true, showsCopy: true, tone: .attention))
+        XCTAssertEqual(replyChrome(view: waiting, hasURL: false), ReplyChrome(showsOpen: false, showsCopy: true, tone: .attention))
+        let done = view(snap("completed", ("assistant_message", "completed", "A")))
+        XCTAssertEqual(replyChrome(view: done, hasURL: true), ReplyChrome(showsOpen: false, showsCopy: true, tone: .normal))
+        let toolsOnly = view(snap("completed", tool))
+        XCTAssertEqual(replyChrome(view: toolsOnly, hasURL: true), ReplyChrome(showsOpen: true, showsCopy: false, tone: .normal))
+        let failed = view(snap("failed", ("error", "failed", "boom")))
+        XCTAssertEqual(replyChrome(view: failed, hasURL: true), ReplyChrome(showsOpen: true, showsCopy: false, tone: .error))
+        XCTAssertEqual(replyChrome(view: view(snap("running")), hasURL: true),
+                       ReplyChrome(showsOpen: false, showsCopy: false, tone: .normal))
+    }
+
+    func testFollowupPayload() {
+        let context = CaptureContext(appName: "Chrome")
+        let a = URL(fileURLWithPath: "/a.png"), w = URL(fileURLWithPath: "/w.png"), b = URL(fileURLWithPath: "/b.png")
+        let first = followupPayload(typed: "why?", context: context, images: [a, w], extra: [b], mirroring: false)
+        XCTAssertEqual(first.prompt, promptWithContext("why?", context, captures: 2))
+        XCTAssertEqual(first.images, [a, w, b])
+        let followup = followupPayload(typed: "why?", context: context, images: [a, w], extra: [b], mirroring: true)
+        XCTAssertEqual(followup.prompt, "why?", "the capture context went with the first message")
+        XCTAssertEqual(followup.images, [b])
+        XCTAssertEqual(followupPayload(typed: "why?", context: context, images: [a, w], extra: [], mirroring: true).images, [])
+    }
+
+    func testStatusHeld() {
+        XCTAssertFalse(statusHeld(sending: false, failed: false, typedSinceFailure: false))
+        XCTAssertTrue(statusHeld(sending: true, failed: false, typedSinceFailure: false), "a follow-up is being sent")
+        XCTAssertTrue(statusHeld(sending: false, failed: true, typedSinceFailure: false), "its failure shows")
+        XCTAssertFalse(statusHeld(sending: false, failed: true, typedSinceFailure: true))
+        XCTAssertTrue(statusHeld(sending: true, failed: true, typedSinceFailure: true))
+    }
+
     func testKeepsPolling() {
         let working = view(snap("running"))
         let done = view(snap("completed", ("assistant_message", "completed", "A")))

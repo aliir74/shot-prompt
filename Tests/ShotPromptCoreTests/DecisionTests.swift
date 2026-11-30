@@ -144,3 +144,47 @@ final class DecisionTests: XCTestCase {
                        .pass)
     }
 }
+
+// The panel while a reply shows in it.
+extension DecisionTests {
+    func testCaptureActionWhileMirroring() {
+        XCTAssertEqual(captureAction(hasText: false, editable: true, count: 0, mirroring: true), .addImage)
+        XCTAssertEqual(captureAction(hasText: false, editable: true, count: 3, mirroring: true), .addImage)
+        XCTAssertEqual(captureAction(hasText: false, editable: true, count: 4, mirroring: true), .full)
+        XCTAssertEqual(captureAction(hasText: false, editable: true, count: 0, pasteIntoT3: true, mirroring: true), .addImage,
+                       "the open reply panel wins over the paste into T3 and over a new icon")
+        XCTAssertEqual(captureAction(hasText: true, editable: false, count: 0, mirroring: true), .ignore,
+                       "a follow-up is being sent")
+    }
+
+    func testEmptyPanelCloses() {
+        XCTAssertTrue(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: false, mirroring: false))
+        XCTAssertFalse(emptyPanelCloses(hasText: true, menuOpen: false, popupOpen: false, sent: false, mirroring: false))
+        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: true, popupOpen: false, sent: false, mirroring: false))
+        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: true, sent: false, mirroring: false))
+        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: true, mirroring: false))
+        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: false, mirroring: true))
+    }
+
+    func testTextCommandWhileMirroring() {
+        XCTAssertEqual(textCommand("insertTab:", hasPicker: true, mirroring: true), .none, "the target is fixed to the thread")
+        XCTAssertEqual(textCommand("insertNewline:", hasPicker: true, mirroring: true), .send)
+        XCTAssertEqual(textCommand("cancelOperation:", hasPicker: false, mirroring: true), .dismiss)
+    }
+
+    func testMirrorClickFocuses() {
+        XCTAssertTrue(mirrorClickFocuses(keyable: false, onButton: false))
+        XCTAssertFalse(mirrorClickFocuses(keyable: false, onButton: true))
+        XCTAssertFalse(mirrorClickFocuses(keyable: true, onButton: false))
+    }
+
+    func testCaptureNumbers() {
+        XCTAssertEqual(captureNumber(index: 0, hasFirst: true), 2)
+        XCTAssertEqual(captureNumber(index: 0, hasFirst: false), 1)
+        XCTAssertEqual(captureNumber(index: 3, hasFirst: false), 4)
+        XCTAssertEqual(mirrorCaptureCount(mirroring: false, extra: 0), 1)
+        XCTAssertEqual(mirrorCaptureCount(mirroring: false, extra: 2), 3)
+        XCTAssertEqual(mirrorCaptureCount(mirroring: true, extra: 0), 0, "a follow-up has no first capture")
+        XCTAssertEqual(mirrorCaptureCount(mirroring: true, extra: 4), 4)
+    }
+}
