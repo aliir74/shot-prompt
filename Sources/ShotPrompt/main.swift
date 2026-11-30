@@ -193,6 +193,169 @@ final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
+// While T3 works: three dots fixed at the top, and under them the latest tool
+// calls. A new call slides in at the bottom and pushes the older ones up.
+final class ActivityView: NSView {
+    static let dotsHeight: CGFloat = 16
+    static let lineHeight: CGFloat = 18
+    static let gap: CGFloat = 2
+
+    private var dots: [CALayer] = []
+    private let clip = FlippedView()
+    private var labels: [Int: NSTextField] = [:]
+    private var lines: [ToolLine] = []
+
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 100, height: Self.dotsHeight))
+        wantsLayer = true
+        for i in 0..<3 {
+            let d = CALayer()
+            d.bounds = CGRect(x: 0, y: 0, width: 6, height: 6)
+            d.cornerRadius = 3
+            d.position = CGPoint(x: 5 + CGFloat(i) * 10, y: Self.dotsHeight / 2)
+            layer?.addSublayer(d)
+            dots.append(d)
+        }
+        clip.wantsLayer = true
+        clip.layer?.masksToBounds = true
+        clip.frame = NSRect(x: 0, y: Self.dotsHeight + Self.gap, width: bounds.width,
+                            height: CGFloat(tickerLineCount) * Self.lineHeight)
+        clip.autoresizingMask = [.width]
+        addSubview(clip)
+        setContentHuggingPriority(.required, for: .vertical)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.progressIndicator)
+        setAccessibilityLabel("T3 is working")
+        colorDots()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(motionSettingChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
+
+    deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric,
+               height: Self.dotsHeight + (lines.isEmpty ? 0 : Self.gap + clip.frame.height))
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        colorDots()
+    }
+
+    // The animation goes when the layer leaves the window, so it starts on each arrival.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        startDots()
+    }
+
+    // Reduce Motion turned on or off mid-reply.
+    @objc private func motionSettingChanged() {
+        startDots()
+    }
+
+    private func startDots() {
+        guard window != nil else { return }
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let start = CACurrentMediaTime()
+        for (i, d) in dots.enumerated() {
+            d.removeAllAnimations()
+            d.opacity = still ? 0.6 : 0.3
+            guard !still else { continue }
+            let pulse = CAKeyframeAnimation(keyPath: "opacity")
+            pulse.values = [0.3, 1, 0.3, 0.3]
+            pulse.keyTimes = [0, 0.25, 0.5, 1]
+            let grow = CAKeyframeAnimation(keyPath: "transform.scale")
+            grow.values = [0.8, 1.15, 0.8, 0.8]
+            grow.keyTimes = pulse.keyTimes
+            let group = CAAnimationGroup()
+            group.animations = [pulse, grow]
+            group.duration = 1.2
+            group.repeatCount = .infinity
+            group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            group.beginTime = start + Double(i) * 0.15
+            d.add(group, forKey: "pulse")
+        }
+    }
+
+    private func colorDots() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for d in dots { d.backgroundColor = NSColor.secondaryLabelColor.cgColor }
+        }
+    }
+
+    // Lines that stay move to their new row, new ones rise in from below the
+    // last row, and ones that drop off slide up out of the top.
+    func update(_ new: [ToolLine]) {
+        guard new != lines else { return }
+        let grew = lines.isEmpty != new.isEmpty
+        lines = new
+        if grew { invalidateIntrinsicContentSize() }
+        let h = Self.lineHeight, width = clip.bounds.width
+        let ids = Set(new.map(\.id))
+        let leaving = labels.filter { !ids.contains($0.key) }.map(\.value)
+        for (id, _) in labels where !ids.contains(id) { labels[id] = nil }
+        var moves: [(NSTextField, NSRect)] = []
+        for (i, line) in new.enumerated() {
+            let target = NSRect(x: 0, y: CGFloat(i) * h, width: width, height: h)
+            let l = labels[line.id] ?? {
+                let l = NSTextField(labelWithString: "")
+                l.lineBreakMode = .byTruncatingTail
+                l.maximumNumberOfLines = 1
+                l.cell?.usesSingleLineMode = true
+                l.isSelectable = false
+                l.autoresizingMask = [.width]
+                l.frame = target.offsetBy(dx: 0, dy: h)
+                l.alphaValue = 0
+                clip.addSubview(l)
+                labels[line.id] = l
+                return l
+            }()
+            style(l, line)
+            moves.append((l, target))
+        }
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = still ? 0 : 0.35
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for (l, target) in moves {
+                l.animator().frame = target
+                l.animator().alphaValue = 1
+            }
+            for l in leaving {
+                l.animator().frame = l.frame.offsetBy(dx: 0, dy: -h)
+                l.animator().alphaValue = 0
+            }
+        }, completionHandler: { leaving.forEach { $0.removeFromSuperview() } })
+    }
+
+    private func style(_ l: NSTextField, _ line: ToolLine) {
+        let mark: String, color: NSColor
+        switch line.state {
+        case .running: mark = "›"; color = .labelColor
+        case .done: mark = "✓"; color = .tertiaryLabelColor
+        case .failed: mark = "✕"; color = .tertiaryLabelColor
+        }
+        // A tab stop lines the labels up, whatever the mark's width.
+        let para = NSMutableParagraphStyle()
+        para.tabStops = [NSTextTab(textAlignment: .left, location: 14)]
+        para.lineBreakMode = .byTruncatingTail
+        let text = NSMutableAttributedString(string: mark + "\t", attributes: [
+            .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color, .paragraphStyle: para,
+        ])
+        text.append(NSAttributedString(string: line.label, attributes: [
+            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: color, .paragraphStyle: para,
+        ]))
+        l.attributedStringValue = text
+        l.toolTip = line.label
+    }
+}
+
 // NSTextView has no placeholder of its own.
 final class PromptTextView: NSTextView {
     var placeholder = ""
@@ -579,6 +742,8 @@ final class Controller: NSObject, NSTextViewDelegate {
     private var shownBlocks: [MarkdownBlock] = []
     // The earlier replies you opened. A follow-up folds them all again.
     private var openTurns: Set<Int> = []
+    // The working dots and tool ticker under the reply, while T3 works on this turn.
+    private var activity: ActivityView?
     private var followUpSending = false
     // A failed follow-up, or a capture past the limit, keeps its status line
     // until you type, remove a capture or send.
@@ -1708,6 +1873,9 @@ final class Controller: NSObject, NSTextViewDelegate {
             status?.stringValue = replyView(nil, waited: 0, toThread: true).status
             status?.textColor = .secondaryLabelColor
             status?.toolTip = nil
+            // A new run: its tool calls start a new ticker.
+            dropActivity()
+            showReply(replyView(nil, waited: 0, toThread: true))
             handKeysBack()
             pollMirror()
             return
@@ -1815,6 +1983,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         handKeysBack()
         p.onMouseDown = { [weak self] e in self?.mirrorClicked(e) }
         fitPrompt()
+        showReply(replyView(nil, waited: 0, toThread: toThread))
         pollMirror()
     }
 
@@ -1871,6 +2040,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func showReply(_ view: ReplyView) {
         guard let rs = replyScroll, let doc = rs.documentView else { return }
         let stick = followsBottom(visibleMaxY: rs.contentView.bounds.maxY, documentHeight: doc.frame.height)
+        if let stack = replyStack { showActivity(view, in: stack) }
         drawBlocks(markdown: view.markdown)
         applyStatus(view)
         fitPrompt()
@@ -1897,18 +2067,40 @@ final class Controller: NSObject, NSTextViewDelegate {
         guard let m = mirror, let rs = replyScroll, let stack = replyStack, let doc = rs.documentView else { return }
         let blocks = mirrorBlocks(m.turns + [MirrorTurn(prompt: m.typed, markdown: markdown)], open: openTurns)
         let from = firstChange(shownBlocks, blocks)
-        for v in stack.arrangedSubviews.dropFirst(from) {
+        // The ticker stays last and keeps its view, so its animations run on.
+        for v in stack.arrangedSubviews.filter({ $0 !== activity }).dropFirst(from) {
             stack.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
         for block in blocks[from...] {
             let v = blockView(block)
-            stack.addArrangedSubview(v)
+            stack.insertArrangedSubview(v, at: stack.arrangedSubviews.count - (activity == nil ? 0 : 1))
             v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         shownBlocks = blocks
         stack.layoutSubtreeIfNeeded()
         doc.frame = NSRect(x: 0, y: 0, width: rs.contentSize.width, height: stack.fittingSize.height)
+    }
+
+    private func showActivity(_ view: ReplyView, in stack: NSStackView) {
+        guard view.busy else { dropActivity(); return }
+        let a = activity ?? {
+            let a = ActivityView()
+            stack.addArrangedSubview(a)
+            a.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            // Its real width first: a later resize would cut short the lines' first slide.
+            stack.layoutSubtreeIfNeeded()
+            activity = a
+            return a
+        }()
+        a.update(view.tools)
+    }
+
+    private func dropActivity() {
+        guard let a = activity else { return }
+        replyStack?.removeArrangedSubview(a)
+        a.removeFromSuperview()
+        activity = nil
     }
 
     // The status line, its colour and the buttons beside it, for the reply's view.
@@ -2194,6 +2386,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func dismiss() {
         mirrorGen += 1
         mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []
+        mirror = nil; mirrorView = nil; shownBlocks = []; activity = nil
         followUpSending = false; statusNoted = false; actedSinceNote = false
         panel?.onMouseDown = nil
         replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; sentLabel = nil; closeButton = nil

@@ -169,6 +169,38 @@ final class ReplyDBTests: XCTestCase {
                                   "dynamic_tool|running|", "error|failed|boom", "user_input_request|waiting|"])
     }
 
+    func testToolLabelsFromTheDatabase() throws {
+        let path = try makeDB(schema + [
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+            run("r2", status: "running"),
+            item("i1", run: "r2", ordinal: 7, type: "command_execution", status: "completed", payload: #"{"input":"git status"}"#),
+            item("i2", run: "r2", ordinal: 8, type: "command_execution", status: "completed", payload: #"{"input":{"cmd":"x"}}"#),
+            item("i3", run: "r2", ordinal: 9, type: "file_change", status: "completed", payload: #"{"fileName":"/a/b/main.swift"}"#),
+            item("i4", run: "r2", ordinal: 10, type: "dynamic_tool", status: "running", payload: #"{"title":"Read /a/Mirror.swift","toolName":"Read"}"#),
+            item("i5", run: "r2", ordinal: 11, type: "dynamic_tool", status: "running", payload: #"{"title":"","toolName":"html_render"}"#),
+            item("i6", run: "r2", ordinal: 12, type: "file_search", status: "running", payload: #"{"pattern":"replyScroll"}"#),
+            item("i7", run: "r2", ordinal: 13, type: "reasoning", status: "running", payload: #"{"title":"secret"}"#),
+            item("i8", run: "r2", ordinal: 14, type: "command_execution", status: "running",
+                 payload: "{\"input\":\"\(String(repeating: "a", count: 500))\"}"),
+        ])
+        let s = load(path)
+        XCTAssertEqual(items(s).prefix(7), ["command_execution|completed|git status", "command_execution|completed|",
+                                            "file_change|completed|/a/b/main.swift", "dynamic_tool|running|Read /a/Mirror.swift",
+                                            "dynamic_tool|running|html_render", "file_search|running|Search replyScroll",
+                                            "reasoning|running|"])
+        XCTAssertEqual(s?.items.last?.text.count, 300, "never a whole payload")
+        XCTAssertEqual(s?.items.map(\.ordinal), Array(7...14))
+    }
+
+    func testOrdinalThatIsNotANumber() throws {
+        let path = try makeDB(schema + [
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+            run("r2", status: "running"),
+            "INSERT INTO orchestration_v2_projection_turn_items VALUES ('i1', 't', 'r2', 'x', 'command_execution', 'running', '2026-11-30T18:00:02.000Z', '{\"input\":\"ls\"}')",
+        ])
+        XCTAssertEqual(load(path)?.items.map(\.ordinal), [0])
+    }
+
     func testWorkspacePreparationIsNotATool() throws {
         let path = try makeDB(schema + [
             message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
@@ -208,7 +240,7 @@ final class ReplyDBTests: XCTestCase {
             message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
             item("i1", run: "r2", ordinal: 2_000_002, type: "assistant_message", status: "completed", payload: #"{"text":"A"}"#),
         ])
-        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: [ReplyItem(type: "assistant_message", status: "completed", text: "A")],
+        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: [ReplyItem(type: "assistant_message", status: "completed", text: "A", ordinal: 2_000_002)],
                                                  anchor: ReplyAnchor(id: "u1", at: "2026-11-30T18:00:01.000Z")))
     }
 
@@ -287,6 +319,60 @@ final class ReplyDBTests: XCTestCase {
 }
 
 final class ReplyViewMirrorTests: XCTestCase {
+    func testToolLabel() {
+        XCTAssertEqual(toolLabel(type: "command_execution", text: "git   status\nsecond line"), "$ git status")
+        XCTAssertEqual(toolLabel(type: "command_execution", text: ""), "Command")
+        XCTAssertEqual(toolLabel(type: "command_execution", text: "  \nls -la"), "$ ls -la", "the first line with text")
+        XCTAssertEqual(toolLabel(type: "command_execution", text: " \n  "), "Command")
+        XCTAssertEqual(toolLabel(type: "file_change", text: "   "), "Edit")
+        XCTAssertEqual(toolLabel(type: "file_change", text: "/Users/a/Sources/main.swift"), "Edit main.swift")
+        XCTAssertEqual(toolLabel(type: "file_change", text: ""), "Edit")
+        XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Read /Users/a/Mirror.swift"), "Read Mirror.swift")
+        XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Read ~/x/notes.md"), "Read notes.md")
+        XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Skill: code-review"), "Skill: code-review")
+        XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "/"), "/", "a bare slash is not a path")
+        XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Read //"), "Read //", "only slashes: no file name to cut to")
+        XCTAssertEqual(toolLabel(type: "dynamic_tool", text: ""), "Tool")
+        XCTAssertEqual(toolLabel(type: "subagent", text: "Fix review findings"), "Agent: Fix review findings")
+        XCTAssertEqual(toolLabel(type: "subagent", text: ""), "Agent")
+        XCTAssertEqual(toolLabel(type: "web_search", text: ""), "Web search")
+        XCTAssertEqual(toolLabel(type: "file_search", text: ""), "Search")
+        let long = toolLabel(type: "command_execution", text: String(repeating: "a", count: 300))
+        XCTAssertEqual(long.count, toolLabelChars)
+        XCTAssertTrue(long.hasSuffix("…"))
+    }
+
+    func testToolLines() {
+        let item = { (type: String, status: String, text: String, n: Int) in ReplyItem(type: type, status: status, text: text, ordinal: n) }
+        XCTAssertEqual(toolLines([]), [])
+        XCTAssertEqual(toolLines([item("command_execution", "completed", "ls", 1), item("file_change", "failed", "/a/b.swift", 2),
+                                  item("reasoning", "running", "", 3), item("dynamic_tool", "running", "Read /a/c.swift", 4)]),
+                       [ToolLine(id: 1, label: "$ ls", state: .done), ToolLine(id: 2, label: "Edit b.swift", state: .failed),
+                        ToolLine(id: 4, label: "Read c.swift", state: .running)])
+        XCTAssertEqual(toolLines([item("command_execution", "completed", "ls", 1), item("assistant_message", "completed", "Hi", 2),
+                                  item("command_execution", "cancelled", "pwd", 3)]),
+                       [ToolLine(id: 3, label: "$ pwd", state: .failed)], "only tools since the last text")
+        XCTAssertEqual(toolLines([item("command_execution", "completed", "ls", 1), item("assistant_message", "completed", "Hi", 2)]), [])
+        let many = (1...9).map { item("command_execution", "completed", "c\($0)", $0) }
+        XCTAssertEqual(toolLines(many).map(\.id), Array(6...9), "the last \(tickerLineCount)")
+    }
+
+    func testTickerInTheView() {
+        let s = ReplySnapshot(runStatus: "running", items: [ReplyItem(type: "command_execution", status: "running", text: "ls", ordinal: 5)])
+        XCTAssertEqual(replyView(s, waited: 0, toThread: false).tools, [ToolLine(id: 5, label: "$ ls", state: .running)])
+        let done = ReplySnapshot(runStatus: "completed", items: s.items)
+        XCTAssertEqual(replyView(done, waited: 0, toThread: false).tools, [], "no ticker once the run settles")
+    }
+
+    func testBusy() {
+        for phase in [ReplyPhase.sending, .queued, .working] {
+            XCTAssertTrue(ReplyView(phase: phase, markdown: "", status: "", polling: true, offersOpen: false).busy)
+        }
+        for phase in [ReplyPhase.waiting, .done, .stopped] {
+            XCTAssertFalse(ReplyView(phase: phase, markdown: "", status: "", polling: true, offersOpen: false).busy)
+        }
+    }
+
     let tool = ("command_execution", "completed", "")
 
     func snap(_ status: String?, _ items: (String, String, String)...) -> ReplySnapshot {
