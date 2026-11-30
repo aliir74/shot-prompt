@@ -229,7 +229,7 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
 - [x] Verify: `swift test --filter MarkdownTests` → pass.
 - [x] Commit: `Parse a reply's markdown into blocks and spans`
 - [x] Push and check CI before any shell work: `git push -u origin t3/mirror-t3-responses`, then open a draft PR (`GH_TOKEN=$(gh auth token --user aliir74) gh pr create --draft --title "Show the T3 reply in the panel after a send" --body-file <scratch file outside the repo>`, the body being the `> [!NOTE]` / `> Claude writing on behalf of Ali.` callout, a blank line, and one line saying the description follows). `inlineSpans` runs Foundation's parser, and CI's `macos-15` runner can carry another Foundation than this Mac.
-- [ ] Verify: `GH_TOKEN=$(gh auth token --user aliir74) gh pr checks --watch` → the `Tests` check is `pass` on the Task 1.6 commit. If an inline test fails only on CI, loosen that test to the joined-text form above and note it under Decisions; do not start Phase 2 on a red check.
+- [x] Verify: `GH_TOKEN=$(gh auth token --user aliir74) gh pr checks --watch` → the `Tests` check is `pass` on the Task 1.6 commit. If an inline test fails only on CI, loosen that test to the joined-text form above and note it under Decisions; do not start Phase 2 on a red check.
 
 ### Task 1.7: Panel rules and layout while a reply shows
 **Files:** Modify: `Sources/ShotPromptCore/Decisions.swift`, `Sources/ShotPromptCore/Layout.swift`, `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/DecisionTests.swift`, `Tests/ShotPromptCoreTests/LayoutTests.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`
@@ -500,6 +500,7 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 | Error | Attempt | Resolution |
 |---|---|---|
 | `scripts/coverage.sh` at 99.84%: an unexecuted `??` fallback or a same-line `else { … }` still counts as a missed line on this toolchain (Swift 6.4.2), so the ground rule "keep a fallback on the same line" does not hold | 1 | Made each fallback reachable from a test (`http:e/t`, a database without the runs table) or removed it (`CAST` bind; `var parsed = AttributedString(text)` then `if let`; link suffix under `if lastOfLink && …`). Coverage back to 100.00% |
+| Phase 1 Verification CI run 46493114569 (commit `73858cd`, all Task 1.7 code): the `test` job never got a `macos-15` runner and GitHub cancelled it after 15 min with no step run, twice (first run and one rerun). The Task 1.6 run 46492661694 passed | 2 | Stopped: no runner. Rerun or push again later; the last item of Phase 1 Verification stays unticked until a run on the Task 1.7 code is green |
 
 ## Diagrams
 
