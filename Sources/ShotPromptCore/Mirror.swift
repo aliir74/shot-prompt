@@ -137,30 +137,20 @@ private let itemsSQL = """
                   THEN coalesce(json_extract(i.payload_json, '$.failure.message'), '')
                 ELSE '' END
     FROM orchestration_v2_projection_turn_items i
-    WHERE i.run_id = ?1 AND i.thread_id = ?2 AND i.ordinal > ?3
+    WHERE i.run_id = ?1 AND i.thread_id = ?2 AND i.ordinal > CAST(?3 AS INTEGER)
     ORDER BY i.ordinal
     """
-
-private enum SQLValue {
-    case text(String)
-    case int(Int64)
-}
 
 // SQLITE_TRANSIENT: SQLite copies the bound text.
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-// Every row of a query whose columns are all text (each wrapped in coalesce),
-// or nil when it cannot be prepared.
-private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [SQLValue]) -> [[String]]? {
+// Every row of a query whose parameters and columns are all text (each column
+// wrapped in coalesce), or nil when it cannot be prepared.
+private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [String]) -> [[String]]? {
     var stmt: OpaquePointer?
     defer { sqlite3_finalize(stmt) }
     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-    for (i, value) in values.enumerated() {
-        switch value {
-        case .text(let s): sqlite3_bind_text(stmt, Int32(i + 1), s, -1, sqliteTransient)
-        case .int(let n): sqlite3_bind_int64(stmt, Int32(i + 1), n)
-        }
-    }
+    for (i, value) in values.enumerated() { sqlite3_bind_text(stmt, Int32(i + 1), value, -1, sqliteTransient) }
     let columns = sqlite3_column_count(stmt)
     var rows: [[String]] = []
     while sqlite3_step(stmt) == SQLITE_ROW {
@@ -177,12 +167,12 @@ public func loadReply(databasePath: String, threadID: String, since: String, pro
     let uri = "file:\(databasePath)?mode=ro"
     guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return nil }
     sqlite3_busy_timeout(db, 500)
-    guard let anchor = textRows(db, anchorSQL, [.text(threadID), .text(since), .text(prompt)])?.first else { return nil }
+    guard let anchor = textRows(db, anchorSQL, [threadID, since, prompt])?.first else { return nil }
     let run = anchor[1]
     guard !run.isEmpty else { return ReplySnapshot(runStatus: nil, items: []) }
     // The status first, so the items are never older than the status shown with them.
-    guard let status = textRows(db, runStatusSQL, [.text(run)]),
-          let items = textRows(db, itemsSQL, [.text(run), .text(threadID), .int(Int64(anchor[2]) ?? 0)]) else { return nil }
+    guard let status = textRows(db, runStatusSQL, [run]),
+          let items = textRows(db, itemsSQL, [run, threadID, anchor[2]]) else { return nil }
     return ReplySnapshot(runStatus: status.first?.first,
                          items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2]) })
 }

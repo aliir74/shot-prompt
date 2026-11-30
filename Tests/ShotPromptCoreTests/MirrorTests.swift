@@ -36,7 +36,7 @@ final class MirrorTests: XCTestCase {
                        "second", "the last line that parses wins")
         XCTAssertEqual(threadLink(dispatchOutput: "http://localhost:3773/e/t/")?.id, "t", "the other host, a trailing slash")
         for bad in ["", "ok", "http://127.0.0.1:3773/only-one", "http://127.0.0.1:3773/a/b/c", "ftp://127.0.0.1/a/b",
-                    "t3-dispatch: boom", "https://github.com/o/r", "https://t3.example/e/t"] {
+                    "t3-dispatch: boom", "https://github.com/o/r", "https://t3.example/e/t", "http:e/t"] {
             XCTAssertNil(threadLink(dispatchOutput: bad), bad)
         }
         XCTAssertEqual(threadLink(dispatchOutput: "see https://github.com/o/r\nhttp://127.0.0.1:3773/e/t")?.id, "t")
@@ -124,6 +124,11 @@ final class ReplyDBTests: XCTestCase {
     func testMissingDatabaseOrTables() throws {
         XCTAssertNil(load(dir.appendingPathComponent("none.sqlite").path))
         XCTAssertNil(load(try makeDB(["CREATE TABLE other (x)"])))
+    }
+
+    func testMissingRunsTable() throws {
+        let path = try makeDB(Array(schema.prefix(2)) + [message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z")])
+        XCTAssertNil(load(path), "the run's status cannot be read")
     }
 
     func testNoAnchor() throws {
