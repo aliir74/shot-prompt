@@ -322,6 +322,9 @@ final class ReplyViewMirrorTests: XCTestCase {
     func testToolLabel() {
         XCTAssertEqual(toolLabel(type: "command_execution", text: "git   status\nsecond line"), "$ git status")
         XCTAssertEqual(toolLabel(type: "command_execution", text: ""), "Command")
+        XCTAssertEqual(toolLabel(type: "command_execution", text: "  \nls -la"), "$ ls -la", "the first line with text")
+        XCTAssertEqual(toolLabel(type: "command_execution", text: " \n  "), "Command")
+        XCTAssertEqual(toolLabel(type: "file_change", text: "   "), "Edit")
         XCTAssertEqual(toolLabel(type: "file_change", text: "/Users/a/Sources/main.swift"), "Edit main.swift")
         XCTAssertEqual(toolLabel(type: "file_change", text: ""), "Edit")
         XCTAssertEqual(toolLabel(type: "dynamic_tool", text: "Read /Users/a/Mirror.swift"), "Read Mirror.swift")

@@ -2088,6 +2088,8 @@ final class Controller: NSObject, NSTextViewDelegate {
             let a = ActivityView()
             stack.addArrangedSubview(a)
             a.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            // Its real width first: a later resize would cut short the lines' first slide.
+            stack.layoutSubtreeIfNeeded()
             activity = a
             return a
         }()

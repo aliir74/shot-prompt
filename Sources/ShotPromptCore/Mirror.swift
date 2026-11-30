@@ -282,10 +282,11 @@ public func toolLabel(type: String, text: String) -> String {
     let line: String
     switch type {
     case "command_execution":
-        let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        line = first.isEmpty ? "Command" : "$ " + words(first).joined(separator: " ")
+        let first = text.split(whereSeparator: \.isNewline).map { words(String($0)) }.first { !$0.isEmpty }
+        line = first.map { "$ " + $0.joined(separator: " ") } ?? "Command"
     case "file_change":
-        line = text.isEmpty ? "Edit" : "Edit " + name(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        let file = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        line = file.isEmpty ? "Edit" : "Edit " + name(file)
     default:
         let title = words(text).map(name).joined(separator: " ")
         let fallback = ["subagent": "Agent", "web_search": "Web search", "file_search": "Search"][type] ?? "Tool"
