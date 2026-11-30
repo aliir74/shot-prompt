@@ -124,6 +124,13 @@ final class PromptPanel: NSPanel {
     // Off while "✓ Added to" shows, so the keys go back to the app in front.
     var keyable = true
     override var canBecomeKey: Bool { keyable }
+    // A reply panel hears each click first, to take the keys back on a click.
+    var onMouseDown: ((NSEvent) -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { onMouseDown?(event) }
+        super.sendEvent(event)
+    }
 
     // Cmd+A, Cmd+V and the other edit shortcuts, which a menu bar would map.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -147,6 +154,22 @@ final class ClickView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) { onClick() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+// A button that works on the first click while its panel does not have the
+// keys, and never takes them: a reply panel hands the keys back to your app.
+class FirstMouseButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        refusesFirstResponder = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        refusesFirstResponder = true
+    }
 }
 
 // NSTextView has no placeholder of its own.
@@ -498,6 +521,36 @@ final class Controller: NSObject, NSTextViewDelegate {
     private var mouseDown: CGPoint?
     private var drag: (down: CGPoint, up: CGPoint, at: Date)?
     private var mouseMonitor: Any?
+    // The reply panel: after a send to T3 the panel stays, shows the thread's
+    // reply as it arrives and takes follow-ups into that thread.
+    private struct MirrorState {
+        let threadID: String
+        var url: URL?
+        var toThread: Bool
+        // The send's time as T3 stores it, less the clock skew, and the prompt
+        // as sent: they find the message this send made.
+        var since: String
+        var prompt: String
+        var started: Date
+        // What you typed for the turn on screen, and the earlier turns.
+        var typed: String
+        var turns: [MirrorTurn]
+    }
+    private var mirror: MirrorState?
+    // Bumped when a turn ends or the panel closes, so a late poll is dropped.
+    private var mirrorGen = 0
+    private var mirrorView: ReplyView?
+    private let mirrorQueue = DispatchQueue(label: "ShotPrompt.mirror", qos: .utility)
+    private var sentLabel: NSTextField?
+    private var closeButton: NSButton?
+    private var replyScroll: NSScrollView?
+    private var replyStack: NSStackView?
+    private var copyButton: NSButton?
+    private var openButton: NSButton?
+    private var shownBlocks: [MarkdownBlock] = []
+    private var followUpSending = false
+    private var followUpFailed = false
+    private var typedSinceFailure = false
 
     func start() {
         for watcher in watchers {
@@ -1191,7 +1244,12 @@ final class Controller: NSObject, NSTextViewDelegate {
 
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: p, queue: .main
-        ) { [weak self] _ in self?.dismissIfEmpty() }
+        ) { [weak self] _ in
+            // A reply panel gives the keys back for good: a later click on a
+            // button must not take them from your app.
+            if self?.mirror != nil { self?.panel?.keyable = false }
+            self?.dismissIfEmpty()
+        }
         armIdle()
     }
 
@@ -1366,6 +1424,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     // The chip at the right edge as wide as its label, the hint at full width
     // first; a long message takes the room and the chip shrinks to its minimum.
     private func layoutStatus() {
+        guard mirror == nil else { return }
         guard let b = chip, let s = status, let cell = s.cell else { return }
         // The cell's size includes the label's inner padding; the bare text
         // width is a few points short and would cut the hint off.
@@ -1421,7 +1480,8 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     private func dismissIfEmpty() {
         // The panel resigns key when the popup takes the keys.
-        if hasText || menuOpen || popup != nil || sent { return }
+        guard emptyPanelCloses(hasText: hasText, menuOpen: menuOpen, popupOpen: popup != nil, sent: sent,
+                               mirroring: mirror != nil) else { return }
         // Still dictating: look again later instead of closing.
         if dictating { return armIdle() }
         dismiss()
@@ -1451,9 +1511,15 @@ final class Controller: NSObject, NSTextViewDelegate {
         (sv.contentView as? TopClipView)?.pinTop = !fit.scrolls
         sv.frame = NSRect(x: sv.frame.minX, y: PanelMetrics.bottom + chipsHeight,
                           width: sv.frame.width, height: fit.height)
-        if panelTarget != fit.panelHeight {
-            panelTarget = fit.panelHeight
-            let frame = grownFrame(p.frame, height: fit.panelHeight, visible: p.screen?.visibleFrame)
+        var height = fit.panelHeight
+        if mirror != nil {
+            let m = fitMirror(replyContent: replyScroll?.documentView?.frame.height ?? 0, promptHeight: fit.height,
+                              chips: chipsHeight, visibleHeight: (p.screen ?? NSScreen.main!).visibleFrame.height)
+            height = m.panelHeight
+        }
+        if panelTarget != height {
+            panelTarget = height
+            let frame = grownFrame(p.frame, height: height, visible: p.screen?.visibleFrame)
             // A child window follows the panel's moves, not its resizes.
             placePopup(panelFrame: frame)
             // The thumbnail keeps to the top edge by autoresizing.
@@ -1484,8 +1550,8 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch textCommand(NSStringFromSelector(selector), hasPicker: chip != nil) {
-        case .send: send()
+        switch textCommand(NSStringFromSelector(selector), hasPicker: chip != nil, mirroring: mirror != nil) {
+        case .send: send(shift: NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false)
         case .dismiss: dismiss()
         case .openPicker: togglePopup()
         case .none: return false
@@ -1493,13 +1559,16 @@ final class Controller: NSObject, NSTextViewDelegate {
         return true
     }
 
-    private func send() {
+    private func send(shift: Bool) {
         guard let url = image, let f = field else { return }
         guard let typed = sendablePrompt(f.string) else { return }
         let prompt = promptWithContext(typed, context, captures: 1 + extraImages.count)
         let images = [url] + [context.windowShot].compactMap { $0 } + extraImages
         let sentTo = target
         let app = self.app ?? currentTarget()
+        let started = Date()
+        let mirrors = mirrorsReply(setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
+                                   shift: shift, app: app)
         let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: defaultFolder())
         f.isEditable = false
         chip?.isEnabled = false
@@ -1520,6 +1589,12 @@ final class Controller: NSObject, NSTextViewDelegate {
                 // Esc during the send closed this panel, and a newer capture
                 // may be on screen: leave it alone.
                 guard self.field === f else { return }
+                if let m = mirrorStart(ok: ok, output: out, target: sentTo, mirrors: mirrors) {
+                    var toThread = false
+                    if case .thread = sentTo { toThread = true }
+                    self.startMirror(m, typed: typed, prompt: prompt, started: started, toThread: toThread)
+                    return
+                }
                 switch outcome {
                 case .close:
                     // The thread or terminal is already open; vanish at once, no fade.
@@ -1538,6 +1613,121 @@ final class Controller: NSObject, NSTextViewDelegate {
                 }
             }
         }
+    }
+
+    // The send went to T3 and its reply shows here: the panel stays, the
+    // keys go back to the app in front, and the prompt box takes a follow-up.
+    private func startMirror(_ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool) {
+        guard let p = panel, let f = field, let content = p.contentView else { return }
+        // First: the resign-key observer fires during the hand-back below.
+        mirror = MirrorState(threadID: m.threadID, url: m.url, toThread: toThread,
+                             since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
+                             typed: typed, turns: [])
+        mirrorGen += 1
+        mirrorView = nil
+        idleTimer?.invalidate()
+        picked = .thread(id: m.threadID)
+        target = picked!
+        chip?.isHidden = true
+        gear?.isHidden = true
+        // What was sent is gone; the thumbnail stays.
+        contextReads += 1
+        Self.discard(window?.windowShot)
+        window = nil
+        context = CaptureContext()
+        removedKinds = []
+        extraImages = []
+        layoutChips()
+
+        let top = thumbnail?.frame.maxY ?? content.bounds.height - 10
+        let x = PanelMetrics.thumb + 20
+        let close = FirstMouseButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!,
+                                     target: self, action: #selector(closeMirror))
+        close.isBordered = false
+        close.contentTintColor = .secondaryLabelColor
+        close.frame = NSRect(x: PanelMetrics.width - 12 - 18, y: top - 18, width: 18, height: 18)
+        close.autoresizingMask = [.minYMargin]
+        close.toolTip = "Close"
+        content.addSubview(close)
+        let label = NSTextField(wrappingLabelWithString: typed)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        label.maximumNumberOfLines = 2
+        label.lineBreakMode = .byTruncatingTail
+        label.cell?.truncatesLastVisibleLine = true
+        label.isSelectable = false
+        label.toolTip = typed
+        label.frame = NSRect(x: x, y: top - 34, width: close.frame.minX - 8 - x, height: 34)
+        label.autoresizingMask = [.minYMargin]
+        content.addSubview(label)
+        sentLabel = label; closeButton = close
+
+        f.string = ""
+        f.placeholder = "Type a follow-up"
+        f.isEditable = true
+        f.needsDisplay = true
+        chipViews.forEach { $0.isEnabled = true }
+        if let s = status {
+            s.stringValue = replyView(nil, waited: 0, toThread: toThread).status
+            s.textColor = .secondaryLabelColor
+            s.toolTip = nil
+            s.frame.origin.x = gear?.frame.minX ?? s.frame.minX
+            s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
+        }
+        handKeysBack()
+        p.onMouseDown = { [weak self] e in self?.mirrorClicked(e) }
+        fitPrompt()
+        pollMirror()
+    }
+
+    // The keys go back to the app in front, as for "✓ Added to"; the panel stays.
+    private func handKeysBack() {
+        guard let p = panel else { return }
+        p.keyable = false
+        p.animationBehavior = .none
+        p.orderOut(nil)
+        p.orderFrontRegardless()
+    }
+
+    @objc private func closeMirror() { dismiss() }
+
+    // A click on the reply panel (not on a button) takes the keys, for a follow-up.
+    private func mirrorClicked(_ e: NSEvent) {
+        guard let p = panel else { return }
+        let onButton = p.contentView?.hitTest(e.locationInWindow) is NSButton
+        if mirrorClickFocuses(keyable: p.keyable, onButton: onButton) {
+            p.keyable = true
+            refocus()
+        }
+    }
+
+    // Reads the reply off the main thread, then asks again after the last
+    // read returned, until Core says to stop or the turn or panel ends.
+    private func pollMirror() {
+        guard let m = mirror else { return }
+        let gen = mirrorGen, thread = m.threadID, since = m.since, prompt = m.prompt, started = m.started
+        let db = config.t3Database
+        mirrorQueue.async { [weak self] in
+            let snapshot = loadReply(databasePath: db, threadID: thread, since: since, prompt: prompt)
+            DispatchQueue.main.async {
+                guard let self, gen == self.mirrorGen, let m = self.mirror else { return }
+                let view = replyView(snapshot, waited: Date().timeIntervalSince(started), toThread: m.toThread)
+                let again = mirrorKeepsPolling(view, last: self.mirrorView)
+                if view != self.mirrorView {
+                    self.mirrorView = view
+                    self.showReply(view)
+                }
+                guard again else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + mirrorPollSeconds) { [weak self] in
+                    guard let self, gen == self.mirrorGen else { return }
+                    self.pollMirror()
+                }
+            }
+        }
+    }
+
+    private func showReply(_ view: ReplyView) {
+        status?.stringValue = view.status
     }
 
     // "✓ Added to <thread>" across the status row for a moment, while the
@@ -1608,6 +1798,11 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     private func dismiss() {
+        mirrorGen += 1
+        mirror = nil; mirrorView = nil; shownBlocks = []
+        followUpSending = false; followUpFailed = false; typedSinceFailure = false
+        panel?.onMouseDown = nil
+        replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; sentLabel = nil; closeButton = nil
         closePopup(refocus: false)
         noticeTimer?.invalidate()
         noticeTimer = nil
