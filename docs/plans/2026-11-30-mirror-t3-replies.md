@@ -391,8 +391,8 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 - [x] Commit: `Add the Show T3 replies setting to the menus`
 
 ### Verification
-- [ ] `scripts/coverage.sh` → `coverage: 100.00% >= 100%`; `swift build -c release --product ShotPrompt` → `Build complete!`.
-- [ ] Each decision and default was seen on the fixture in the check named here, and that check is ticked:
+- [x] `scripts/coverage.sh` → `coverage: 100.00% >= 100%`; `swift build -c release --product ShotPrompt` → `Build complete!`.
+- [ ] Each decision and default was seen on the fixture in the check named here, and that check is ticked: **Phase 2 run:** open only because Task 2.4 check 6 (paste-into-T3 capture) and the menu bar half of Task 2.5 were not run; every other check named below passed.
 
   | Decision or default | Seen in |
   |---|---|
@@ -409,8 +409,8 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
   | Default: only the Custom command (T3 Code) target mirrors | Task 1.1's tests; the regression line below |
   | Default: `T3 is waiting for you` with `Open in T3` | Task 2.3 check 5 (the link's action: Task 3.2) |
   | Default: a long reply scrolls and follows the end unless you scrolled up | Task 2.3 check 3 |
-- [ ] Regression on the fixture with `-mirrorReplies NO`: a send to a project closes at once, a send to a thread shows `✓ Added to …` for a second, an empty panel still closes after 5 s idle and on an app switch.
-- [ ] `pgrep -f .build/debug/ShotPrompt` → no output after the last check; the screen lease is released.
+- [x] Regression on the fixture with `-mirrorReplies NO`: a send to a project closes at once, a send to a thread shows `✓ Added to …` for a second, an empty panel still closes after 5 s idle and on an app switch.
+- [x] `pgrep -f .build/debug/ShotPrompt` → no output after the last check; the screen lease is released.
 
 ## Phase 3: Docs, real T3 check, media and PR
 
