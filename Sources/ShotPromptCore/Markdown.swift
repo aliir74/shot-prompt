@@ -10,6 +10,9 @@ public enum MarkdownBlock: Equatable {
     case quote(String)
     // A follow-up you sent, shown between two replies.
     case prompt(String)
+    // An earlier reply as one line you click to open or close: its turn and
+    // first line. An open one has the reply's blocks after it.
+    case fold(turn: Int, summary: String, open: Bool)
 }
 
 // The language after an opening fence (``` after optional spaces), else nil.
@@ -167,9 +170,32 @@ public struct MirrorTurn: Equatable {
 }
 
 // Every turn's blocks, earliest first. The first prompt is in the panel's
-// header, so only later turns get a prompt block.
-public func mirrorBlocks(_ turns: [MirrorTurn]) -> [MarkdownBlock] {
-    turns.enumerated().flatMap { i, turn in (i == 0 ? [] : [.prompt(turn.prompt)]) + markdownBlocks(turn.markdown) }
+// header, so only later turns get a prompt block. Every reply but the last
+// folds to one line, so the latest reply is not lost under the long first
+// one; the turns in `open` show in full under their line.
+public func mirrorBlocks(_ turns: [MirrorTurn], open: Set<Int> = []) -> [MarkdownBlock] {
+    turns.enumerated().flatMap { i, turn -> [MarkdownBlock] in
+        let blocks = markdownBlocks(turn.markdown)
+        let head: [MarkdownBlock] = i == 0 ? [] : [.prompt(turn.prompt)]
+        guard i < turns.count - 1, !blocks.isEmpty else { return head + blocks }
+        let isOpen = open.contains(i)
+        return head + [.fold(turn: i, summary: foldSummary(blocks), open: isOpen)] + (isOpen ? blocks : [])
+    }
+}
+
+// A folded reply's line: its first block as plain text, on one line.
+public func foldSummary(_ blocks: [MarkdownBlock]) -> String {
+    let text: String
+    switch blocks.first {
+    case .paragraph(let t)?, .heading(_, let t)?, .quote(let t)?, .listItem(_, _, let t)?:
+        text = inlineSpans(t).map(\.text).joined()
+    case .code(_, let t)?: text = t
+    case .prompt(let t)?: text = t
+    case .fold(_, let t, _)?: text = t
+    case nil: text = ""
+    }
+    return text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }.joined(separator: " ")
 }
 
 // The first index where the two lists differ, else the shorter one's count:

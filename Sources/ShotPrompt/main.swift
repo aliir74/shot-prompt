@@ -182,6 +182,12 @@ final class CopyButton: FirstMouseButton {
     var text = ""
 }
 
+// An earlier reply's one line: a click opens or closes it.
+final class FoldButton: FirstMouseButton {
+    var turn = 0
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
 // The reply's document view: its blocks stack down from the top.
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }
@@ -571,6 +577,8 @@ final class Controller: NSObject, NSTextViewDelegate {
     private var copyButton: NSButton?
     private var openButton: NSButton?
     private var shownBlocks: [MarkdownBlock] = []
+    // The earlier replies you opened. A follow-up folds them all again.
+    private var openTurns: Set<Int> = []
     private var followUpSending = false
     // A failed follow-up, or a capture past the limit, keeps its status line
     // until you type, remove a capture or send.
@@ -1688,6 +1696,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             mirror = m0
             mirrorGen += 1
             mirrorView = nil
+            openTurns = []
             followUpSending = false
             f.string = ""
             f.isEditable = true
@@ -1860,9 +1869,33 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     private func showReply(_ view: ReplyView) {
-        guard let m = mirror, let rs = replyScroll, let stack = replyStack, let doc = rs.documentView else { return }
+        guard let rs = replyScroll, let doc = rs.documentView else { return }
         let stick = followsBottom(visibleMaxY: rs.contentView.bounds.maxY, documentHeight: doc.frame.height)
-        let blocks = mirrorBlocks(m.turns + [MirrorTurn(prompt: m.typed, markdown: view.markdown)])
+        drawBlocks(markdown: view.markdown)
+        applyStatus(view)
+        fitPrompt()
+        if stick {
+            rs.contentView.scroll(to: NSPoint(x: 0, y: max(doc.frame.height - rs.contentView.bounds.height, 0)))
+            rs.reflectScrolledClipView(rs.contentView)
+        }
+    }
+
+    // Opens or closes an earlier reply. The line stays where it was on screen.
+    @objc private func toggleFold(_ sender: FoldButton) {
+        if openTurns.remove(sender.turn) == nil { openTurns.insert(sender.turn) }
+        drawBlocks(markdown: mirrorView?.markdown ?? "")
+        fitPrompt()
+        if let rs = replyScroll, let doc = rs.documentView {
+            let y = min(rs.contentView.bounds.minY, max(doc.frame.height - rs.contentView.bounds.height, 0))
+            rs.contentView.scroll(to: NSPoint(x: 0, y: y))
+            rs.reflectScrolledClipView(rs.contentView)
+        }
+    }
+
+    // Redraws the reply's blocks from the first one that changed.
+    private func drawBlocks(markdown: String) {
+        guard let m = mirror, let rs = replyScroll, let stack = replyStack, let doc = rs.documentView else { return }
+        let blocks = mirrorBlocks(m.turns + [MirrorTurn(prompt: m.typed, markdown: markdown)], open: openTurns)
         let from = firstChange(shownBlocks, blocks)
         for v in stack.arrangedSubviews.dropFirst(from) {
             stack.removeArrangedSubview(v)
@@ -1876,12 +1909,6 @@ final class Controller: NSObject, NSTextViewDelegate {
         shownBlocks = blocks
         stack.layoutSubtreeIfNeeded()
         doc.frame = NSRect(x: 0, y: 0, width: rs.contentSize.width, height: stack.fittingSize.height)
-        applyStatus(view)
-        fitPrompt()
-        if stick {
-            rs.contentView.scroll(to: NSPoint(x: 0, y: max(doc.frame.height - rs.contentView.bounds.height, 0)))
-            rs.reflectScrolledClipView(rs.contentView)
-        }
     }
 
     // The status line, its colour and the buttons beside it, for the reply's view.
@@ -2053,6 +2080,19 @@ final class Controller: NSObject, NSTextViewDelegate {
             v.spacing = 6
             rule.widthAnchor.constraint(equalTo: v.widthAnchor).isActive = true
             return v
+        case .fold(let turn, let summary, let open):
+            let b = FoldButton(title: "", target: self, action: #selector(toggleFold(_:)))
+            b.turn = turn
+            b.isBordered = false
+            b.alignment = .left
+            b.lineBreakMode = .byTruncatingTail
+            b.cell?.truncatesLastVisibleLine = true
+            b.attributedTitle = NSAttributedString(string: (open ? "▾ " : "▸ ") + summary, attributes: [
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor,
+            ])
+            b.toolTip = open ? "Hide this reply" : "Show this reply"
+            b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            return b
         }
     }
 
@@ -2153,7 +2193,7 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     private func dismiss() {
         mirrorGen += 1
-        mirror = nil; mirrorView = nil; shownBlocks = []
+        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []
         followUpSending = false; statusNoted = false; actedSinceNote = false
         panel?.onMouseDown = nil
         replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; sentLabel = nil; closeButton = nil

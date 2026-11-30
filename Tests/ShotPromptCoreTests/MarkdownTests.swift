@@ -99,14 +99,34 @@ final class MarkdownTests: XCTestCase {
         XCTAssertNil(copyText(.heading(level: 1, text: "h")))
         XCTAssertNil(copyText(.listItem(marker: "•", depth: 0, text: "i")))
         XCTAssertNil(copyText(.prompt("ask")))
+        XCTAssertNil(copyText(.fold(turn: 0, summary: "s", open: false)))
     }
 
     func testMirrorBlocks() {
         XCTAssertEqual(mirrorBlocks([MirrorTurn(prompt: "ask", markdown: "A")]), [.paragraph("A")])
-        XCTAssertEqual(mirrorBlocks([MirrorTurn(prompt: "ask", markdown: "A"), MirrorTurn(prompt: "shorter", markdown: "B")]),
-                       [.paragraph("A"), .prompt("shorter"), .paragraph("B")],
-                       "the first prompt is in the panel's header")
+        XCTAssertEqual(mirrorBlocks([MirrorTurn(prompt: "ask", markdown: "A\n\nA2"), MirrorTurn(prompt: "shorter", markdown: "B")]),
+                       [.fold(turn: 0, summary: "A", open: false), .prompt("shorter"), .paragraph("B")],
+                       "the first prompt is in the panel's header, and an earlier reply folds")
         XCTAssertEqual(mirrorBlocks([]), [])
+    }
+
+    func testMirrorBlocksOpenFold() {
+        let turns = [MirrorTurn(prompt: "a", markdown: "A\n\nA2"), MirrorTurn(prompt: "b", markdown: "B"),
+                     MirrorTurn(prompt: "c", markdown: "C")]
+        XCTAssertEqual(mirrorBlocks(turns, open: [1]),
+                       [.fold(turn: 0, summary: "A", open: false),
+                        .prompt("b"), .fold(turn: 1, summary: "B", open: true), .paragraph("B"),
+                        .prompt("c"), .paragraph("C")])
+        XCTAssertEqual(mirrorBlocks(turns, open: [2]).last, .paragraph("C"), "the last reply never folds")
+        XCTAssertEqual(mirrorBlocks([MirrorTurn(prompt: "a", markdown: ""), MirrorTurn(prompt: "b", markdown: "B")]),
+                       [.prompt("b"), .paragraph("B")], "an empty reply has no line to fold")
+    }
+
+    func testFoldSummary() {
+        XCTAssertEqual(foldSummary(markdownBlocks("**Gap found:** the flow\ncloses.\n\nMore")), "Gap found: the flow closes.")
+        XCTAssertEqual(foldSummary(markdownBlocks("```sh\nls\npwd\n```")), "ls pwd")
+        XCTAssertEqual(foldSummary(markdownBlocks("- [link](https://x.y) item")), "link (https://x.y) item")
+        XCTAssertEqual(foldSummary([]), "")
     }
 
     func testFirstChange() {
