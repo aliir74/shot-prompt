@@ -29,6 +29,11 @@
 // the capture known, it also names the UI element under it and can add a
 // shot of the whole window with the capture outlined. A capture taken while
 // you type adds to the prompt's screenshots.
+// After a send to T3 Code (the Custom command target) the panel stays open:
+// it hands the keys back to the app in front, shows the thread's reply as it
+// arrives (read from T3's database), takes follow-ups into that thread and
+// captures that join them, and closes only on Esc while focused or its ×.
+// The "Show T3 replies" setting turns this off; Shift+Enter inverts it for one send.
 
 // This file is the AppKit shell: windows, views, event monitors, timers and
 // observers. Every decision it acts on lives in ShotPromptCore, which has the tests.
@@ -124,6 +129,13 @@ final class PromptPanel: NSPanel {
     // Off while "✓ Added to" shows, so the keys go back to the app in front.
     var keyable = true
     override var canBecomeKey: Bool { keyable }
+    // A reply panel hears each click first, to take the keys back on a click.
+    var onMouseDown: ((NSEvent) -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { onMouseDown?(event) }
+        super.sendEvent(event)
+    }
 
     // Cmd+A, Cmd+V and the other edit shortcuts, which a menu bar would map.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -147,6 +159,32 @@ final class ClickView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) { onClick() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+// A button that works on the first click while its panel does not have the
+// keys, and never takes them: a reply panel hands the keys back to your app.
+class FirstMouseButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        refusesFirstResponder = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        refusesFirstResponder = true
+    }
+}
+
+// A copy button on a code block or quote: it carries the text it copies.
+final class CopyButton: FirstMouseButton {
+    var text = ""
+}
+
+// The reply's document view: its blocks stack down from the top.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }
 
 // NSTextView has no placeholder of its own.
@@ -498,6 +536,46 @@ final class Controller: NSObject, NSTextViewDelegate {
     private var mouseDown: CGPoint?
     private var drag: (down: CGPoint, up: CGPoint, at: Date)?
     private var mouseMonitor: Any?
+    // The reply panel: after a send to T3 the panel stays, shows the thread's
+    // reply as it arrives and takes follow-ups into that thread.
+    private struct MirrorState {
+        let threadID: String
+        var url: URL?
+        var toThread: Bool
+        // The send's time as T3 stores it, less the clock skew, and the prompt
+        // as sent: they find the message this send made.
+        var since: String
+        var prompt: String
+        var started: Date
+        // When the send finished: the 20 s "not shown yet" wait counts from here.
+        var shown: Date
+        // This turn's message once found, and the earlier turn's, which this
+        // turn's lookup must pass over (a follow-up may repeat its text).
+        var anchor: ReplyAnchor?
+        var after: ReplyAnchor?
+        // Since when the view has been settled and unchanged.
+        var steadySince: Date?
+        // What you typed for the turn on screen, and the earlier turns.
+        var typed: String
+        var turns: [MirrorTurn]
+    }
+    private var mirror: MirrorState?
+    // Bumped when a turn ends or the panel closes, so a late poll is dropped.
+    private var mirrorGen = 0
+    private var mirrorView: ReplyView?
+    private let mirrorQueue = DispatchQueue(label: "ShotPrompt.mirror", qos: .utility)
+    private var sentLabel: NSTextField?
+    private var closeButton: NSButton?
+    private var replyScroll: NSScrollView?
+    private var replyStack: NSStackView?
+    private var copyButton: NSButton?
+    private var openButton: NSButton?
+    private var shownBlocks: [MarkdownBlock] = []
+    private var followUpSending = false
+    // A failed follow-up, or a capture past the limit, keeps its status line
+    // until you type, remove a capture or send.
+    private var statusNoted = false
+    private var actedSinceNote = false
 
     func start() {
         for watcher in watchers {
@@ -550,7 +628,8 @@ final class Controller: NSObject, NSTextViewDelegate {
         // A new capture while typing joins the prompt's screenshots. While a
         // send is running, the sent screenshots stay.
         switch captureAction(hasText: hasText && !sent, editable: field?.isEditable ?? true,
-                             count: 1 + extraImages.count, pasteIntoT3: toT3) {
+                             count: mirrorCaptureCount(mirroring: mirror != nil, extra: extraImages.count),
+                             pasteIntoT3: toT3, mirroring: mirrorTakesInput(mirroring: mirror != nil, noticeShowing: sent)) {
         case .ignore:
             return
         case .addImage:
@@ -559,6 +638,13 @@ final class Controller: NSObject, NSTextViewDelegate {
         case .full:
             status?.stringValue = "\(maxCaptures) captures at most; remove one to add another"
             layoutStatus()
+            // In a reply panel the next poll must not write over it.
+            if mirror != nil {
+                statusNoted = true
+                actedSinceNote = false
+                status?.textColor = .secondaryLabelColor
+                fitMirrorStatus()
+            }
         case .pasteIntoT3:
             dismiss()
             paste(url, into: app!)
@@ -769,7 +855,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         guard let content = panel?.contentView, scroll != nil else { return }
         chipViews.forEach { $0.removeFromSuperview() }
         chipViews = contextChips(context).map { chip in
-            let b = NSButton(title: chip.label, target: self, action: #selector(removeChip(_:)))
+            let b = FirstMouseButton(title: chip.label, target: self, action: #selector(removeChip(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
@@ -787,7 +873,8 @@ final class Controller: NSObject, NSTextViewDelegate {
                 NSImage(contentsOf: url)?.draw(in: r)
                 return true
             }
-            let b = NSButton(title: "Capture \(i + 2)", target: self, action: #selector(removeImage(_:)))
+            let n = captureNumber(index: i, hasFirst: mirror == nil)
+            let b = FirstMouseButton(title: "Capture \(n)", target: self, action: #selector(removeImage(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
@@ -795,7 +882,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             b.imagePosition = .imageLeading
             b.refusesFirstResponder = true
             b.tag = i
-            b.toolTip = "Capture \(i + 2), sent with the prompt. Click to remove it."
+            b.toolTip = "Capture \(n), sent with the prompt. Click to remove it."
             chipViews.append(b)
         }
         let layout = chipLayout(widths: chipViews.map { $0.fittingSize.width },
@@ -813,6 +900,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         guard extraImages.indices.contains(sender.tag) else { return }
         extraImages.remove(at: sender.tag)
         layoutChips()
+        releaseNote()
         refocus()
     }
 
@@ -1191,7 +1279,12 @@ final class Controller: NSObject, NSTextViewDelegate {
 
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: p, queue: .main
-        ) { [weak self] _ in self?.dismissIfEmpty() }
+        ) { [weak self] _ in
+            // A reply panel gives the keys back for good: a later click on a
+            // button must not take them from your app.
+            if self?.mirror != nil { self?.panel?.keyable = false }
+            self?.dismissIfEmpty()
+        }
         armIdle()
     }
 
@@ -1366,6 +1459,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     // The chip at the right edge as wide as its label, the hint at full width
     // first; a long message takes the room and the chip shrinks to its minimum.
     private func layoutStatus() {
+        guard mirror == nil else { return }
         guard let b = chip, let s = status, let cell = s.cell else { return }
         // The cell's size includes the label's inner padding; the bare text
         // width is a few points short and would cut the hint off.
@@ -1421,13 +1515,16 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     private func dismissIfEmpty() {
         // The panel resigns key when the popup takes the keys.
-        if hasText || menuOpen || popup != nil || sent { return }
+        guard emptyPanelCloses(hasText: hasText, menuOpen: menuOpen, popupOpen: popup != nil, sent: sent,
+                               mirroring: mirror != nil) else { return }
         // Still dictating: look again later instead of closing.
         if dictating { return armIdle() }
         dismiss()
     }
 
     func textDidChange(_ notification: Notification) {
+        // Typing after a failed follow-up brings the reply's own status back.
+        releaseNote()
         idleTimer?.invalidate()
         if !hasText { armIdle() }
         field?.needsDisplay = true
@@ -1451,9 +1548,17 @@ final class Controller: NSObject, NSTextViewDelegate {
         (sv.contentView as? TopClipView)?.pinTop = !fit.scrolls
         sv.frame = NSRect(x: sv.frame.minX, y: PanelMetrics.bottom + chipsHeight,
                           width: sv.frame.width, height: fit.height)
-        if panelTarget != fit.panelHeight {
-            panelTarget = fit.panelHeight
-            let frame = grownFrame(p.frame, height: fit.panelHeight, visible: p.screen?.visibleFrame)
+        var height = fit.panelHeight
+        if mirror != nil {
+            let m = fitMirror(replyContent: replyScroll?.documentView?.frame.height ?? 0, promptHeight: fit.height,
+                              chips: chipsHeight, visibleHeight: (p.screen ?? NSScreen.main!).visibleFrame.height)
+            height = m.panelHeight
+            replyScroll?.frame = NSRect(x: 12, y: m.replyY, width: PanelMetrics.width - 24, height: m.replyHeight)
+            replyScroll?.hasVerticalScroller = m.scrolls
+        }
+        if panelTarget != height {
+            panelTarget = height
+            let frame = grownFrame(p.frame, height: height, visible: p.screen?.visibleFrame)
             // A child window follows the panel's moves, not its resizes.
             placePopup(panelFrame: frame)
             // The thumbnail keeps to the top edge by autoresizing.
@@ -1484,8 +1589,8 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch textCommand(NSStringFromSelector(selector), hasPicker: chip != nil) {
-        case .send: send()
+        switch textCommand(NSStringFromSelector(selector), hasPicker: chip != nil, mirroring: mirror != nil) {
+        case .send: send(shift: NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false)
         case .dismiss: dismiss()
         case .openPicker: togglePopup()
         case .none: return false
@@ -1493,18 +1598,28 @@ final class Controller: NSObject, NSTextViewDelegate {
         return true
     }
 
-    private func send() {
+    private func send(shift: Bool) {
         guard let url = image, let f = field else { return }
         guard let typed = sendablePrompt(f.string) else { return }
-        let prompt = promptWithContext(typed, context, captures: 1 + extraImages.count)
-        let images = [url] + [context.windowShot].compactMap { $0 } + extraImages
+        // A follow-up in a reply panel carries what you typed and the captures added since.
+        let payload = followupPayload(typed: typed, context: context,
+                                      images: [url] + [context.windowShot].compactMap { $0 },
+                                      extra: extraImages, mirroring: mirror != nil)
+        let prompt = payload.prompt, images = payload.images
+        followUpSending = mirror != nil
+        statusNoted = false
+        actedSinceNote = false
         let sentTo = target
         let app = self.app ?? currentTarget()
+        let started = Date()
+        let mirrors = mirrorsReply(setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
+                                   shift: shift, app: app)
         let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: defaultFolder())
         f.isEditable = false
         chip?.isEnabled = false
         chipViews.forEach { $0.isEnabled = false }
         status?.stringValue = thread == nil ? "launching…" : "sending…"
+        if mirror != nil { status?.textColor = .secondaryLabelColor }
         layoutStatus()
         if case .newThread = sentTo, app.usesProject {
             UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders), forKey: recentFoldersKey)
@@ -1520,14 +1635,25 @@ final class Controller: NSObject, NSTextViewDelegate {
                 // Esc during the send closed this panel, and a newer capture
                 // may be on screen: leave it alone.
                 guard self.field === f else { return }
+                if let m = mirrorStart(ok: ok, output: out, target: sentTo, mirrors: mirrors) {
+                    var toThread = false
+                    if case .thread = sentTo { toThread = true }
+                    self.startMirror(m, typed: typed, prompt: prompt, started: started, toThread: toThread)
+                    return
+                }
                 switch outcome {
                 case .close:
                     // The thread or terminal is already open; vanish at once, no fade.
                     self.panel?.animationBehavior = .none
                     self.dismiss()
                 case .notice(let text):
+                    // A late poll of the reply must not write over the notice.
+                    if self.mirror != nil { self.mirrorGen += 1 }
                     self.showNotice(text)
                 case .failure(let message):
+                    self.followUpSending = false
+                    self.statusNoted = self.mirror != nil
+                    self.actedSinceNote = false
                     f.isEditable = true
                     self.chip?.isEnabled = true
                     self.chipViews.forEach { $0.isEnabled = true }
@@ -1535,8 +1661,426 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.status?.stringValue = message
                     self.status?.textColor = .systemRed
                     self.layoutStatus()
+                    self.fitMirrorStatus()
                 }
             }
+        }
+    }
+
+    // The send went to T3 and its reply shows here: the panel stays, the
+    // keys go back to the app in front, and the prompt box takes a follow-up.
+    private func startMirror(_ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool) {
+        guard let p = panel, let f = field, let content = p.contentView else { return }
+        if var m0 = mirror {
+            // A follow-up: the turn on screen joins the earlier ones, and its
+            // polling stops; the new turn's reply shows under it.
+            m0.turns.append(MirrorTurn(prompt: m0.typed, markdown: mirrorView?.markdown ?? ""))
+            m0.since = mirrorSince(sendStarted: started)
+            m0.prompt = prompt
+            m0.typed = typed
+            m0.started = started
+            m0.shown = Date()
+            m0.after = m0.anchor ?? m0.after
+            m0.anchor = nil
+            m0.steadySince = nil
+            m0.toThread = true
+            if let u = m.url { m0.url = u }
+            mirror = m0
+            mirrorGen += 1
+            mirrorView = nil
+            followUpSending = false
+            f.string = ""
+            f.isEditable = true
+            f.placeholder = "Type a follow-up"
+            f.needsDisplay = true
+            chipViews.forEach { $0.isEnabled = true }
+            extraImages = []
+            layoutChips()
+            status?.stringValue = replyView(nil, waited: 0, toThread: true).status
+            status?.textColor = .secondaryLabelColor
+            status?.toolTip = nil
+            handKeysBack()
+            pollMirror()
+            return
+        }
+        // First: the resign-key observer fires during the hand-back below.
+        mirror = MirrorState(threadID: m.threadID, url: m.url, toThread: toThread,
+                             since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
+                             shown: Date(), typed: typed, turns: [])
+        mirrorGen += 1
+        mirrorView = nil
+        idleTimer?.invalidate()
+        picked = .thread(id: m.threadID)
+        target = picked!
+        chip?.isHidden = true
+        gear?.isHidden = true
+        // What was sent is gone; the thumbnail stays.
+        contextReads += 1
+        Self.discard(window?.windowShot)
+        window = nil
+        context = CaptureContext()
+        removedKinds = []
+        extraImages = []
+        layoutChips()
+
+        let top = thumbnail?.frame.maxY ?? content.bounds.height - 10
+        let x = PanelMetrics.thumb + 20
+        let close = FirstMouseButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!,
+                                     target: self, action: #selector(closeMirror))
+        close.isBordered = false
+        close.contentTintColor = .secondaryLabelColor
+        close.frame = NSRect(x: PanelMetrics.width - 12 - 18, y: top - 18, width: 18, height: 18)
+        close.autoresizingMask = [.minYMargin]
+        close.toolTip = "Close"
+        content.addSubview(close)
+        let label = NSTextField(wrappingLabelWithString: typed)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        label.maximumNumberOfLines = 2
+        label.lineBreakMode = .byTruncatingTail
+        label.cell?.truncatesLastVisibleLine = true
+        label.isSelectable = false
+        label.toolTip = typed
+        label.frame = NSRect(x: x, y: top - 34, width: close.frame.minX - 8 - x, height: 34)
+        label.autoresizingMask = [.minYMargin]
+        content.addSubview(label)
+        sentLabel = label; closeButton = close
+
+        // The reply, between the header and the follow-up box. fitPrompt places it.
+        let rs = NSScrollView(frame: NSRect(x: 12, y: PanelMetrics.bottom, width: PanelMetrics.width - 24,
+                                            height: MirrorMetrics.minReply))
+        rs.drawsBackground = false
+        rs.borderType = .noBorder
+        rs.automaticallyAdjustsContentInsets = false
+        rs.verticalScroller = ThinScroller()
+        rs.hasVerticalScroller = false
+        rs.autohidesScrollers = true
+        rs.autoresizingMask = []
+        let doc = FlippedView(frame: NSRect(x: 0, y: 0, width: rs.contentSize.width, height: 0))
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: doc.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+        ])
+        rs.documentView = doc
+        content.addSubview(rs)
+        let copy = FirstMouseButton(title: "Copy", target: self, action: #selector(copyReply(_:)))
+        copy.bezelStyle = .inline
+        copy.controlSize = .small
+        copy.font = .systemFont(ofSize: 11)
+        copy.toolTip = "Copy the reply's markdown"
+        copy.sizeToFit()
+        copy.frame.origin = NSPoint(x: PanelMetrics.width - 12 - copy.frame.width, y: 10)
+        copy.isHidden = true
+        content.addSubview(copy)
+        let open = FirstMouseButton(title: "", target: self, action: #selector(openInT3))
+        open.isBordered = false
+        open.attributedTitle = NSAttributedString(string: "Open in T3", attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.linkColor,
+        ])
+        open.toolTip = "Open this thread in T3 Code"
+        open.sizeToFit()
+        open.frame.origin = NSPoint(x: copy.frame.minX - 8 - open.frame.width, y: 10)
+        open.isHidden = true
+        content.addSubview(open)
+        replyScroll = rs; replyStack = stack; copyButton = copy; openButton = open
+
+        f.string = ""
+        f.placeholder = "Type a follow-up"
+        f.isEditable = true
+        f.needsDisplay = true
+        chipViews.forEach { $0.isEnabled = true }
+        if let s = status {
+            s.stringValue = replyView(nil, waited: 0, toThread: toThread).status
+            s.textColor = .secondaryLabelColor
+            s.toolTip = nil
+            s.frame.origin.x = gear?.frame.minX ?? s.frame.minX
+            s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
+        }
+        handKeysBack()
+        p.onMouseDown = { [weak self] e in self?.mirrorClicked(e) }
+        fitPrompt()
+        pollMirror()
+    }
+
+    // The keys go back to the app in front, as for "✓ Added to"; the panel stays.
+    private func handKeysBack() {
+        guard let p = panel else { return }
+        p.keyable = false
+        p.animationBehavior = .none
+        p.orderOut(nil)
+        p.orderFrontRegardless()
+    }
+
+    @objc private func closeMirror() { dismiss() }
+
+    // A click on the reply panel (not on a button) takes the keys, for a follow-up.
+    private func mirrorClicked(_ e: NSEvent) {
+        guard let p = panel, mirrorTakesInput(mirroring: mirror != nil, noticeShowing: sent) else { return }
+        let onButton = p.contentView?.hitTest(e.locationInWindow) is NSButton
+        if mirrorClickFocuses(hasKeys: p.isKeyWindow, onButton: onButton) {
+            p.keyable = true
+            refocus()
+        }
+    }
+
+    // Reads the reply off the main thread, then asks again after the last
+    // read returned, until Core says to stop or the turn or panel ends.
+    private func pollMirror() {
+        guard let m = mirror else { return }
+        let gen = mirrorGen, thread = m.threadID, since = m.since, prompt = m.prompt, after = m.after
+        let db = config.t3Database
+        mirrorQueue.async { [weak self] in
+            let snapshot = loadReply(databasePath: db, threadID: thread, since: since, prompt: prompt, after: after)
+            DispatchQueue.main.async {
+                guard let self, gen == self.mirrorGen, var m = self.mirror else { return }
+                let now = Date()
+                let poll = mirrorPoll(snapshot, last: self.mirrorView, steadySince: m.steadySince,
+                                      waited: now.timeIntervalSince(m.shown), toThread: m.toThread, now: now)
+                if let a = snapshot?.anchor { m.anchor = a }
+                m.steadySince = poll.steadySince
+                self.mirror = m
+                if poll.view != self.mirrorView {
+                    self.mirrorView = poll.view
+                    self.showReply(poll.view)
+                }
+                guard poll.again else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + mirrorPollSeconds) { [weak self] in
+                    guard let self, gen == self.mirrorGen else { return }
+                    self.pollMirror()
+                }
+            }
+        }
+    }
+
+    private func showReply(_ view: ReplyView) {
+        guard let m = mirror, let rs = replyScroll, let stack = replyStack, let doc = rs.documentView else { return }
+        let stick = followsBottom(visibleMaxY: rs.contentView.bounds.maxY, documentHeight: doc.frame.height)
+        let blocks = mirrorBlocks(m.turns + [MirrorTurn(prompt: m.typed, markdown: view.markdown)])
+        let from = firstChange(shownBlocks, blocks)
+        for v in stack.arrangedSubviews.dropFirst(from) {
+            stack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        for block in blocks[from...] {
+            let v = blockView(block)
+            stack.addArrangedSubview(v)
+            v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        shownBlocks = blocks
+        stack.layoutSubtreeIfNeeded()
+        doc.frame = NSRect(x: 0, y: 0, width: rs.contentSize.width, height: stack.fittingSize.height)
+        applyStatus(view)
+        fitPrompt()
+        if stick {
+            rs.contentView.scroll(to: NSPoint(x: 0, y: max(doc.frame.height - rs.contentView.bounds.height, 0)))
+            rs.reflectScrolledClipView(rs.contentView)
+        }
+    }
+
+    // The status line, its colour and the buttons beside it, for the reply's view.
+    private func applyStatus(_ view: ReplyView) {
+        guard let m = mirror, let s = status else { return }
+        let chrome = replyChrome(view: view, hasURL: m.url != nil)
+        openButton?.isHidden = !chrome.showsOpen
+        copyButton?.isHidden = !chrome.showsCopy
+        if !statusHeld(sending: followUpSending, noted: statusNoted, actedSinceNote: actedSinceNote) {
+            s.stringValue = view.status
+            s.toolTip = nil
+            switch chrome.tone {
+            case .attention: s.textColor = .systemOrange
+            case .error: s.textColor = .systemRed
+            case .normal: s.textColor = .secondaryLabelColor
+            }
+        }
+        fitMirrorStatus()
+    }
+
+    // The status line in a reply panel runs up to the buttons that show. They
+    // come and go, so the width is set each time.
+    private func fitMirrorStatus() {
+        guard mirror != nil, let s = status, let content = s.superview else { return }
+        let right: CGFloat
+        if let b = openButton, !b.isHidden { right = b.frame.minX - 8 }
+        else if let b = copyButton, !b.isHidden { right = b.frame.minX - 8 }
+        else { right = content.bounds.width - 12 }
+        s.frame.size.width = max(right - s.frame.minX, 0)
+    }
+
+    // Typing or removing a capture brings the reply's own status back.
+    private func releaseNote() {
+        guard statusNoted && !actedSinceNote else { return }
+        actedSinceNote = true
+        if let v = mirrorView { applyStatus(v) }
+    }
+
+    // The width a reply label wraps at, after what its box takes on the sides.
+    private func replyWidth(less indent: CGFloat) -> CGFloat {
+        (replyScroll?.contentSize.width ?? PanelMetrics.width - 24) - indent
+    }
+
+    private func wrappingLabel(_ text: NSAttributedString, indent: CGFloat) -> NSTextField {
+        let l = NSTextField(labelWithAttributedString: text)
+        l.isSelectable = false
+        l.lineBreakMode = .byWordWrapping
+        l.maximumNumberOfLines = 0
+        l.cell?.wraps = true
+        l.preferredMaxLayoutWidth = replyWidth(less: indent)
+        l.setContentCompressionResistancePriority(.required, for: .vertical)
+        return l
+    }
+
+    // Bold, italic and code from the inline markdown; a link comes as "text (url)".
+    private func inlineText(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSMutableAttributedString {
+        let out = NSMutableAttributedString()
+        for span in inlineSpans(text) {
+            var f = font
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: color]
+            if span.code {
+                f = .monospacedSystemFont(ofSize: 12, weight: .regular)
+                attrs[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.08)
+            }
+            if span.bold { f = NSFontManager.shared.convert(f, toHaveTrait: .boldFontMask) }
+            if span.italic { f = NSFontManager.shared.convert(f, toHaveTrait: .italicFontMask) }
+            attrs[.font] = f
+            out.append(NSAttributedString(string: span.text, attributes: attrs))
+        }
+        return out
+    }
+
+    // A box with a copy button at its top right, for a code block or a quote.
+    private func copyBox(_ label: NSTextField, copy text: String, leading: CGFloat, fill: NSColor?,
+                         bar: Bool) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        if let fill {
+            box.effectiveAppearance.performAsCurrentDrawingAppearance { box.layer?.backgroundColor = fill.cgColor }
+            box.layer?.cornerRadius = 6
+        }
+        let b = CopyButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")!,
+                           target: self, action: #selector(copyBlock(_:)))
+        b.text = text
+        b.isBordered = false
+        b.contentTintColor = .secondaryLabelColor
+        b.toolTip = "Copy"
+        for v in [label, b] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(v)
+        }
+        var constraints = [
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: leading),
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 6),
+            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: b.leadingAnchor, constant: -4),
+            b.topAnchor.constraint(equalTo: box.topAnchor, constant: 4),
+            b.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -4),
+            b.widthAnchor.constraint(equalToConstant: 18),
+            b.heightAnchor.constraint(equalToConstant: 18),
+        ]
+        if bar {
+            let line = NSBox()
+            line.boxType = .custom
+            line.borderWidth = 0
+            line.fillColor = .tertiaryLabelColor
+            line.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(line)
+            constraints += [
+                line.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                line.topAnchor.constraint(equalTo: box.topAnchor, constant: 2),
+                line.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
+                line.widthAnchor.constraint(equalToConstant: 3),
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
+        return box
+    }
+
+    // One view per markdown block. No label is selectable: a click on the
+    // reply leaves the follow-up box as the first responder.
+    private func blockView(_ block: MarkdownBlock) -> NSView {
+        let body = NSFont.systemFont(ofSize: 13)
+        switch block {
+        case .paragraph(let text):
+            return wrappingLabel(inlineText(text, font: body), indent: 0)
+        case .heading(let level, let text):
+            let font = NSFont.systemFont(ofSize: level <= 2 ? 14 : 13, weight: .semibold)
+            return wrappingLabel(inlineText(text, font: font), indent: 0)
+        case .listItem(let marker, let depth, let text):
+            let indent = CGFloat(depth) * 14
+            // The text column clears the marker: a "12." wider than the tab stop sent the
+            // text to the next default stop, onto a line the label did not measure (it
+            // showed the number alone). Digits are tabular, and a number is measured as at
+            // least two digits, so items 1 to 99 of one list share a column.
+            let markerFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            let digits = marker.filter(\.isNumber).count
+            let sample = digits == 0 ? marker
+                : String(repeating: "0", count: max(2, digits)) + marker.filter { !$0.isNumber }
+            let gap = max(16, ceil((sample as NSString).size(withAttributes: [.font: markerFont]).width) + 6)
+            let para = NSMutableParagraphStyle()
+            para.firstLineHeadIndent = indent
+            para.headIndent = indent + gap
+            para.tabStops = [NSTextTab(textAlignment: .left, location: indent + gap)]
+            let line = NSMutableAttributedString(string: marker + "\t", attributes: [
+                .font: markerFont, .foregroundColor: NSColor.labelColor,
+            ])
+            line.append(inlineText(text, font: body))
+            line.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: line.length))
+            return wrappingLabel(line, indent: 0)
+        case .code(_, let text):
+            let label = wrappingLabel(NSAttributedString(string: text, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.labelColor,
+            ]), indent: 8 + 4 + 18 + 4)
+            return copyBox(label, copy: copyText(block) ?? text, leading: 8,
+                           fill: NSColor.labelColor.withAlphaComponent(0.08), bar: false)
+        case .quote(let text):
+            let label = wrappingLabel(inlineText(text, font: body, color: .secondaryLabelColor), indent: 3 + 8 + 4 + 18 + 4)
+            return copyBox(label, copy: copyText(block) ?? text, leading: 11, fill: nil, bar: true)
+        case .prompt(let text):
+            let rule = NSBox()
+            rule.boxType = .separator
+            let label = wrappingLabel(NSAttributedString(string: "You: " + text, attributes: [
+                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+            ]), indent: 0)
+            let v = NSStackView(views: [rule, label])
+            v.orientation = .vertical
+            v.alignment = .leading
+            v.spacing = 6
+            rule.widthAnchor.constraint(equalTo: v.widthAnchor).isActive = true
+            return v
+        }
+    }
+
+    @objc private func copyBlock(_ sender: CopyButton) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(sender.text, forType: .string)
+        sender.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in
+            sender?.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")
+        }
+    }
+
+    // `Copy`: the latest reply's markdown source.
+    @objc private func copyReply(_ sender: NSButton) {
+        guard let text = mirrorView?.markdown else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        sender.title = "Copied"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in sender?.title = "Copy" }
+    }
+
+    // `Open in T3`: the thread's link, in the T3 app when it is installed.
+    @objc private func openInT3() {
+        guard let url = mirror?.url else { return }
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) {
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -1608,6 +2152,11 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     private func dismiss() {
+        mirrorGen += 1
+        mirror = nil; mirrorView = nil; shownBlocks = []
+        followUpSending = false; statusNoted = false; actedSinceNote = false
+        panel?.onMouseDown = nil
+        replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; sentLabel = nil; closeButton = nil
         closePopup(refocus: false)
         noticeTimer?.invalidate()
         noticeTimer = nil
@@ -1707,6 +2256,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         menu.addItem(pick)
         menu.addItem(toggle("Paste captures taken in T3 into its chat", pasteIntoT3Key,
                             UserDefaults.standard.bool(forKey: pasteIntoT3Key), needsAX: true))
+        let mirrorItem = toggle("Show T3 replies", mirrorRepliesKey,
+                                mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))
+        mirrorItem.toolTip = "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
+        menu.addItem(mirrorItem)
         menu.addItem(.separator())
         menu.addItem(header("Start on the last thread or project used"))
         let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))

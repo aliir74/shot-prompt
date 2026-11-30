@@ -161,3 +161,41 @@ public func chipLayout(widths: [CGFloat], x: CGFloat, maxX: CGFloat) -> ChipLayo
     let height = frames.isEmpty ? 0 : (row + 1) * (ChipMetrics.height + ChipMetrics.gap) + 2
     return ChipLayout(frames: frames, height: height)
 }
+
+public enum MirrorMetrics {
+    // The thumbnail row at the top of a reply panel.
+    public static let header: CGFloat = PanelMetrics.thumb + 20
+    public static let gap: CGFloat = 8
+    public static let minReply: CGFloat = 44
+    public static let maxReply: CGFloat = 420
+    // How close to the bottom counts as "at the bottom" for following new text.
+    public static let followSlack: CGFloat = 24
+}
+
+public struct MirrorFit: Equatable {
+    // The reply view's bottom edge, from the panel's bottom.
+    public let replyY: CGFloat
+    public let replyHeight: CGFloat
+    // The reply is taller than its view: show a scroller.
+    public let scrolls: Bool
+    public let panelHeight: CGFloat
+}
+
+// A reply panel, bottom to top: the status row, the chips, the follow-up
+// prompt, the reply, the thumbnail row. The reply grows to its content, from
+// minReply up to maxReply or what the screen has room for, then scrolls.
+public func fitMirror(replyContent: CGFloat, promptHeight: CGFloat, chips: CGFloat, visibleHeight: CGFloat) -> MirrorFit {
+    let replyY = PanelMetrics.bottom + chips + promptHeight + MirrorMetrics.gap
+    let room = visibleHeight - 16 - replyY - MirrorMetrics.gap - MirrorMetrics.header
+    let cap = max(MirrorMetrics.minReply, min(MirrorMetrics.maxReply, room))
+    let content = ceil(replyContent)
+    let height = min(max(content, MirrorMetrics.minReply), cap)
+    return MirrorFit(replyY: replyY, replyHeight: height, scrolls: content > cap,
+                     panelHeight: replyY + height + MirrorMetrics.gap + MirrorMetrics.header)
+}
+
+// New text keeps the reply scrolled to the bottom only while you are there;
+// scroll up to read and it stays put.
+public func followsBottom(visibleMaxY: CGFloat, documentHeight: CGFloat) -> Bool {
+    documentHeight - visibleMaxY <= MirrorMetrics.followSlack
+}

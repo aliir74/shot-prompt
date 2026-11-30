@@ -1,0 +1,340 @@
+import Foundation
+import SQLite3
+
+// After a send to T3 Code, the panel can stay open and show the thread's reply
+// as it arrives. Everything that decides how lives here; main.swift only draws.
+
+// The UserDefaults key of "Show T3's reply in the panel".
+public let mirrorRepliesKey = "mirrorReplies"
+
+// The setting is on unless it was turned off.
+public func mirrorRepliesSetting(_ stored: Any?) -> Bool {
+    settingFlag(stored) ?? true
+}
+
+// Whether this send shows its reply: only the Custom command (T3 Code) target
+// can, and Shift+Enter inverts the setting for one send, follow-ups included.
+public func mirrorsReply(setting: Bool, shift: Bool, app: Target) -> Bool {
+    app == .command && setting != shift
+}
+
+// A T3 thread's address, as t3-dispatch prints it:
+// http://127.0.0.1:3773/<environment id>/<thread id>.
+public struct ThreadLink: Equatable {
+    public let id: String
+    public let url: URL
+}
+
+// Only a link to this Mac is a thread; a GitHub or other web address that
+// the dispatcher prints is never taken for one.
+public let threadLinkHosts: Set<String> = ["127.0.0.1", "localhost"]
+
+// The last line of the output that is a thread link. stdout and stderr come
+// merged, so later lines that are not links are skipped.
+public func threadLink(dispatchOutput: String) -> ThreadLink? {
+    for line in dispatchOutput.split(separator: "\n").reversed() {
+        guard let url = URL(string: line.trimmingCharacters(in: .whitespaces)),
+              ["http", "https"].contains(url.scheme ?? ""), threadLinkHosts.contains(url.host ?? "") else { continue }
+        let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        if parts.count == 2 { return ThreadLink(id: parts[1], url: url) }
+    }
+    return nil
+}
+
+// Where the panel follows the reply: the thread and, when known, its link.
+public struct MirrorStart: Equatable {
+    public let threadID: String
+    public let url: URL?
+}
+
+// What a finished send mirrors, or nil to close the panel as before. An open
+// thread's id is the target's; its link is used only when it names that same
+// thread. A new thread's id and link both come from the output.
+public func mirrorStart(ok: Bool, output: String, target: SendTarget, mirrors: Bool) -> MirrorStart? {
+    guard ok, mirrors else { return nil }
+    let link = threadLink(dispatchOutput: output)
+    switch target {
+    case .thread(let id):
+        return MirrorStart(threadID: id, url: link?.id == id ? link?.url : nil)
+    case .newThread:
+        return link.map { MirrorStart(threadID: $0.id, url: $0.url) }
+    }
+}
+
+// How often the panel reads T3's database while a reply arrives.
+public let mirrorPollSeconds: TimeInterval = 0.3
+// How far before the send the anchor message may be stamped (clock skew).
+public let mirrorSkewSeconds: TimeInterval = 2
+// After this long without the sent message in T3, the status line says so.
+public let mirrorMissingSeconds: TimeInterval = 20
+
+// A time in the shape T3 stores (2026-11-30T18:03:23.500Z, UTC), so the
+// strings compare in time order.
+public func t3Timestamp(_ date: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    f.timeZone = TimeZone(identifier: "UTC")
+    return f.string(from: date)
+}
+
+// The earliest time the send's own message can carry.
+public func mirrorSince(sendStarted: Date) -> String {
+    t3Timestamp(sendStarted - mirrorSkewSeconds)
+}
+
+// One row of a run, in order: its type, its status, and the text the panel
+// can use (an assistant message's text, an error's message, else empty).
+public struct ReplyItem: Equatable {
+    public let type: String
+    public let status: String
+    public let text: String
+
+    public init(type: String, status: String, text: String) {
+        self.type = type
+        self.status = status
+        self.text = text
+    }
+}
+
+// The user message a send made: its id and its time as T3 stores it.
+public struct ReplyAnchor: Equatable {
+    public let id: String
+    public let at: String
+
+    public init(id: String, at: String) {
+        self.id = id
+        self.at = at
+    }
+}
+
+// What T3 has for one send: the status of its run (nil before T3 made one),
+// the run's items after the send's own message, and that message.
+public struct ReplySnapshot: Equatable {
+    public let runStatus: String?
+    public let items: [ReplyItem]
+    public let anchor: ReplyAnchor?
+
+    public init(runStatus: String?, items: [ReplyItem], anchor: ReplyAnchor? = nil) {
+        self.runStatus = runStatus
+        self.items = items
+        self.anchor = anchor
+    }
+}
+
+// The user message this send created (made by the user, not an agent, at or
+// after `since`, never the earlier turn's message ?4; the prompt's text breaks
+// a tie, else the earliest), its time, its run, and its place in the run. The turn item wins over the message row's run,
+// because a queued message can move into another run.
+private let anchorSQL = """
+    SELECT coalesce(m.message_id, ''), coalesce(i.run_id, m.run_id, ''), coalesce(i.ordinal, 0), coalesce(m.created_at, '')
+    FROM orchestration_v2_projection_messages m
+    LEFT JOIN orchestration_v2_projection_turn_items i
+      ON i.thread_id = m.thread_id AND i.type = 'user_message' AND i.updated_at >= ?2
+     AND json_valid(i.payload_json) AND json_extract(i.payload_json, '$.messageId') = m.message_id
+    WHERE m.thread_id = ?1 AND m.role = 'user' AND m.created_at >= ?2 AND m.message_id <> ?4
+      AND coalesce(CASE WHEN json_valid(m.payload_json)
+                        THEN json_extract(m.payload_json, '$.createdBy') END, 'user') = 'user'
+    ORDER BY (CASE WHEN json_valid(m.payload_json) THEN json_extract(m.payload_json, '$.text') END = ?3) DESC,
+             m.created_at ASC, m.message_id ASC, i.ordinal DESC
+    LIMIT 1
+    """
+
+private let runStatusSQL = "SELECT coalesce(status, '') FROM orchestration_v2_projection_runs WHERE run_id = ?1"
+
+// What the run did after the anchor. Only one short text per row, never a whole payload.
+private let itemsSQL = """
+    SELECT coalesce(i.type, ''), coalesce(i.status, ''),
+           CASE WHEN i.type = 'assistant_message' AND json_valid(i.payload_json)
+                  THEN coalesce(json_extract(i.payload_json, '$.text'), '')
+                WHEN i.type = 'error' AND json_valid(i.payload_json)
+                  THEN coalesce(json_extract(i.payload_json, '$.failure.message'), '')
+                ELSE '' END
+    FROM orchestration_v2_projection_turn_items i
+    WHERE i.run_id = ?1 AND i.thread_id = ?2 AND i.ordinal > CAST(?3 AS INTEGER)
+      AND NOT (i.type = 'command_execution' AND json_valid(i.payload_json)
+               AND coalesce(json_extract(i.payload_json, '$.id'), '') LIKE '%:workspace-preparation%')
+    ORDER BY i.ordinal
+    """
+
+// SQLITE_TRANSIENT: SQLite copies the bound text.
+private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+// Every row of a query whose parameters and columns are all text (each column
+// wrapped in coalesce), or nil when it cannot be prepared or fails part-way.
+private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [String]) -> [[String]]? {
+    var stmt: OpaquePointer?
+    defer { sqlite3_finalize(stmt) }
+    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+    for (i, value) in values.enumerated() { sqlite3_bind_text(stmt, Int32(i + 1), value, -1, sqliteTransient) }
+    let columns = sqlite3_column_count(stmt)
+    var rows: [[String]] = []
+    var step = sqlite3_step(stmt)
+    while step == SQLITE_ROW {
+        rows.append((0..<columns).map { String(cString: sqlite3_column_text(stmt, $0)) })
+        step = sqlite3_step(stmt)
+    }
+    return step == SQLITE_DONE ? rows : nil
+}
+
+// The reply to one send, read from T3's database without writing to it. Nil
+// when the database cannot be read or the send's message is not there yet.
+// `after` is the earlier turn's message: this send's message is a later one,
+// even when both have the same text inside the clock skew.
+public func loadReply(databasePath: String, threadID: String, since: String, prompt: String,
+                      after: ReplyAnchor? = nil) -> ReplySnapshot? {
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    let uri = "file:\(databasePath)?mode=ro"
+    guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return nil }
+    sqlite3_busy_timeout(db, 500)
+    // Not before the earlier turn's message, and not that message itself.
+    let from = max(since, after?.at ?? "")
+    guard let anchor = textRows(db, anchorSQL, [threadID, from, prompt, after?.id ?? ""])?.first else { return nil }
+    let found = ReplyAnchor(id: anchor[0], at: anchor[3])
+    let run = anchor[1]
+    guard !run.isEmpty else { return ReplySnapshot(runStatus: nil, items: [], anchor: found) }
+    // The status first, so the items are never older than the status shown with them.
+    guard let status = textRows(db, runStatusSQL, [run]),
+          let items = textRows(db, itemsSQL, [run, threadID, anchor[2]]) else { return nil }
+    return ReplySnapshot(runStatus: status.first?.first,
+                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2]) }, anchor: found)
+}
+
+// Item types that are a tool call. reasoning, checkpoint, notification,
+// system_notice, compaction, todo_list and handoff are not. T3's own workspace
+// preparation (a command_execution item whose id names it) is left out by itemsSQL.
+public let toolItemTypes: Set<String> = [
+    "command_execution", "dynamic_tool", "file_change", "file_search", "web_search", "subagent",
+]
+// Item types that wait on you while their status is not settled.
+public let requestItemTypes: Set<String> = ["approval_request", "user_input_request", "secret_request", "link_request"]
+public let settledItemStatuses: Set<String> = ["completed", "failed", "cancelled", "interrupted"]
+// A run with any other status is still active (queued, preparing, starting,
+// running, waiting, or one this version does not know).
+public let settledRunStatuses: Set<String> = ["completed", "failed", "cancelled", "interrupted", "rolled_back"]
+
+public enum ReplyPhase: Equatable {
+    case sending, queued, working, waiting, done, stopped
+}
+
+// What the panel shows for a reply.
+public struct ReplyView: Equatable {
+    public let phase: ReplyPhase
+    // The assistant's text so far, its blocks joined by a blank line.
+    public let markdown: String
+    // The status line.
+    public let status: String
+    // Read the database again.
+    public let polling: Bool
+    // Offer "Open in T3": there is something only T3 shows.
+    public let offersOpen: Bool
+}
+
+// Longest error message the status line shows.
+public let replyErrorChars = 120
+
+private func toolCount(_ n: Int) -> String { n == 1 ? "1 tool" : "\(n) tools" }
+
+// An assistant message with something in it.
+private func isText(_ item: ReplyItem) -> Bool {
+    item.type == "assistant_message" && !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+// The panel's view of one send's reply. `waited` is the time since the send
+// finished; `toThread` is true for a send into an existing thread (every
+// follow-up is one), which T3 may queue behind a busy turn.
+public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread: Bool) -> ReplyView {
+    let late = waited >= mirrorMissingSeconds
+    let pending = toThread
+        ? ReplyView(phase: .queued, markdown: "", status: "queued in T3…", polling: true, offersOpen: late)
+        : ReplyView(phase: .sending, markdown: "", status: "waiting for T3…", polling: true, offersOpen: false)
+    guard let snap = snapshot else {
+        return toThread || !late ? pending
+            : ReplyView(phase: .sending, markdown: "", status: "T3 has not shown this message yet", polling: true, offersOpen: true)
+    }
+    let markdown = snap.items.filter(isText).map(\.text).joined(separator: "\n\n")
+    let status = snap.runStatus
+    let settled = status.map(settledRunStatuses.contains) ?? false
+    // A request left open under a settled run is stale: the run's status wins.
+    let asking = !settled && snap.items.contains { requestItemTypes.contains($0.type) && !settledItemStatuses.contains($0.status) }
+    if asking || status == "waiting" {
+        return ReplyView(phase: .waiting, markdown: markdown, status: "T3 is waiting for you", polling: true, offersOpen: true)
+    }
+    guard let run = status else { return pending }
+    let tools = snap.items.filter { toolItemTypes.contains($0.type) }.count
+    switch run {
+    case "queued":
+        return ReplyView(phase: .queued, markdown: markdown, status: "queued in T3…", polling: true, offersOpen: false)
+    case "completed":
+        return ReplyView(phase: .done, markdown: markdown, status: tools == 0 ? "done" : "done · \(toolCount(tools))",
+                         polling: false, offersOpen: markdown.isEmpty)
+    case "failed":
+        let message = snap.items.last { $0.type == "error" && !$0.text.isEmpty }?.text
+        return ReplyView(phase: .stopped, markdown: markdown,
+                         status: message.map { "T3 failed: " + cutTitle($0, to: replyErrorChars) } ?? "T3 failed",
+                         polling: false, offersOpen: true)
+    case _ where settled:
+        return ReplyView(phase: .stopped, markdown: markdown, status: "stopped in T3", polling: false, offersOpen: true)
+    default:
+        // Tools since the last text block.
+        let recent = snap.items[(snap.items.lastIndex(where: isText).map { $0 + 1 } ?? 0)...].filter { toolItemTypes.contains($0.type) }.count
+        return ReplyView(phase: .working, markdown: markdown, status: recent == 0 ? "thinking…" : "running \(toolCount(recent))…",
+                         polling: true, offersOpen: false)
+    }
+}
+
+// How long a settled view must stay the same before polling stops: T3 writes
+// rows a moment after it settles a run, and reads its status and items apart.
+public let mirrorSettleSeconds: TimeInterval = 1.5
+
+// One poll's result: the view to show, since when it has been settled and
+// unchanged (nil while T3 works or after a failed read), and whether to read again.
+public struct MirrorPoll: Equatable {
+    public let view: ReplyView
+    public let steadySince: Date?
+    public let again: Bool
+}
+
+public func mirrorPoll(_ snapshot: ReplySnapshot?, last: ReplyView?, steadySince: Date?, waited: TimeInterval,
+                       toThread: Bool, now: Date) -> MirrorPoll {
+    // A read that failed after the reply showed keeps it on screen (a blank
+    // reply would lose the scroll) and reads again, without counting as settled.
+    if snapshot == nil, let last, ![.sending, .queued].contains(last.phase) {
+        return MirrorPoll(view: last, steadySince: nil, again: true)
+    }
+    let view = replyView(snapshot, waited: waited, toThread: toThread)
+    let steady = view.polling ? nil : view == last ? (steadySince ?? now) : now
+    return MirrorPoll(view: view, steadySince: steady,
+                      again: steady.map { now.timeIntervalSince($0) < mirrorSettleSeconds } ?? true)
+}
+
+// What a send from the panel carries. The first message gets the capture
+// context and every screenshot; a follow-up in a reply panel only what you
+// typed and the captures taken since.
+public func followupPayload(typed: String, context: CaptureContext, images: [URL], extra: [URL],
+                            mirroring: Bool) -> (prompt: String, images: [URL]) {
+    mirroring ? (typed, extra) : (promptWithContext(typed, context, captures: 1 + extra.count), images + extra)
+}
+
+// While a follow-up is being sent, and while a note for you shows (the
+// follow-up failed, or a capture was past the limit) until you type, remove a
+// capture or send, a poll must not overwrite the status line.
+public func statusHeld(sending: Bool, noted: Bool, actedSinceNote: Bool) -> Bool {
+    sending || (noted && !actedSinceNote)
+}
+
+public enum StatusTone: Equatable {
+    case normal, attention, error
+}
+
+// The buttons and status colour around a reply.
+public struct ReplyChrome: Equatable {
+    public let showsOpen: Bool
+    public let showsCopy: Bool
+    public let tone: StatusTone
+}
+
+public func replyChrome(view: ReplyView, hasURL: Bool) -> ReplyChrome {
+    let tone: StatusTone = view.phase == .waiting ? .attention : view.phase == .stopped ? .error : .normal
+    return ReplyChrome(showsOpen: view.offersOpen && hasURL, showsCopy: !view.markdown.isEmpty, tone: tone)
+}

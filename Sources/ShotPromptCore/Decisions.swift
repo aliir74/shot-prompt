@@ -28,10 +28,19 @@ public enum CaptureAction: Equatable {
 
 // Text in the panel means you already chose the panel, so a new capture joins
 // its screenshots, even when it was taken in T3. `count` is how many it has.
-public func captureAction(hasText: Bool, editable: Bool, count: Int = 1, pasteIntoT3: Bool = false) -> CaptureAction {
+// A panel showing a reply is chosen too: the capture joins the next follow-up.
+public func captureAction(hasText: Bool, editable: Bool, count: Int = 1, pasteIntoT3: Bool = false,
+                          mirroring: Bool = false) -> CaptureAction {
+    if mirroring { return editable ? (count < maxCaptures ? .addImage : .full) : .ignore }
     guard hasText else { return pasteIntoT3 ? .pasteIntoT3 : .showIcon }
     guard editable else { return .ignore }
     return count < maxCaptures ? .addImage : .full
+}
+
+// A reply panel takes captures and clicks as input for a follow-up, except
+// while it shows the "Added to" notice of a follow-up that did not mirror.
+public func mirrorTakesInput(mirroring: Bool, noticeShowing: Bool) -> Bool {
+    mirroring && !noticeShowing
 }
 
 public enum KeyAction: Equatable {
@@ -159,11 +168,37 @@ public enum TextCommand: Equatable {
 }
 
 // Enter sends, Esc closes, Tab opens the target popup when there is one.
-public func textCommand(_ selector: String, hasPicker: Bool) -> TextCommand {
+// While a reply shows, the target is fixed to its thread, so Tab does nothing.
+public func textCommand(_ selector: String, hasPicker: Bool, mirroring: Bool = false) -> TextCommand {
     switch selector {
     case "insertNewline:": return .send
     case "cancelOperation:": return .dismiss
-    case "insertTab:": return hasPicker ? .openPicker : .none
+    case "insertTab:": return hasPicker && !mirroring ? .openPicker : .none
     default: return .none
     }
+}
+
+// An empty panel closes when you switch apps, unless something holds it: text,
+// the gear menu, the target popup, a send, or a reply showing in it.
+public func emptyPanelCloses(hasText: Bool, menuOpen: Bool, popupOpen: Bool, sent: Bool, mirroring: Bool) -> Bool {
+    !(hasText || menuOpen || popupOpen || sent || mirroring)
+}
+
+// A click on a reply panel that does not have the keys takes them, so you
+// can type a follow-up; a click on one of its buttons only presses it.
+// `hasKeys` is the window's real key state, not the panel's `keyable` flag:
+// a flag left on while another app holds the keys made clicks do nothing.
+public func mirrorClickFocuses(hasKeys: Bool, onButton: Bool) -> Bool {
+    !hasKeys && !onButton
+}
+
+// The number a joined capture shows: after the first capture when there is one.
+public func captureNumber(index: Int, hasFirst: Bool) -> Int {
+    index + (hasFirst ? 2 : 1)
+}
+
+// How many screenshots the next send has (the `count` captureAction gets). A
+// follow-up has no first capture: it went with the first message.
+public func mirrorCaptureCount(mirroring: Bool, extra: Int) -> Int {
+    mirroring ? extra : 1 + extra
 }

@@ -117,4 +117,26 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(TargetChipMetrics.minWidth, 60)
         XCTAssertEqual(TargetChipMetrics.gap, 8)
     }
+
+    func testFitMirror() {
+        XCTAssertEqual(fitMirror(replyContent: 100, promptHeight: 18, chips: 0, visibleHeight: 900),
+                       MirrorFit(replyY: 68, replyHeight: 100, scrolls: false, panelHeight: 260))
+        XCTAssertEqual(fitMirror(replyContent: 1000, promptHeight: 18, chips: 0, visibleHeight: 900),
+                       MirrorFit(replyY: 68, replyHeight: 420, scrolls: true, panelHeight: 580))
+        XCTAssertEqual(fitMirror(replyContent: 1000, promptHeight: 18, chips: 0, visibleHeight: 400),
+                       MirrorFit(replyY: 68, replyHeight: 224, scrolls: true, panelHeight: 384), "a short screen")
+        XCTAssertEqual(fitMirror(replyContent: 10, promptHeight: 18, chips: 0, visibleHeight: 900),
+                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: false, panelHeight: 204))
+        XCTAssertEqual(fitMirror(replyContent: 500, promptHeight: 18, chips: 0, visibleHeight: 100),
+                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: true, panelHeight: 204))
+        XCTAssertEqual(fitMirror(replyContent: 100, promptHeight: 36, chips: 24, visibleHeight: 900),
+                       MirrorFit(replyY: 110, replyHeight: 100, scrolls: false, panelHeight: 302))
+        XCTAssertEqual(MirrorMetrics.header, PanelMetrics.thumb + 20)
+    }
+
+    func testFollowsBottom() {
+        XCTAssertTrue(followsBottom(visibleMaxY: 500, documentHeight: 510))
+        XCTAssertFalse(followsBottom(visibleMaxY: 300, documentHeight: 510), "scrolled up to read")
+        XCTAssertTrue(followsBottom(visibleMaxY: 200, documentHeight: 100))
+    }
 }
