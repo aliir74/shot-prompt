@@ -91,10 +91,13 @@ public struct OpenThread: Equatable {
 // How many threads the picker lists.
 public let maxThreads = 10
 
+// How many open threads the picker reads, so a search finds old ones too.
+public let maxLoadedThreads = 2000
+
 // T3's open threads, most recently active first: not archived, deleted or
 // settled, and not a subagent's thread or a side chat. These are the threads
 // T3's sidebar shows as open. Any error gives an empty list.
-public func loadThreads(databasePath: String, limit: Int = maxThreads) -> [OpenThread] {
+public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads) -> [OpenThread] {
     var db: OpaquePointer?
     defer { sqlite3_close(db) }
     let uri = "file:\(databasePath)?mode=ro"
