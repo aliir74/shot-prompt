@@ -1975,12 +1975,21 @@ final class Controller: NSObject, NSTextViewDelegate {
             return wrappingLabel(inlineText(text, font: font), indent: 0)
         case .listItem(let marker, let depth, let text):
             let indent = CGFloat(depth) * 14
+            // The text column clears the marker: a "12." wider than the tab stop sent the
+            // text to the next default stop, onto a line the label did not measure (it
+            // showed the number alone). Digits are tabular, and a number is measured as at
+            // least two digits, so items 1 to 99 of one list share a column.
+            let markerFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+            let digits = marker.filter(\.isNumber).count
+            let sample = digits == 0 ? marker
+                : String(repeating: "0", count: max(2, digits)) + marker.filter { !$0.isNumber }
+            let gap = max(16, ceil((sample as NSString).size(withAttributes: [.font: markerFont]).width) + 6)
             let para = NSMutableParagraphStyle()
             para.firstLineHeadIndent = indent
-            para.headIndent = indent + 16
-            para.tabStops = [NSTextTab(textAlignment: .left, location: indent + 16)]
+            para.headIndent = indent + gap
+            para.tabStops = [NSTextTab(textAlignment: .left, location: indent + gap)]
             let line = NSMutableAttributedString(string: marker + "\t", attributes: [
-                .font: body, .foregroundColor: NSColor.labelColor,
+                .font: markerFont, .foregroundColor: NSColor.labelColor,
             ])
             line.append(inlineText(text, font: body))
             line.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: line.length))
