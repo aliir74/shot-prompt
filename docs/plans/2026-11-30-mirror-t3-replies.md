@@ -228,7 +228,7 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
   - `public func firstChange(_ old: [MarkdownBlock], _ new: [MarkdownBlock]) -> Int` (the first index where they differ, else the shorter count).
 - [x] Verify: `swift test --filter MarkdownTests` → pass.
 - [x] Commit: `Parse a reply's markdown into blocks and spans`
-- [ ] Push and check CI before any shell work: `git push -u origin t3/mirror-t3-responses`, then open a draft PR (`GH_TOKEN=$(gh auth token --user aliir74) gh pr create --draft --title "Show the T3 reply in the panel after a send" --body-file <scratch file outside the repo>`, the body being the `> [!NOTE]` / `> Claude writing on behalf of Ali.` callout, a blank line, and one line saying the description follows). `inlineSpans` runs Foundation's parser, and CI's `macos-15` runner can carry another Foundation than this Mac.
+- [x] Push and check CI before any shell work: `git push -u origin t3/mirror-t3-responses`, then open a draft PR (`GH_TOKEN=$(gh auth token --user aliir74) gh pr create --draft --title "Show the T3 reply in the panel after a send" --body-file <scratch file outside the repo>`, the body being the `> [!NOTE]` / `> Claude writing on behalf of Ali.` callout, a blank line, and one line saying the description follows). `inlineSpans` runs Foundation's parser, and CI's `macos-15` runner can carry another Foundation than this Mac.
 - [ ] Verify: `GH_TOKEN=$(gh auth token --user aliir74) gh pr checks --watch` → the `Tests` check is `pass` on the Task 1.6 commit. If an inline test fails only on CI, loosen that test to the joined-text form above and note it under Decisions; do not start Phase 2 on a red check.
 
 ### Task 1.7: Panel rules and layout while a reply shows
@@ -266,9 +266,9 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
 - [x] Commit: `Add the panel rules and layout for a reply that stays open`
 
 ### Verification
-- [ ] `scripts/coverage.sh` ends with `coverage: 100.00% >= 100%` and lists `Mirror.swift` and `Markdown.swift` with 0 missed lines.
-- [ ] `swift build -c release --product ShotPrompt` → `Build complete!`.
-- [ ] `git diff main --stat -- Sources/ShotPrompt/main.swift` → no output (the shell is untouched and behaves as before).
+- [x] `scripts/coverage.sh` ends with `coverage: 100.00% >= 100%` and lists `Mirror.swift` and `Markdown.swift` with 0 missed lines.
+- [x] `swift build -c release --product ShotPrompt` → `Build complete!`.
+- [x] `git diff main --stat -- Sources/ShotPrompt/main.swift` → no output (the shell is untouched and behaves as before).
 - [ ] `git push`, then `gh pr checks --watch` on the draft PR from Task 1.6 → `pass` on the Task 1.7 commit (coverage 100% and the release build on `macos-15`).
 
 ## Phase 2: AppKit shell (stay open, show the reply, follow up)
@@ -491,6 +491,7 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 | Task 1.5: the view tests live in `ReplyViewMirrorTests` (in `MirrorTests.swift`), not `ReplyViewTests` | `swift test --filter MirrorTests` is a regex on the class name, so the plan's Verify command would otherwise skip them |
 | Task 1.6: `inlineSpans("see [a **b**](https://x.y) now")` pins only the joined text and the address once; `b` is not asserted bold | Foundation on this Mac (macOS 27.2) returns the link text as one plain run `"a b"`: it drops emphasis inside link text. Same fallback the plan names for a CI-only Foundation difference |
 | Task 1.4: the anchor ordinal is bound as text and compared with `CAST(?3 AS INTEGER)`; all binds are text | Removes an unreachable `?? 0` fallback. `EXPLAIN QUERY PLAN` on the real database still gives `SEARCH i USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx (run_id=? AND ordinal>?)` |
+| Task 1.6: the draft PR is titled "Mirror T3 replies in the prompt panel" and was opened with the run brief's body (callout, summary, draft note, Claude Code line) | The run brief named that title and body; the plan's title "Show the T3 reply in the panel after a send" can replace it in Task 3.4 |
 
 ---
 
