@@ -345,7 +345,13 @@ public func replyChrome(view: ReplyView, hasURL: Bool, sending: Bool = false) ->
 
 // The status shown while a settle runs, and what a failed one says.
 public let settlingStatus = "settling…"
+// T3's refusal is JSON with the reason in its "message" field ("Thread … is
+// still running. Stop it before settling."); that reads better than the rest.
 public func settleFailure(_ output: String) -> String {
-    let reason = output.split(separator: "\n").last.map(String.init) ?? ""
+    var reason = output.split(separator: "\n").last.map(String.init) ?? ""
+    if let r = reason.range(of: #""message":\s*"((?:[^"\\]|\\.)*)""#, options: .regularExpression) {
+        reason = String(reason[r]).replacingOccurrences(of: #"^"message":\s*""#, with: "", options: .regularExpression)
+        reason.removeLast()
+    }
     return reason.isEmpty ? "could not settle" : "could not settle: " + cutTitle(reason, to: replyErrorChars)
 }

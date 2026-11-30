@@ -404,6 +404,8 @@ final class ReplyViewMirrorTests: XCTestCase {
     func testSettleFailure() {
         XCTAssertEqual(settleFailure(""), "could not settle")
         XCTAssertEqual(settleFailure("noise\nt3-dispatch: T3 refused it"), "could not settle: t3-dispatch: T3 refused it")
+        let refused = #"t3-dispatch: T3 refused the settle for thread t: [{"_tag": "Fail", "error": {"message": "Thread t is still running. Stop it before settling.", "detail": "x"}}]"#
+        XCTAssertEqual(settleFailure(refused), "could not settle: Thread t is still running. Stop it before settling.")
         XCTAssertEqual(settleFailure(String(repeating: "x", count: 200)),
                        "could not settle: " + String(repeating: "x", count: 119) + "…")
     }
