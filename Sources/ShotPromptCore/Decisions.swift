@@ -37,6 +37,12 @@ public func captureAction(hasText: Bool, editable: Bool, count: Int = 1, pasteIn
     return count < maxCaptures ? .addImage : .full
 }
 
+// A reply panel takes captures and clicks as input for a follow-up, except
+// while it shows the "Added to" notice of a follow-up that did not mirror.
+public func mirrorTakesInput(mirroring: Bool, noticeShowing: Bool) -> Bool {
+    mirroring && !noticeShowing
+}
+
 public enum KeyAction: Equatable {
     // Let the key through to its window.
     case pass

@@ -26,6 +26,13 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(markdownBlocks("-not a list\n**bold** line"), [.paragraph("-not a list\n**bold** line")])
         XCTAssertEqual(markdownBlocks("3 apples\n4x"), [.paragraph("3 apples\n4x")], "digits need . or ) and a space")
         XCTAssertEqual(markdownBlocks("+ c"), [.listItem(marker: "•", depth: 0, text: "c")])
+        // Inside a paragraph only a list that starts at 1 begins a list (CommonMark); bullets always do.
+        XCTAssertEqual(markdownBlocks("It shipped in\n2026. Then more"), [.paragraph("It shipped in\n2026. Then more")])
+        XCTAssertEqual(markdownBlocks("Steps:\n1. a\n2. b"),
+                       [.paragraph("Steps:"), .listItem(marker: "1.", depth: 0, text: "a"), .listItem(marker: "2.", depth: 0, text: "b")])
+        XCTAssertEqual(markdownBlocks("Steps:\n- a"), [.paragraph("Steps:"), .listItem(marker: "•", depth: 0, text: "a")])
+        XCTAssertEqual(markdownBlocks("1. a\n2026. b"),
+                       [.listItem(marker: "1.", depth: 0, text: "a"), .listItem(marker: "2026.", depth: 0, text: "b")])
     }
 
     func testQuotes() {
@@ -39,6 +46,11 @@ final class MarkdownTests: XCTestCase {
                        "a block never closed runs to the end (a reply still arriving)")
         XCTAssertEqual(markdownBlocks("```"), [.code(language: "", text: "")])
         XCTAssertEqual(markdownBlocks("  ```sh extra\nls\n  ```"), [.code(language: "sh", text: "ls")])
+        // Backticks later on the opening line make it inline code in a paragraph.
+        XCTAssertEqual(markdownBlocks("```ls``` lists\nnext"), [.paragraph("```ls``` lists\nnext")])
+        // Only a line of backticks (and spaces) closes a block.
+        XCTAssertEqual(markdownBlocks("```md\n```swift\nx\n```` \nafter"),
+                       [.code(language: "md", text: "```swift\nx"), .paragraph("after")])
     }
 
     func testOtherSyntaxStaysText() {

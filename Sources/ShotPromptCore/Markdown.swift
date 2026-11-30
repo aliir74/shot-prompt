@@ -13,10 +13,19 @@ public enum MarkdownBlock: Equatable {
 }
 
 // The language after an opening fence (``` after optional spaces), else nil.
+// More backticks later on the line make it inline code, not a fence.
 private func fenceLanguage(_ line: String) -> String? {
     let rest = line.drop { $0 == " " }
     guard rest.hasPrefix("```") else { return nil }
-    return String(rest.dropFirst(3).prefix { $0 != " " })
+    let info = rest.drop { $0 == "`" }
+    guard !info.contains("```") else { return nil }
+    return String(info.prefix { $0 != " " })
+}
+
+// A closing fence: three or more backticks, with only spaces around them.
+private func closesFence(_ line: String) -> Bool {
+    let rest = line.drop { $0 == " " }
+    return rest.hasPrefix("```") && rest.drop { $0 == "`" }.allSatisfy { $0 == " " }
 }
 
 // One to six #, then a space.
@@ -40,6 +49,13 @@ private func listItem(_ line: String) -> MarkdownBlock? {
                      text: body.trimmingCharacters(in: .whitespaces))
 }
 
+// Inside a paragraph, a numbered line starts a list only from 1 (CommonMark),
+// so a wrapped line that begins "2026. " stays text. A bullet always does.
+private func startsList(_ item: MarkdownBlock, after open: MarkdownBlock?) -> Bool {
+    guard case .paragraph? = open, case .listItem(let marker, _, _) = item else { return true }
+    return marker == "•" || marker == "1."
+}
+
 public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
     var blocks: [MarkdownBlock] = []
     // The paragraph, quote or list item still taking lines.
@@ -52,7 +68,7 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
     }
     for line in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
         if let c = code {
-            let closes = line.drop { $0 == " " }.hasPrefix("```")
+            let closes = closesFence(line)
             if closes { blocks.append(.code(language: c.language, text: c.lines.joined(separator: "\n"))) }
             code = closes ? nil : (c.language, c.lines + [line])
             continue
@@ -69,7 +85,7 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
             let body = line.dropFirst()
             let quoted = String(body.hasPrefix(" ") ? body.dropFirst() : body)
             if case .quote(let q)? = open { open = .quote(q + "\n" + quoted) } else { close(); open = .quote(quoted) }
-        } else if let item = listItem(line) {
+        } else if let item = listItem(line), startsList(item, after: open) {
             close()
             open = item
         } else if case .listItem(let marker, let depth, let t)? = open {

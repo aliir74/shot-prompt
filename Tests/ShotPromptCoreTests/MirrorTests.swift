@@ -115,8 +115,8 @@ final class ReplyDBTests: XCTestCase {
         "INSERT INTO orchestration_v2_projection_runs VALUES (\(q(id)), \(q(thread)), \(q(status)))"
     }
 
-    func load(_ path: String, prompt: String = "ask") -> ReplySnapshot? {
-        loadReply(databasePath: path, threadID: "t", since: "2026-11-30T18:00:00.000Z", prompt: prompt)
+    func load(_ path: String, prompt: String = "ask", after: ReplyAnchor? = nil) -> ReplySnapshot? {
+        loadReply(databasePath: path, threadID: "t", since: "2026-11-30T18:00:00.000Z", prompt: prompt, after: after)
     }
 
     func items(_ s: ReplySnapshot?) -> [String] { (s?.items ?? []).map { "\($0.type)|\($0.status)|\($0.text)" } }
@@ -145,7 +145,8 @@ final class ReplyDBTests: XCTestCase {
 
     func testAnchorWithNoRun() throws {
         let path = try makeDB(schema + [message("u1", run: nil, at: "2026-11-30T18:00:01.000Z")])
-        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: []))
+        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: [],
+                                                 anchor: ReplyAnchor(id: "u1", at: "2026-11-30T18:00:01.000Z")))
     }
 
     func testFullRun() throws {
@@ -207,7 +208,8 @@ final class ReplyDBTests: XCTestCase {
             message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
             item("i1", run: "r2", ordinal: 2_000_002, type: "assistant_message", status: "completed", payload: #"{"text":"A"}"#),
         ])
-        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: [ReplyItem(type: "assistant_message", status: "completed", text: "A")]))
+        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: [ReplyItem(type: "assistant_message", status: "completed", text: "A")],
+                                                 anchor: ReplyAnchor(id: "u1", at: "2026-11-30T18:00:01.000Z")))
     }
 
     func testPromptTextBreaksATie() throws {
@@ -218,6 +220,33 @@ final class ReplyDBTests: XCTestCase {
         ])
         XCTAssertEqual(load(path)?.runStatus, "running", "the message with the prompt's text")
         XCTAssertEqual(load(path, prompt: "no such text")?.runStatus, "completed", "else the earliest")
+    }
+
+    func testSameTextFollowUpsInsideTheSkew() throws {
+        // Two "yes" follow-ups a second apart: both are after the second send's `since`.
+        let path = try makeDB(schema + [
+            message("u1", run: "r1", at: "2026-11-30T18:00:01.000Z", text: "yes"),
+            message("u2", run: "r2", at: "2026-11-30T18:00:02.000Z", text: "yes"),
+            message("u3", run: "r3", at: "2026-11-30T18:00:03.000Z", text: "yes"),
+            run("r1", status: "completed"), run("r2", status: "running"), run("r3", status: "queued"),
+        ])
+        let first = load(path, prompt: "yes")
+        XCTAssertEqual(first?.anchor, ReplyAnchor(id: "u1", at: "2026-11-30T18:00:01.000Z"))
+        let second = load(path, prompt: "yes", after: first?.anchor)
+        XCTAssertEqual(second?.runStatus, "running", "not the earlier turn's message")
+        XCTAssertEqual(load(path, prompt: "yes", after: second?.anchor)?.runStatus, "queued", "nor one before it")
+        XCTAssertNil(load(path, prompt: "yes", after: ReplyAnchor(id: "u3", at: "2026-11-30T18:00:03.000Z")))
+    }
+
+    func testFailedStepIsNoSnapshot() throws {
+        // A read that fails part-way (here a run status that overflows) is no
+        // snapshot, never a shorter one.
+        let path = try makeDB(Array(schema.prefix(2)) + [
+            "CREATE TABLE big (n INTEGER)", "INSERT INTO big VALUES (-9223372036854775808)",
+            "CREATE VIEW orchestration_v2_projection_runs AS SELECT 'r2' AS run_id, 't' AS thread_id, abs(n) AS status FROM big",
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+        ])
+        XCTAssertNil(load(path))
     }
 
     func testAgentRowsAreNeverTheAnchor() throws {
@@ -322,9 +351,10 @@ final class ReplyViewMirrorTests: XCTestCase {
         for (type, status) in [("approval_request", "pending"), ("secret_request", "running"), ("link_request", "waiting")] {
             XCTAssertEqual(view(snap("running", ("assistant_message", "completed", "A"), (type, status, ""))).phase, .waiting, type)
         }
-        let stale = view(snap("completed", ("user_input_request", "waiting", "")))
-        XCTAssertEqual(stale.phase, .waiting)
-        XCTAssertFalse(stale.polling, "the run is settled")
+        // A request left open under a settled run (seen in the real database) is stale.
+        XCTAssertEqual(view(snap("completed", ("assistant_message", "completed", "A"), ("user_input_request", "waiting", ""))),
+                       ReplyView(phase: .done, markdown: "A", status: "done", polling: false, offersOpen: false))
+        XCTAssertEqual(view(snap("cancelled", ("approval_request", "pending", ""))).phase, .stopped)
         XCTAssertEqual(view(snap("waiting")).phase, .waiting)
         XCTAssertEqual(view(snap("running", ("approval_request", "completed", ""))).phase, .working)
     }
@@ -377,21 +407,45 @@ final class ReplyViewMirrorTests: XCTestCase {
     }
 
     func testStatusHeld() {
-        XCTAssertFalse(statusHeld(sending: false, failed: false, typedSinceFailure: false))
-        XCTAssertTrue(statusHeld(sending: true, failed: false, typedSinceFailure: false), "a follow-up is being sent")
-        XCTAssertTrue(statusHeld(sending: false, failed: true, typedSinceFailure: false), "its failure shows")
-        XCTAssertFalse(statusHeld(sending: false, failed: true, typedSinceFailure: true))
-        XCTAssertTrue(statusHeld(sending: true, failed: true, typedSinceFailure: true))
+        XCTAssertFalse(statusHeld(sending: false, noted: false, actedSinceNote: false))
+        XCTAssertTrue(statusHeld(sending: true, noted: false, actedSinceNote: false), "a follow-up is being sent")
+        XCTAssertTrue(statusHeld(sending: false, noted: true, actedSinceNote: false), "its failure or the capture limit shows")
+        XCTAssertFalse(statusHeld(sending: false, noted: true, actedSinceNote: true))
+        XCTAssertTrue(statusHeld(sending: true, noted: true, actedSinceNote: true))
     }
 
-    func testKeepsPolling() {
+    func testPolling() {
+        let t0 = Date(timeIntervalSince1970: 1000)
         let working = view(snap("running"))
         let done = view(snap("completed", ("assistant_message", "completed", "A")))
         let done2 = view(snap("completed", ("assistant_message", "completed", "A"), ("assistant_message", "completed", "B")))
-        XCTAssertTrue(mirrorKeepsPolling(working, last: nil))
-        XCTAssertTrue(mirrorKeepsPolling(done, last: nil))
-        XCTAssertTrue(mirrorKeepsPolling(done, last: working))
-        XCTAssertTrue(mirrorKeepsPolling(done2, last: done), "T3 wrote a last row after it settled the run")
-        XCTAssertFalse(mirrorKeepsPolling(done, last: done))
+        func poll(_ s: ReplySnapshot?, last: ReplyView?, steady: Date?, at: TimeInterval) -> MirrorPoll {
+            mirrorPoll(s, last: last, steadySince: steady, waited: 5, toThread: false, now: t0 + at)
+        }
+        XCTAssertEqual(poll(snap("running"), last: nil, steady: nil, at: 0), MirrorPoll(view: working, steadySince: nil, again: true))
+        // The first settled view starts the clock, and the same view keeps it.
+        let a = poll(snap("completed", ("assistant_message", "completed", "A")), last: working, steady: nil, at: 0)
+        XCTAssertEqual(a, MirrorPoll(view: done, steadySince: t0, again: true))
+        XCTAssertEqual(poll(snap("completed", ("assistant_message", "completed", "A")), last: done, steady: t0, at: 0.3),
+                       MirrorPoll(view: done, steadySince: t0, again: true), "T3 may still write rows")
+        // A row written after the run settled restarts it.
+        XCTAssertEqual(poll(snap("completed", ("assistant_message", "completed", "A"), ("assistant_message", "completed", "B")),
+                            last: done, steady: t0, at: 1.2),
+                       MirrorPoll(view: done2, steadySince: t0 + 1.2, again: true))
+        XCTAssertEqual(poll(snap("completed", ("assistant_message", "completed", "A")), last: done, steady: t0, at: 1.5),
+                       MirrorPoll(view: done, steadySince: t0, again: false), "settled and unchanged for 1.5 s")
+        XCTAssertEqual(poll(snap("running"), last: done, steady: t0, at: 2).steadySince, nil)
+        // A failed read after the reply showed keeps it on screen, reads
+        // again, and does not count toward the 1.5 s.
+        XCTAssertEqual(poll(nil, last: done, steady: t0, at: 1), MirrorPoll(view: done, steadySince: nil, again: true))
+        XCTAssertEqual(poll(nil, last: working, steady: nil, at: 1), MirrorPoll(view: working, steadySince: nil, again: true))
+        XCTAssertEqual(poll(snap("completed", ("assistant_message", "completed", "A")), last: done, steady: nil, at: 1.4),
+                       MirrorPoll(view: done, steadySince: t0 + 1.4, again: true))
+        // Before anything showed, a missing message reads as before.
+        let pending = view(nil, waited: 5)
+        XCTAssertEqual(poll(nil, last: nil, steady: nil, at: 0), MirrorPoll(view: pending, steadySince: nil, again: true))
+        XCTAssertEqual(poll(nil, last: pending, steady: nil, at: 0).view, pending)
+        let queued = view(nil, toThread: true)
+        XCTAssertEqual(mirrorPoll(nil, last: queued, steadySince: nil, waited: 20, toThread: true, now: t0).view.offersOpen, true)
     }
 }

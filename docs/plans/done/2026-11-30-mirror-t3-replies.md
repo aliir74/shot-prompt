@@ -503,6 +503,9 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 | T3's workspace-preparation item (`command_execution` whose id contains `:workspace-preparation`) is not a tool | The real run's first turn showed `running 1 tool…` and `done · 1 tool` for a reply that used no tools. 235 of 16,663 `command_execution` items of the week were this item. `itemsSQL` leaves it out; `testWorkspacePreparationIsNotATool` fails without the filter |
 | A list item's text column is the marker's measured width (tabular digits, at least two digits) plus 6 pt, never under 16 pt | The real run's 25-item list showed `10.` and `12.` to `25.` with no text: those markers were wider than the 16 pt tab stop. Seen fixed on the fixture (`FEED_MODE=list`, 14 items) |
 | The real-T3 scratch thread was started in `~/.t3/scratch`, through a guard around `t3-dispatch` | It is T3's registered "No project" folder and not a git repo: no new project and no worktree. The guard refused any other folder and any thread but the scratch one |
+| Review fix: an open request item counts only while the run is not settled (replaces "checked before the run's status" above) | The real database has a `user_input_request` left `waiting` under a `completed` run; it showed `T3 is waiting for you` forever |
+| Review fix: polling stops once a settled view has stayed the same for 1.5 s (`mirrorSettleSeconds`), not after one repeat; a failed read after the reply showed keeps it on screen and does not count toward the 1.5 s | T3 writes rows after it settles a run and the status and items are read in separate statements; a failed read used to blank the reply |
+| Review fix: a follow-up's anchor lookup skips the earlier turn's message and starts no earlier than it | Two identical follow-ups ("yes") inside the 2 s skew picked the earlier one |
 ---
 
 ## Errors Encountered

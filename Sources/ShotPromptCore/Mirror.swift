@@ -96,29 +96,42 @@ public struct ReplyItem: Equatable {
     }
 }
 
-// What T3 has for one send: the status of its run (nil before T3 made one)
-// and the run's items after the send's own message.
+// The user message a send made: its id and its time as T3 stores it.
+public struct ReplyAnchor: Equatable {
+    public let id: String
+    public let at: String
+
+    public init(id: String, at: String) {
+        self.id = id
+        self.at = at
+    }
+}
+
+// What T3 has for one send: the status of its run (nil before T3 made one),
+// the run's items after the send's own message, and that message.
 public struct ReplySnapshot: Equatable {
     public let runStatus: String?
     public let items: [ReplyItem]
+    public let anchor: ReplyAnchor?
 
-    public init(runStatus: String?, items: [ReplyItem]) {
+    public init(runStatus: String?, items: [ReplyItem], anchor: ReplyAnchor? = nil) {
         self.runStatus = runStatus
         self.items = items
+        self.anchor = anchor
     }
 }
 
 // The user message this send created (made by the user, not an agent, at or
-// after `since`; the prompt's text breaks a tie, else the earliest), its run,
-// and its place in the run. The turn item wins over the message row's run,
+// after `since`, never the earlier turn's message ?4; the prompt's text breaks
+// a tie, else the earliest), its time, its run, and its place in the run. The turn item wins over the message row's run,
 // because a queued message can move into another run.
 private let anchorSQL = """
-    SELECT coalesce(m.message_id, ''), coalesce(i.run_id, m.run_id, ''), coalesce(i.ordinal, 0)
+    SELECT coalesce(m.message_id, ''), coalesce(i.run_id, m.run_id, ''), coalesce(i.ordinal, 0), coalesce(m.created_at, '')
     FROM orchestration_v2_projection_messages m
     LEFT JOIN orchestration_v2_projection_turn_items i
       ON i.thread_id = m.thread_id AND i.type = 'user_message' AND i.updated_at >= ?2
      AND json_valid(i.payload_json) AND json_extract(i.payload_json, '$.messageId') = m.message_id
-    WHERE m.thread_id = ?1 AND m.role = 'user' AND m.created_at >= ?2
+    WHERE m.thread_id = ?1 AND m.role = 'user' AND m.created_at >= ?2 AND m.message_id <> ?4
       AND coalesce(CASE WHEN json_valid(m.payload_json)
                         THEN json_extract(m.payload_json, '$.createdBy') END, 'user') = 'user'
     ORDER BY (CASE WHEN json_valid(m.payload_json) THEN json_extract(m.payload_json, '$.text') END = ?3) DESC,
@@ -147,7 +160,7 @@ private let itemsSQL = """
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 // Every row of a query whose parameters and columns are all text (each column
-// wrapped in coalesce), or nil when it cannot be prepared.
+// wrapped in coalesce), or nil when it cannot be prepared or fails part-way.
 private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [String]) -> [[String]]? {
     var stmt: OpaquePointer?
     defer { sqlite3_finalize(stmt) }
@@ -155,28 +168,36 @@ private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [String]) -
     for (i, value) in values.enumerated() { sqlite3_bind_text(stmt, Int32(i + 1), value, -1, sqliteTransient) }
     let columns = sqlite3_column_count(stmt)
     var rows: [[String]] = []
-    while sqlite3_step(stmt) == SQLITE_ROW {
+    var step = sqlite3_step(stmt)
+    while step == SQLITE_ROW {
         rows.append((0..<columns).map { String(cString: sqlite3_column_text(stmt, $0)) })
+        step = sqlite3_step(stmt)
     }
-    return rows
+    return step == SQLITE_DONE ? rows : nil
 }
 
 // The reply to one send, read from T3's database without writing to it. Nil
 // when the database cannot be read or the send's message is not there yet.
-public func loadReply(databasePath: String, threadID: String, since: String, prompt: String) -> ReplySnapshot? {
+// `after` is the earlier turn's message: this send's message is a later one,
+// even when both have the same text inside the clock skew.
+public func loadReply(databasePath: String, threadID: String, since: String, prompt: String,
+                      after: ReplyAnchor? = nil) -> ReplySnapshot? {
     var db: OpaquePointer?
     defer { sqlite3_close(db) }
     let uri = "file:\(databasePath)?mode=ro"
     guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return nil }
     sqlite3_busy_timeout(db, 500)
-    guard let anchor = textRows(db, anchorSQL, [threadID, since, prompt])?.first else { return nil }
+    // Not before the earlier turn's message, and not that message itself.
+    let from = max(since, after?.at ?? "")
+    guard let anchor = textRows(db, anchorSQL, [threadID, from, prompt, after?.id ?? ""])?.first else { return nil }
+    let found = ReplyAnchor(id: anchor[0], at: anchor[3])
     let run = anchor[1]
-    guard !run.isEmpty else { return ReplySnapshot(runStatus: nil, items: []) }
+    guard !run.isEmpty else { return ReplySnapshot(runStatus: nil, items: [], anchor: found) }
     // The status first, so the items are never older than the status shown with them.
     guard let status = textRows(db, runStatusSQL, [run]),
           let items = textRows(db, itemsSQL, [run, threadID, anchor[2]]) else { return nil }
     return ReplySnapshot(runStatus: status.first?.first,
-                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2]) })
+                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2]) }, anchor: found)
 }
 
 // Item types that are a tool call. reasoning, checkpoint, notification,
@@ -234,9 +255,10 @@ public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread
     let markdown = snap.items.filter(isText).map(\.text).joined(separator: "\n\n")
     let status = snap.runStatus
     let settled = status.map(settledRunStatuses.contains) ?? false
-    let asking = snap.items.contains { requestItemTypes.contains($0.type) && !settledItemStatuses.contains($0.status) }
+    // A request left open under a settled run is stale: the run's status wins.
+    let asking = !settled && snap.items.contains { requestItemTypes.contains($0.type) && !settledItemStatuses.contains($0.status) }
     if asking || status == "waiting" {
-        return ReplyView(phase: .waiting, markdown: markdown, status: "T3 is waiting for you", polling: !settled, offersOpen: true)
+        return ReplyView(phase: .waiting, markdown: markdown, status: "T3 is waiting for you", polling: true, offersOpen: true)
     }
     guard let run = status else { return pending }
     let tools = snap.items.filter { toolItemTypes.contains($0.type) }.count
@@ -261,10 +283,29 @@ public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread
     }
 }
 
-// T3 writes rows a moment after it settles a run, so polling stops only once
-// a settled view comes back unchanged.
-public func mirrorKeepsPolling(_ view: ReplyView, last: ReplyView?) -> Bool {
-    view.polling || view != last
+// How long a settled view must stay the same before polling stops: T3 writes
+// rows a moment after it settles a run, and reads its status and items apart.
+public let mirrorSettleSeconds: TimeInterval = 1.5
+
+// One poll's result: the view to show, since when it has been settled and
+// unchanged (nil while T3 works or after a failed read), and whether to read again.
+public struct MirrorPoll: Equatable {
+    public let view: ReplyView
+    public let steadySince: Date?
+    public let again: Bool
+}
+
+public func mirrorPoll(_ snapshot: ReplySnapshot?, last: ReplyView?, steadySince: Date?, waited: TimeInterval,
+                       toThread: Bool, now: Date) -> MirrorPoll {
+    // A read that failed after the reply showed keeps it on screen (a blank
+    // reply would lose the scroll) and reads again, without counting as settled.
+    if snapshot == nil, let last, ![.sending, .queued].contains(last.phase) {
+        return MirrorPoll(view: last, steadySince: nil, again: true)
+    }
+    let view = replyView(snapshot, waited: waited, toThread: toThread)
+    let steady = view.polling ? nil : view == last ? (steadySince ?? now) : now
+    return MirrorPoll(view: view, steadySince: steady,
+                      again: steady.map { now.timeIntervalSince($0) < mirrorSettleSeconds } ?? true)
 }
 
 // What a send from the panel carries. The first message gets the capture
@@ -275,10 +316,11 @@ public func followupPayload(typed: String, context: CaptureContext, images: [URL
     mirroring ? (typed, extra) : (promptWithContext(typed, context, captures: 1 + extra.count), images + extra)
 }
 
-// While a follow-up is being sent, and while its failure shows until you type
-// again, a poll of the earlier turn must not overwrite the status line.
-public func statusHeld(sending: Bool, failed: Bool, typedSinceFailure: Bool) -> Bool {
-    sending || (failed && !typedSinceFailure)
+// While a follow-up is being sent, and while a note for you shows (the
+// follow-up failed, or a capture was past the limit) until you type, remove a
+// capture or send, a poll must not overwrite the status line.
+public func statusHeld(sending: Bool, noted: Bool, actedSinceNote: Bool) -> Bool {
+    sending || (noted && !actedSinceNote)
 }
 
 public enum StatusTone: Equatable {

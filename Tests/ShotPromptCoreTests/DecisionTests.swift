@@ -15,6 +15,17 @@ final class DecisionTests: XCTestCase {
         XCTAssertEqual(captureAction(hasText: true, editable: true, count: maxCaptures), .full)
     }
 
+    func testMirrorTakesInput() {
+        XCTAssertTrue(mirrorTakesInput(mirroring: true, noticeShowing: false))
+        XCTAssertFalse(mirrorTakesInput(mirroring: true, noticeShowing: true),
+                       "a follow-up that did not mirror shows Added to, then the panel closes")
+        XCTAssertFalse(mirrorTakesInput(mirroring: false, noticeShowing: false))
+        XCTAssertFalse(mirrorTakesInput(mirroring: false, noticeShowing: true))
+        // A capture during that notice replaces the panel, as after any other send.
+        XCTAssertEqual(captureAction(hasText: false, editable: false,
+                                     mirroring: mirrorTakesInput(mirroring: true, noticeShowing: true)), .showIcon)
+    }
+
     func key(ours: Bool = true, esc: Bool = false, cmd: Bool = false, icon: Bool = false) -> KeyAction {
         keyAction(isOurs: ours, isEscape: esc, commandOrControl: cmd, onIcon: icon)
     }

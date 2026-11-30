@@ -547,6 +547,14 @@ final class Controller: NSObject, NSTextViewDelegate {
         var since: String
         var prompt: String
         var started: Date
+        // When the send finished: the 20 s "not shown yet" wait counts from here.
+        var shown: Date
+        // This turn's message once found, and the earlier turn's, which this
+        // turn's lookup must pass over (a follow-up may repeat its text).
+        var anchor: ReplyAnchor?
+        var after: ReplyAnchor?
+        // Since when the view has been settled and unchanged.
+        var steadySince: Date?
         // What you typed for the turn on screen, and the earlier turns.
         var typed: String
         var turns: [MirrorTurn]
@@ -564,8 +572,10 @@ final class Controller: NSObject, NSTextViewDelegate {
     private var openButton: NSButton?
     private var shownBlocks: [MarkdownBlock] = []
     private var followUpSending = false
-    private var followUpFailed = false
-    private var typedSinceFailure = false
+    // A failed follow-up, or a capture past the limit, keeps its status line
+    // until you type, remove a capture or send.
+    private var statusNoted = false
+    private var actedSinceNote = false
 
     func start() {
         for watcher in watchers {
@@ -619,7 +629,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         // send is running, the sent screenshots stay.
         switch captureAction(hasText: hasText && !sent, editable: field?.isEditable ?? true,
                              count: mirrorCaptureCount(mirroring: mirror != nil, extra: extraImages.count),
-                             pasteIntoT3: toT3, mirroring: mirror != nil) {
+                             pasteIntoT3: toT3, mirroring: mirrorTakesInput(mirroring: mirror != nil, noticeShowing: sent)) {
         case .ignore:
             return
         case .addImage:
@@ -628,6 +638,13 @@ final class Controller: NSObject, NSTextViewDelegate {
         case .full:
             status?.stringValue = "\(maxCaptures) captures at most; remove one to add another"
             layoutStatus()
+            // In a reply panel the next poll must not write over it.
+            if mirror != nil {
+                statusNoted = true
+                actedSinceNote = false
+                status?.textColor = .secondaryLabelColor
+                fitMirrorStatus()
+            }
         case .pasteIntoT3:
             dismiss()
             paste(url, into: app!)
@@ -883,6 +900,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         guard extraImages.indices.contains(sender.tag) else { return }
         extraImages.remove(at: sender.tag)
         layoutChips()
+        releaseNote()
         refocus()
     }
 
@@ -1506,10 +1524,7 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         // Typing after a failed follow-up brings the reply's own status back.
-        if followUpFailed && !typedSinceFailure {
-            typedSinceFailure = true
-            if let v = mirrorView { applyStatus(v) }
-        }
+        releaseNote()
         idleTimer?.invalidate()
         if !hasText { armIdle() }
         field?.needsDisplay = true
@@ -1592,8 +1607,8 @@ final class Controller: NSObject, NSTextViewDelegate {
                                       extra: extraImages, mirroring: mirror != nil)
         let prompt = payload.prompt, images = payload.images
         followUpSending = mirror != nil
-        followUpFailed = false
-        typedSinceFailure = false
+        statusNoted = false
+        actedSinceNote = false
         let sentTo = target
         let app = self.app ?? currentTarget()
         let started = Date()
@@ -1637,7 +1652,8 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.showNotice(text)
                 case .failure(let message):
                     self.followUpSending = false
-                    self.followUpFailed = self.mirror != nil
+                    self.statusNoted = self.mirror != nil
+                    self.actedSinceNote = false
                     f.isEditable = true
                     self.chip?.isEnabled = true
                     self.chipViews.forEach { $0.isEnabled = true }
@@ -1645,6 +1661,7 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.status?.stringValue = message
                     self.status?.textColor = .systemRed
                     self.layoutStatus()
+                    self.fitMirrorStatus()
                 }
             }
         }
@@ -1662,6 +1679,10 @@ final class Controller: NSObject, NSTextViewDelegate {
             m0.prompt = prompt
             m0.typed = typed
             m0.started = started
+            m0.shown = Date()
+            m0.after = m0.anchor ?? m0.after
+            m0.anchor = nil
+            m0.steadySince = nil
             m0.toThread = true
             if let u = m.url { m0.url = u }
             mirror = m0
@@ -1685,7 +1706,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         // First: the resign-key observer fires during the hand-back below.
         mirror = MirrorState(threadID: m.threadID, url: m.url, toThread: toThread,
                              since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
-                             typed: typed, turns: [])
+                             shown: Date(), typed: typed, turns: [])
         mirrorGen += 1
         mirrorView = nil
         idleTimer?.invalidate()
@@ -1801,7 +1822,7 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     // A click on the reply panel (not on a button) takes the keys, for a follow-up.
     private func mirrorClicked(_ e: NSEvent) {
-        guard let p = panel else { return }
+        guard let p = panel, mirrorTakesInput(mirroring: mirror != nil, noticeShowing: sent) else { return }
         let onButton = p.contentView?.hitTest(e.locationInWindow) is NSButton
         if mirrorClickFocuses(keyable: p.keyable, onButton: onButton) {
             p.keyable = true
@@ -1813,19 +1834,23 @@ final class Controller: NSObject, NSTextViewDelegate {
     // read returned, until Core says to stop or the turn or panel ends.
     private func pollMirror() {
         guard let m = mirror else { return }
-        let gen = mirrorGen, thread = m.threadID, since = m.since, prompt = m.prompt, started = m.started
+        let gen = mirrorGen, thread = m.threadID, since = m.since, prompt = m.prompt, after = m.after
         let db = config.t3Database
         mirrorQueue.async { [weak self] in
-            let snapshot = loadReply(databasePath: db, threadID: thread, since: since, prompt: prompt)
+            let snapshot = loadReply(databasePath: db, threadID: thread, since: since, prompt: prompt, after: after)
             DispatchQueue.main.async {
-                guard let self, gen == self.mirrorGen, let m = self.mirror else { return }
-                let view = replyView(snapshot, waited: Date().timeIntervalSince(started), toThread: m.toThread)
-                let again = mirrorKeepsPolling(view, last: self.mirrorView)
-                if view != self.mirrorView {
-                    self.mirrorView = view
-                    self.showReply(view)
+                guard let self, gen == self.mirrorGen, var m = self.mirror else { return }
+                let now = Date()
+                let poll = mirrorPoll(snapshot, last: self.mirrorView, steadySince: m.steadySince,
+                                      waited: now.timeIntervalSince(m.shown), toThread: m.toThread, now: now)
+                if let a = snapshot?.anchor { m.anchor = a }
+                m.steadySince = poll.steadySince
+                self.mirror = m
+                if poll.view != self.mirrorView {
+                    self.mirrorView = poll.view
+                    self.showReply(poll.view)
                 }
-                guard again else { return }
+                guard poll.again else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + mirrorPollSeconds) { [weak self] in
                     guard let self, gen == self.mirrorGen else { return }
                     self.pollMirror()
@@ -1861,11 +1886,11 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     // The status line, its colour and the buttons beside it, for the reply's view.
     private func applyStatus(_ view: ReplyView) {
-        guard let m = mirror, let s = status, let content = s.superview else { return }
+        guard let m = mirror, let s = status else { return }
         let chrome = replyChrome(view: view, hasURL: m.url != nil)
         openButton?.isHidden = !chrome.showsOpen
         copyButton?.isHidden = !chrome.showsCopy
-        if !statusHeld(sending: followUpSending, failed: followUpFailed, typedSinceFailure: typedSinceFailure) {
+        if !statusHeld(sending: followUpSending, noted: statusNoted, actedSinceNote: actedSinceNote) {
             s.stringValue = view.status
             s.toolTip = nil
             switch chrome.tone {
@@ -1874,12 +1899,25 @@ final class Controller: NSObject, NSTextViewDelegate {
             case .normal: s.textColor = .secondaryLabelColor
             }
         }
-        // The buttons come and go, so the width is set each time.
+        fitMirrorStatus()
+    }
+
+    // The status line in a reply panel runs up to the buttons that show. They
+    // come and go, so the width is set each time.
+    private func fitMirrorStatus() {
+        guard mirror != nil, let s = status, let content = s.superview else { return }
         let right: CGFloat
         if let b = openButton, !b.isHidden { right = b.frame.minX - 8 }
         else if let b = copyButton, !b.isHidden { right = b.frame.minX - 8 }
         else { right = content.bounds.width - 12 }
         s.frame.size.width = max(right - s.frame.minX, 0)
+    }
+
+    // Typing or removing a capture brings the reply's own status back.
+    private func releaseNote() {
+        guard statusNoted && !actedSinceNote else { return }
+        actedSinceNote = true
+        if let v = mirrorView { applyStatus(v) }
     }
 
     // The width a reply label wraps at, after what its box takes on the sides.
@@ -2116,7 +2154,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func dismiss() {
         mirrorGen += 1
         mirror = nil; mirrorView = nil; shownBlocks = []
-        followUpSending = false; followUpFailed = false; typedSinceFailure = false
+        followUpSending = false; statusNoted = false; actedSinceNote = false
         panel?.onMouseDown = nil
         replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; sentLabel = nil; closeButton = nil
         closePopup(refocus: false)
