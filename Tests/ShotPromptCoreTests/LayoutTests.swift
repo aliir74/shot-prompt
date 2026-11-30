@@ -35,6 +35,10 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(panelOrigin(iconFrame: corner, panelHeight: 84, visible: screen), CGPoint(x: 572, y: 8))
         XCTAssertEqual(PanelMetrics.width, 420)
         XCTAssertEqual(PanelMetrics.minHeight, 84)
+        // Composing, the prompt sits beside the thumbnail; in a reply panel
+        // it lines up with the reply, which starts 12 pt in.
+        XCTAssertEqual(PanelMetrics.inputX(mirroring: false), PanelMetrics.thumb + 20)
+        XCTAssertEqual(PanelMetrics.inputX(mirroring: true), 12)
     }
 
     func testFitPrompt() {

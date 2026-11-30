@@ -1058,19 +1058,28 @@ final class Controller: NSObject, NSTextViewDelegate {
                 return true
             }
             let n = captureNumber(index: i, hasFirst: mirror == nil)
-            let b = FirstMouseButton(title: "Capture \(n)", target: self, action: #selector(removeImage(_:)))
+            let b = FirstMouseButton(title: "", target: self, action: #selector(removeImage(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
-            b.image = thumb
-            b.imagePosition = .imageLeading
+            // The thumbnail goes in the title, so the image slot holds the
+            // same ✕ as the other chips.
+            let pic = NSTextAttachment()
+            pic.image = thumb
+            pic.bounds = NSRect(x: 0, y: -2, width: 22, height: 12)
+            let title = NSMutableAttributedString(attachment: pic)
+            title.append(NSAttributedString(string: " Capture \(n)", attributes: [.font: NSFont.systemFont(ofSize: 10)]))
+            b.attributedTitle = title
+            b.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")
+            b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 7, weight: .bold)
+            b.imagePosition = .imageTrailing
             b.refusesFirstResponder = true
             b.tag = i
             b.toolTip = "Capture \(n), sent with the prompt. Click to remove it."
             chipViews.append(b)
         }
         let layout = chipLayout(widths: chipViews.map { $0.fittingSize.width },
-                                x: PanelMetrics.thumb + 20, maxX: PanelMetrics.width - 12)
+                                x: PanelMetrics.inputX(mirroring: mirror != nil), maxX: PanelMetrics.width - 12)
         for (b, f) in zip(chipViews, layout.frames) {
             b.frame = NSRect(x: f.minX, y: PanelMetrics.bottom - 10 + layout.height - f.maxY,
                              width: f.width, height: f.height)
@@ -1730,8 +1739,9 @@ final class Controller: NSObject, NSTextViewDelegate {
         // A scroller only past the cap, so it does not flash on each new line.
         sv.hasVerticalScroller = fit.scrolls
         (sv.contentView as? TopClipView)?.pinTop = !fit.scrolls
-        sv.frame = NSRect(x: sv.frame.minX, y: PanelMetrics.bottom + chipsHeight,
-                          width: sv.frame.width, height: fit.height)
+        let x = PanelMetrics.inputX(mirroring: mirror != nil)
+        sv.frame = NSRect(x: x, y: PanelMetrics.bottom + chipsHeight,
+                          width: PanelMetrics.width - x - 12, height: fit.height)
         var height = fit.panelHeight
         if mirror != nil {
             let m = fitMirror(replyContent: replyScroll?.documentView?.frame.height ?? 0, promptHeight: fit.height,
@@ -2001,7 +2011,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             s.stringValue = replyView(nil, waited: 0, toThread: toThread).status
             s.textColor = .secondaryLabelColor
             s.toolTip = nil
-            s.frame.origin.x = gear?.frame.minX ?? s.frame.minX
+            s.frame.origin.x = PanelMetrics.inputX(mirroring: true)
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
         }
         handKeysBack()
