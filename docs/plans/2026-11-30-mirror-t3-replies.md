@@ -381,14 +381,14 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
   5. Send a follow-up while a reply is still arriving (`FEED_MODE=long`): the earlier reply stops where it was, the status reads from the new turn.
   6. **Unverified (Phase 2 run):** skipped, because it takes over Ali's live T3 window and needs his OK first. Relaunch with `-pasteIntoT3 YES`, open a mirror, bring T3 Code to the front and drop a capture: it joins the panel as a chip and nothing is pasted into T3. (Ask before taking T3's window over, as the live-test memory note says; skip this check if T3 is busy and say so.)
   7. Shift+Return on a follow-up, setting on: `✓ Added to …` shows for a second and the panel closes; the log has the `--thread` line. Relaunch with `-mirrorReplies NO`: Shift+Return on the first send opens the reply; a plain Return follow-up closes with the notice; a Shift+Return follow-up keeps the panel and shows its reply.
-- [ ] Commit: `Send follow-ups and new captures into the thread from the open reply`
+- [x] Commit: `Send follow-ups and new captures into the thread from the open reply`
 
 ### Task 2.5: The setting in the menus, and the header comment
 **Files:** Modify: `Sources/ShotPrompt/main.swift`
-- [ ] `SettingsMenu.menuNeedsUpdate`: after the "Paste captures taken in T3 into its chat" item add `toggle("Show T3 replies", mirrorRepliesKey, mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))` with the toolTip `After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send.` The existing `flip` writes the Bool and posts `settingsChangedNotification`.
-- [ ] Update the header comment at the top of `main.swift`: after a send to T3 the panel stays, hands the keys back, shows the reply from T3's database, takes follow-ups and captures, and closes on Esc or the `×`.
-- [ ] Verify: `swift build -c release --product ShotPrompt` → `Build complete!`. Live (fixture, without `-showMenuBarIcon NO`): the menu bar menu and the panel's gear menu both list `Show T3 replies`, checked; unchecking it makes the next Return close the panel at once and `defaults read ShotPrompt mirrorReplies` prints `0`. Clean up with `defaults delete ShotPrompt mirrorReplies`.
-- [ ] Commit: `Add the Show T3 replies setting to the menus`
+- [x] `SettingsMenu.menuNeedsUpdate`: after the "Paste captures taken in T3 into its chat" item add `toggle("Show T3 replies", mirrorRepliesKey, mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))` with the toolTip `After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send.` The existing `flip` writes the Bool and posts `settingsChangedNotification`.
+- [x] Update the header comment at the top of `main.swift`: after a send to T3 the panel stays, hands the keys back, shows the reply from T3's database, takes follow-ups and captures, and closes on Esc or the `×`.
+- [ ] Verify: `swift build -c release --product ShotPrompt` → `Build complete!`. Live (fixture, without `-showMenuBarIcon NO`): the menu bar menu and the panel's gear menu both list `Show T3 replies`, checked; unchecking it makes the next Return close the panel at once and `defaults read ShotPrompt mirrorReplies` prints `0`. Clean up with `defaults delete ShotPrompt mirrorReplies`. **Phase 2 run:** seen in the panel's gear menu (`Show T3 replies` checked; unchecking wrote `0`; the next Return closed the panel at once; cleaned up). The menu bar menu was not opened: the debug build's icon could not be told apart from the installed app's. Both menus come from the same `menuNeedsUpdate`, but this box stays open until the menu bar one is seen.
+- [x] Commit: `Add the Show T3 replies setting to the menus`
 
 ### Verification
 - [ ] `scripts/coverage.sh` → `coverage: 100.00% >= 100%`; `swift build -c release --product ShotPrompt` → `Build complete!`.
@@ -509,6 +509,7 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 | Scripted Tab (`osascript … key code 48`) did not open the target popup on the Task 2.2 build (two tries); this path is unchanged by the task (`mirroring` is false on a first send) | 2 | Check 6 opened the popup with a click on the target chip, then typed and pressed Return as planned |
 | Scripted typing right after the panel opens dropped trailing letters (`hello` sent as `hel`), on the base build too | 2 | Harness timing, not a regression: the driver now types one key per `osascript` call |
 | Scripted typing after `set text of document 1` went nowhere: TextEdit's text view had lost the first responder, so check 2's letters seemed lost | 1 | Harness: the driver clicks inside TextEdit (outside the panel) before typing into it. Rerun passed |
+| With `-showMenuBarIcon YES`, a scripted space key on the capture icon did not open the panel (three tries: the Task 2.5 check and the regression's empty-panel cases) | 2 | Opened the panel with a click on the icon; both checks then ran. Not investigated (that path is unchanged in Phase 2) |
 | Task 2.4 check 3: the driver's follow-up click hit the chip row (chips push the box up), removing a second chip and typing into TextEdit; one later click on the box also did not focus it and could not be reproduced (three more tries focused it) | 2 | Clicked the box at its measured position; the send carried `--thread` and three `--image` paths. The non-reproduced miss is recorded here in case it shows up in real use |
 
 ## Diagrams

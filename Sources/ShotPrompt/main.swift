@@ -29,6 +29,11 @@
 // the capture known, it also names the UI element under it and can add a
 // shot of the whole window with the capture outlined. A capture taken while
 // you type adds to the prompt's screenshots.
+// After a send to T3 Code (the Custom command target) the panel stays open:
+// it hands the keys back to the app in front, shows the thread's reply as it
+// arrives (read from T3's database), takes follow-ups into that thread and
+// captures that join them, and closes only on Esc while focused or its ×.
+// The "Show T3 replies" setting turns this off; Shift+Enter inverts it for one send.
 
 // This file is the AppKit shell: windows, views, event monitors, timers and
 // observers. Every decision it acts on lives in ShotPromptCore, which has the tests.
@@ -2204,6 +2209,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         menu.addItem(pick)
         menu.addItem(toggle("Paste captures taken in T3 into its chat", pasteIntoT3Key,
                             UserDefaults.standard.bool(forKey: pasteIntoT3Key), needsAX: true))
+        let mirrorItem = toggle("Show T3 replies", mirrorRepliesKey,
+                                mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))
+        mirrorItem.toolTip = "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
+        menu.addItem(mirrorItem)
         menu.addItem(.separator())
         menu.addItem(header("Start on the last thread or project used"))
         let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))
