@@ -186,8 +186,10 @@ public func emptyPanelCloses(hasText: Bool, menuOpen: Bool, popupOpen: Bool, sen
 
 // A click on a reply panel that does not have the keys takes them, so you
 // can type a follow-up; a click on one of its buttons only presses it.
-public func mirrorClickFocuses(keyable: Bool, onButton: Bool) -> Bool {
-    !keyable && !onButton
+// `hasKeys` is the window's real key state, not the panel's `keyable` flag:
+// a flag left on while another app holds the keys made clicks do nothing.
+public func mirrorClickFocuses(hasKeys: Bool, onButton: Bool) -> Bool {
+    !hasKeys && !onButton
 }
 
 // The number a joined capture shows: after the first capture when there is one.

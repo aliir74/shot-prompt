@@ -184,9 +184,9 @@ extension DecisionTests {
     }
 
     func testMirrorClickFocuses() {
-        XCTAssertTrue(mirrorClickFocuses(keyable: false, onButton: false))
-        XCTAssertFalse(mirrorClickFocuses(keyable: false, onButton: true))
-        XCTAssertFalse(mirrorClickFocuses(keyable: true, onButton: false))
+        XCTAssertTrue(mirrorClickFocuses(hasKeys: false, onButton: false))
+        XCTAssertFalse(mirrorClickFocuses(hasKeys: false, onButton: true))
+        XCTAssertFalse(mirrorClickFocuses(hasKeys: true, onButton: false))
     }
 
     func testCaptureNumbers() {

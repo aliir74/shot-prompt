@@ -1824,7 +1824,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func mirrorClicked(_ e: NSEvent) {
         guard let p = panel, mirrorTakesInput(mirroring: mirror != nil, noticeShowing: sent) else { return }
         let onButton = p.contentView?.hitTest(e.locationInWindow) is NSButton
-        if mirrorClickFocuses(keyable: p.keyable, onButton: onButton) {
+        if mirrorClickFocuses(hasKeys: p.isKeyWindow, onButton: onButton) {
             p.keyable = true
             refocus()
         }
