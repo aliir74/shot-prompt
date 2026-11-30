@@ -613,7 +613,8 @@ final class Controller: NSObject, NSTextViewDelegate {
         // A new capture while typing joins the prompt's screenshots. While a
         // send is running, the sent screenshots stay.
         switch captureAction(hasText: hasText && !sent, editable: field?.isEditable ?? true,
-                             count: 1 + extraImages.count, pasteIntoT3: toT3) {
+                             count: mirrorCaptureCount(mirroring: mirror != nil, extra: extraImages.count),
+                             pasteIntoT3: toT3, mirroring: mirror != nil) {
         case .ignore:
             return
         case .addImage:
@@ -832,7 +833,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         guard let content = panel?.contentView, scroll != nil else { return }
         chipViews.forEach { $0.removeFromSuperview() }
         chipViews = contextChips(context).map { chip in
-            let b = NSButton(title: chip.label, target: self, action: #selector(removeChip(_:)))
+            let b = FirstMouseButton(title: chip.label, target: self, action: #selector(removeChip(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
@@ -850,7 +851,8 @@ final class Controller: NSObject, NSTextViewDelegate {
                 NSImage(contentsOf: url)?.draw(in: r)
                 return true
             }
-            let b = NSButton(title: "Capture \(i + 2)", target: self, action: #selector(removeImage(_:)))
+            let n = captureNumber(index: i, hasFirst: mirror == nil)
+            let b = FirstMouseButton(title: "Capture \(n)", target: self, action: #selector(removeImage(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
@@ -858,7 +860,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             b.imagePosition = .imageLeading
             b.refusesFirstResponder = true
             b.tag = i
-            b.toolTip = "Capture \(i + 2), sent with the prompt. Click to remove it."
+            b.toolTip = "Capture \(n), sent with the prompt. Click to remove it."
             chipViews.append(b)
         }
         let layout = chipLayout(widths: chipViews.map { $0.fittingSize.width },
@@ -1498,6 +1500,11 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
+        // Typing after a failed follow-up brings the reply's own status back.
+        if followUpFailed && !typedSinceFailure {
+            typedSinceFailure = true
+            if let v = mirrorView { applyStatus(v) }
+        }
         idleTimer?.invalidate()
         if !hasText { armIdle() }
         field?.needsDisplay = true
@@ -1574,8 +1581,14 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func send(shift: Bool) {
         guard let url = image, let f = field else { return }
         guard let typed = sendablePrompt(f.string) else { return }
-        let prompt = promptWithContext(typed, context, captures: 1 + extraImages.count)
-        let images = [url] + [context.windowShot].compactMap { $0 } + extraImages
+        // A follow-up in a reply panel carries what you typed and the captures added since.
+        let payload = followupPayload(typed: typed, context: context,
+                                      images: [url] + [context.windowShot].compactMap { $0 },
+                                      extra: extraImages, mirroring: mirror != nil)
+        let prompt = payload.prompt, images = payload.images
+        followUpSending = mirror != nil
+        followUpFailed = false
+        typedSinceFailure = false
         let sentTo = target
         let app = self.app ?? currentTarget()
         let started = Date()
@@ -1586,6 +1599,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         chip?.isEnabled = false
         chipViews.forEach { $0.isEnabled = false }
         status?.stringValue = thread == nil ? "launching…" : "sending…"
+        if mirror != nil { status?.textColor = .secondaryLabelColor }
         layoutStatus()
         if case .newThread = sentTo, app.usesProject {
             UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders), forKey: recentFoldersKey)
@@ -1613,8 +1627,12 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.panel?.animationBehavior = .none
                     self.dismiss()
                 case .notice(let text):
+                    // A late poll of the reply must not write over the notice.
+                    if self.mirror != nil { self.mirrorGen += 1 }
                     self.showNotice(text)
                 case .failure(let message):
+                    self.followUpSending = false
+                    self.followUpFailed = self.mirror != nil
                     f.isEditable = true
                     self.chip?.isEnabled = true
                     self.chipViews.forEach { $0.isEnabled = true }
@@ -1631,6 +1649,34 @@ final class Controller: NSObject, NSTextViewDelegate {
     // keys go back to the app in front, and the prompt box takes a follow-up.
     private func startMirror(_ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool) {
         guard let p = panel, let f = field, let content = p.contentView else { return }
+        if var m0 = mirror {
+            // A follow-up: the turn on screen joins the earlier ones, and its
+            // polling stops; the new turn's reply shows under it.
+            m0.turns.append(MirrorTurn(prompt: m0.typed, markdown: mirrorView?.markdown ?? ""))
+            m0.since = mirrorSince(sendStarted: started)
+            m0.prompt = prompt
+            m0.typed = typed
+            m0.started = started
+            m0.toThread = true
+            if let u = m.url { m0.url = u }
+            mirror = m0
+            mirrorGen += 1
+            mirrorView = nil
+            followUpSending = false
+            f.string = ""
+            f.isEditable = true
+            f.placeholder = "Type a follow-up"
+            f.needsDisplay = true
+            chipViews.forEach { $0.isEnabled = true }
+            extraImages = []
+            layoutChips()
+            status?.stringValue = replyView(nil, waited: 0, toThread: true).status
+            status?.textColor = .secondaryLabelColor
+            status?.toolTip = nil
+            handKeysBack()
+            pollMirror()
+            return
+        }
         // First: the resign-key observer fires during the hand-back below.
         mirror = MirrorState(threadID: m.threadID, url: m.url, toThread: toThread,
                              since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
