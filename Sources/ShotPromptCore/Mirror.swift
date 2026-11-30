@@ -17,3 +17,46 @@ public func mirrorRepliesSetting(_ stored: Any?) -> Bool {
 public func mirrorsReply(setting: Bool, shift: Bool, app: Target) -> Bool {
     app == .command && setting != shift
 }
+
+// A T3 thread's address, as t3-dispatch prints it:
+// http://127.0.0.1:3773/<environment id>/<thread id>.
+public struct ThreadLink: Equatable {
+    public let id: String
+    public let url: URL
+}
+
+// Only a link to this Mac is a thread; a GitHub or other web address that
+// the dispatcher prints is never taken for one.
+public let threadLinkHosts: Set<String> = ["127.0.0.1", "localhost"]
+
+// The last line of the output that is a thread link. stdout and stderr come
+// merged, so later lines that are not links are skipped.
+public func threadLink(dispatchOutput: String) -> ThreadLink? {
+    for line in dispatchOutput.split(separator: "\n").reversed() {
+        guard let url = URL(string: line.trimmingCharacters(in: .whitespaces)),
+              ["http", "https"].contains(url.scheme ?? ""), threadLinkHosts.contains(url.host ?? "") else { continue }
+        let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        if parts.count == 2 { return ThreadLink(id: parts[1], url: url) }
+    }
+    return nil
+}
+
+// Where the panel follows the reply: the thread and, when known, its link.
+public struct MirrorStart: Equatable {
+    public let threadID: String
+    public let url: URL?
+}
+
+// What a finished send mirrors, or nil to close the panel as before. An open
+// thread's id is the target's; its link is used only when it names that same
+// thread. A new thread's id and link both come from the output.
+public func mirrorStart(ok: Bool, output: String, target: SendTarget, mirrors: Bool) -> MirrorStart? {
+    guard ok, mirrors else { return nil }
+    let link = threadLink(dispatchOutput: output)
+    switch target {
+    case .thread(let id):
+        return MirrorStart(threadID: id, url: link?.id == id ? link?.url : nil)
+    case .newThread:
+        return link.map { MirrorStart(threadID: $0.id, url: $0.url) }
+    }
+}

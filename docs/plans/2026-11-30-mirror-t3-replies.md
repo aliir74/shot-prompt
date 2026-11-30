@@ -90,14 +90,14 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
 
 ### Task 1.2: Thread id and link from the dispatch output
 **Files:** Modify: `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`
-- [ ] Write failing tests for `threadLink(dispatchOutput:)`:
+- [x] Write failing tests for `threadLink(dispatchOutput:)`:
   - `"http://127.0.0.1:3773/5f0c1d2e-aaaa-4bbb-8ccc-000000000001/0b7e7c1e-1111-4222-8333-444444444444"` → `id == "0b7e7c1e-1111-4222-8333-444444444444"`, `url` equal to the whole string.
   - `"warning: slow git\nhttp://127.0.0.1:3773/env-1/mcp:0302d64d-b995-4c6b-a548-f745b1d711d9\n"` → id `"mcp:0302d64d-b995-4c6b-a548-f745b1d711d9"` (a colon in the id, lines before it, a trailing newline).
   - `"http://127.0.0.1:3773/e/first\nhttp://127.0.0.1:3773/e/second\nlate stderr line"` → id `"second"` (the last line that parses wins; a later plain line does not hide it).
   - `"http://localhost:3773/e/t/"` (the other accepted host, a trailing slash) → id `"t"`.
   - nil for `""`, `"ok"`, `"http://127.0.0.1:3773/only-one"`, `"http://127.0.0.1:3773/a/b/c"`, `"ftp://127.0.0.1/a/b"`, `"t3-dispatch: boom"`.
   - Other hosts are not thread links: `"https://github.com/o/r"` → nil; `"https://t3.example/e/t"` → nil; `"see https://github.com/o/r\nhttp://127.0.0.1:3773/e/t"` → id `"t"`; `"http://127.0.0.1:3773/e/t\nhttps://github.com/o/r"` → id `"t"` (the GitHub line is skipped, not taken).
-- [ ] Write failing tests for `mirrorStart`:
+- [x] Write failing tests for `mirrorStart`:
   - `(ok: false, output: <url>, target: .thread(id: "t1"), mirrors: true)` → nil.
   - `(ok: true, output: <url>, target: .thread(id: "t1"), mirrors: false)` → nil.
   - `(ok: true, output: "", target: .thread(id: "t1"), mirrors: true)` → `MirrorStart(threadID: "t1", url: nil)` (an open thread's id is known without the URL).
@@ -105,14 +105,14 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
   - The target's thread id wins over a URL that names another thread: `(ok: true, output: "http://127.0.0.1:3773/e/other", target: .thread(id: "t1"), mirrors: true)` → `MirrorStart(threadID: "t1", url: nil)` (the link would open the wrong thread, so it is dropped).
   - `(ok: true, output: "http://127.0.0.1:3773/e/new-id", target: .newThread(root: "/w/a"), mirrors: true)` → `MirrorStart(threadID: "new-id", url: …)`.
   - `(ok: true, output: "done", target: .newThread(root: "/w/a"), mirrors: true)` → nil (no id: the send still succeeded and the panel closes as today).
-- [ ] Run `swift test --filter MirrorTests`, see red.
-- [ ] Implement:
+- [x] Run `swift test --filter MirrorTests`, see red.
+- [x] Implement:
   - `public struct ThreadLink: Equatable { public let id: String; public let url: URL }`
   - `public let threadLinkHosts: Set<String> = ["127.0.0.1", "localhost"]` and `public func threadLink(dispatchOutput: String) -> ThreadLink?`: walk the lines from last to first, trim each; the first that is a `URL` with scheme `http` or `https`, a host in `threadLinkHosts`, and exactly two path components after `/` gives `ThreadLink(id: <second component>, url:)`. `URL.pathComponents` drops a trailing slash and decodes percent escapes.
   - `public struct MirrorStart: Equatable { public let threadID: String; public let url: URL? }`
   - `public func mirrorStart(ok: Bool, output: String, target: SendTarget, mirrors: Bool) -> MirrorStart?`: for `.thread(id:)` the id is the target's and the url is the link's only when the link names the same id; for `.newThread` both come from the link.
-- [ ] Verify: `swift test --filter MirrorTests` → pass.
-- [ ] Commit: `Read the thread id and link from the dispatch output`
+- [x] Verify: `swift test --filter MirrorTests` → pass.
+- [x] Commit: `Read the thread id and link from the dispatch output`
 
 ### Task 1.3: T3 timestamps and the poll constants
 **Files:** Modify: `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`
