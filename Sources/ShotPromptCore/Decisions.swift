@@ -88,6 +88,16 @@ public func editCommand(characters: String?, keyCode: UInt16, command: Bool, shi
     }
 }
 
+// Cmd+Shift+S settles the reply panel's thread, the same keys as T3's own
+// Settle. Like the edit shortcuts, a non-Latin layout goes by the key's position.
+public func settleShortcut(characters: String?, keyCode: UInt16, command: Bool, shift: Bool,
+                           option: Bool, control: Bool) -> Bool {
+    guard command, shift, !option, !control else { return false }
+    let key = characters?.lowercased() ?? ""
+    if key.count == 1 && key.first!.isASCII && key.first!.isLetter { return key == "s" }
+    return keyCode == 1
+}
+
 // The Fn (globe) key, which dictation apps such as Wispr Flow hold while you talk.
 public let fnKeyCode: UInt16 = 63
 

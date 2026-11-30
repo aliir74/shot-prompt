@@ -198,4 +198,23 @@ extension DecisionTests {
         XCTAssertEqual(mirrorCaptureCount(mirroring: true, extra: 0), 0, "a follow-up has no first capture")
         XCTAssertEqual(mirrorCaptureCount(mirroring: true, extra: 4), 4)
     }
+
+    func testSettleShortcut() {
+        func k(_ chars: String?, _ code: UInt16 = 1, cmd: Bool = true, shift: Bool = true,
+               option: Bool = false, control: Bool = false) -> Bool {
+            settleShortcut(characters: chars, keyCode: code, command: cmd, shift: shift, option: option, control: control)
+        }
+        XCTAssertTrue(k("s"))
+        XCTAssertTrue(k("S"))
+        // Persian: the S key types "س"; its position decides.
+        XCTAssertTrue(k("س"))
+        XCTAssertTrue(k(nil))
+        XCTAssertFalse(k("س", 2))
+        // Dvorak's S sits elsewhere: the letter decides, not the position.
+        XCTAssertFalse(k("o"))
+        XCTAssertFalse(k("s", shift: false))
+        XCTAssertFalse(k("s", cmd: false))
+        XCTAssertFalse(k("s", option: true))
+        XCTAssertFalse(k("s", control: true))
+    }
 }

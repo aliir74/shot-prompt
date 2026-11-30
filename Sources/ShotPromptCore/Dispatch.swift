@@ -16,10 +16,24 @@ public func sendablePrompt(_ text: String) -> String? {
 // Returns whether it exited 0, and its trimmed stdout and stderr.
 public func dispatch(executable: String, prompt: String, images: [URL], cwd: String,
                      environment: [String: String], home: URL, thread: String? = nil) -> (ok: Bool, output: String) {
+    runDispatcher(executable: executable,
+                  arguments: (thread.map { ["--thread", $0] } ?? []) + ["--cwd", cwd]
+                      + images.flatMap { ["--image", $0.path] } + [prompt],
+                  environment: environment, home: home)
+}
+
+// Settles a T3 thread, as T3's own Settle button does: `<executable> --thread <id> --settle`.
+public func settleArguments(thread: String) -> [String] {
+    ["--thread", thread, "--settle"]
+}
+
+// Runs the dispatch command with these arguments and waits. Returns whether
+// it exited 0, and its trimmed stdout and stderr.
+public func runDispatcher(executable: String, arguments: [String], environment: [String: String],
+                          home: URL) -> (ok: Bool, output: String) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: executable)
-    task.arguments = (thread.map { ["--thread", $0] } ?? []) + ["--cwd", cwd]
-        + images.flatMap { ["--image", $0.path] } + [prompt]
+    task.arguments = arguments
     var childEnv = environment
     childEnv["PATH"] = childPath(home: home)
     task.environment = childEnv

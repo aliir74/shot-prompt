@@ -406,10 +406,27 @@ public enum StatusTone: Equatable {
 public struct ReplyChrome: Equatable {
     public let showsOpen: Bool
     public let showsCopy: Bool
+    // Settle the thread: only once the turn is done (T3 refuses a settle
+    // while a run is active), and not while a follow-up is on its way.
+    public let showsSettle: Bool
     public let tone: StatusTone
 }
 
-public func replyChrome(view: ReplyView, hasURL: Bool) -> ReplyChrome {
+public func replyChrome(view: ReplyView, hasURL: Bool, sending: Bool = false) -> ReplyChrome {
     let tone: StatusTone = view.phase == .waiting ? .attention : view.phase == .stopped ? .error : .normal
-    return ReplyChrome(showsOpen: view.offersOpen && hasURL, showsCopy: !view.markdown.isEmpty, tone: tone)
+    return ReplyChrome(showsOpen: view.offersOpen && hasURL, showsCopy: !view.markdown.isEmpty,
+                       showsSettle: view.phase == .done && !sending, tone: tone)
+}
+
+// The status shown while a settle runs, and what a failed one says.
+public let settlingStatus = "settling…"
+// T3's refusal is JSON with the reason in its "message" field ("Thread … is
+// still running. Stop it before settling."); that reads better than the rest.
+public func settleFailure(_ output: String) -> String {
+    var reason = output.split(separator: "\n").last.map(String.init) ?? ""
+    if let r = reason.range(of: #""message":\s*"((?:[^"\\]|\\.)*)""#, options: .regularExpression) {
+        reason = String(reason[r]).replacingOccurrences(of: #"^"message":\s*""#, with: "", options: .regularExpression)
+        reason.removeLast()
+    }
+    return reason.isEmpty ? "could not settle" : "could not settle: " + cutTitle(reason, to: replyErrorChars)
 }

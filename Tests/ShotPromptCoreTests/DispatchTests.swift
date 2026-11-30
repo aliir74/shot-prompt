@@ -42,6 +42,14 @@ final class DispatchTests: XCTestCase {
         XCTAssertEqual(r.output, "--thread\nt-1\n--cwd\n/c\n--image\n/i.png\np")
     }
 
+    func testSettleArguments() throws {
+        XCTAssertEqual(settleArguments(thread: "t-1"), ["--thread", "t-1", "--settle"])
+        let bin = try script("for a in \"$@\"; do echo \"$a\"; done\n")
+        let r = runDispatcher(executable: bin, arguments: settleArguments(thread: "t-1"), environment: [:], home: home)
+        XCTAssertTrue(r.ok)
+        XCTAssertEqual(r.output, "--thread\nt-1\n--settle")
+    }
+
     func testFailureMergesStderr() throws {
         let bin = try script("echo out; echo 'boom' >&2; exit 2\n")
         let r = dispatch(executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],

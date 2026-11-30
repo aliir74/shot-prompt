@@ -43,6 +43,7 @@ Pick where Enter sends in the menu bar menu (the viewfinder icon), under **Send 
   - A long reply scrolls and follows the newest text, unless you scrolled up.
   - When T3 asks you something, the status reads `T3 is waiting for you` with an **Open in T3** link.
   - Click the panel to type a follow-up; Enter sends it into the same thread, and its reply shows under a `You: …` line. Earlier replies fold to one line each, so the newest stays in view; click a line to open or close that reply. A new capture taken while the panel is open joins the follow-up (up to 4).
+  - When the turn is done, **Settle** (or Cmd+Shift+S, T3's own keys, once you click the panel) settles the thread in T3 and closes the panel. If T3 refuses, the reason shows in red and the panel stays.
   - It closes only on Esc while it has the keyboard, or on its `×`; idle time and app switches leave it open.
   - Shift+Enter does the opposite of the setting for one send, a follow-up included: with the setting on, Shift+Enter sends and closes the panel (a follow-up shows `✓ Added to <thread>` for a second first).
   - With the setting off, a send into an open thread shows `✓ Added to <thread>` for a second and closes the panel, and a new thread closes it at once. The other targets always close the panel at once and you stay in your app.
@@ -117,7 +118,7 @@ ShotPrompt only reads T3's database (`$SHOT_PROMPT_T3_DB`, default `~/.t3/userda
 
 When the target is an open thread, the command also gets `--thread ID` (before `--cwd`, which it can then ignore) and must send the prompt into that thread instead. T3's composer does this with `orchestration.dispatchCommand` and a `message.dispatch` command (`dispatchMode: {"type": "queue_after_active"}`, the thread's own `modelSelection`); its `attachments` take the same `pending-…` ids. A command without `--thread` support fails, and the panel shows its error; new threads work as before.
 
-To show the reply for a new thread, the command prints the thread's URL as its last line: `http://127.0.0.1:<port>/<environment id>/<thread id>` (or `localhost`; other hosts are ignored). Without it the panel closes as before. The reply is found by the user message the send created, so T3 must record it as made by the user (`createdBy` `user`), as its composer does. A follow-up from the panel runs `$SHOT_PROMPT_DISPATCH --thread ID --cwd DIR [--image PATH…] PROMPT`, and can carry no image.
+To show the reply for a new thread, the command prints the thread's URL as its last line: `http://127.0.0.1:<port>/<environment id>/<thread id>` (or `localhost`; other hosts are ignored). Without it the panel closes as before. The reply is found by the user message the send created, so T3 must record it as made by the user (`createdBy` `user`), as its composer does. A follow-up from the panel runs `$SHOT_PROMPT_DISPATCH --thread ID --cwd DIR [--image PATH…] PROMPT`, and can carry no image. **Settle** runs `$SHOT_PROMPT_DISPATCH --thread ID --settle`, which settles the thread and exits 0. T3's Settle button does this with `orchestration.dispatchCommand` and a `thread.settle` command (`{commandId, threadId}`); T3 refuses it while a run is active. A command without `--settle` support fails, and the panel shows its error.
 
 ## Install
 

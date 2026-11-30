@@ -139,4 +139,16 @@ final class LayoutTests: XCTestCase {
         XCTAssertFalse(followsBottom(visibleMaxY: 300, documentHeight: 510), "scrolled up to read")
         XCTAssertTrue(followsBottom(visibleMaxY: 200, documentHeight: 100))
     }
+
+    func testReplyButtonsX() {
+        let all = replyButtonsX(widths: [40, 30, 60], shown: [true, true, true], right: 300)
+        XCTAssertEqual(all.xs, [260, 222, 154])
+        XCTAssertEqual(all.statusRight, 146)
+        let some = replyButtonsX(widths: [40, 30, 60], shown: [false, true, false], right: 300)
+        XCTAssertEqual(some.xs, [nil, 270, nil])
+        XCTAssertEqual(some.statusRight, 262)
+        let none = replyButtonsX(widths: [40], shown: [false], right: 300)
+        XCTAssertEqual(none.xs, [nil])
+        XCTAssertEqual(none.statusRight, 300)
+    }
 }
