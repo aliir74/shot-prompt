@@ -25,6 +25,10 @@ public enum PanelMetrics {
     public static let top: CGFloat = 24
     public static let bottom: CGFloat = 42
     public static let minHeight: CGFloat = thumb + 20
+    // Where the prompt, its chips and the status line start. Beside the
+    // thumbnail when composing; in a reply panel the thumbnail is in the
+    // header, so they line up with the reply's left edge.
+    public static func inputX(mirroring: Bool) -> CGFloat { mirroring ? 12 : thumb + 20 }
 }
 
 // The panel opens with its top edge where the icon's top edge was.
