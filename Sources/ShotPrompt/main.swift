@@ -126,7 +126,8 @@ let stagedRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomain
     .appendingPathComponent("ShotPrompt/sent")
 
 final class PromptPanel: NSPanel {
-    // Off while "✓ Added to" shows, so the keys go back to the app in front.
+    // Off while "✓ Added to" shows, so the keys go back to the app in front,
+    // and on a reply panel once you leave it, until a click takes them back.
     var keyable = true
     override var canBecomeKey: Bool { keyable }
     // A reply panel hears each click first, to take the keys back on a click.
@@ -1864,8 +1865,8 @@ final class Controller: NSObject, NSTextViewDelegate {
         }
     }
 
-    // The send went to T3 and its reply shows here: the panel stays, the
-    // keys go back to the app in front, and the prompt box takes a follow-up.
+    // The send went to T3 and its reply shows here: the panel stays and
+    // keeps the keys, and the prompt box takes a follow-up.
     private func startMirror(_ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool) {
         guard let p = panel, let f = field, let content = p.contentView else { return }
         if var m0 = mirror {
@@ -1901,11 +1902,11 @@ final class Controller: NSObject, NSTextViewDelegate {
             // A new run: its tool calls start a new ticker.
             dropActivity()
             showReply(replyView(nil, waited: 0, toThread: true))
-            handKeysBack()
+            keepKeys()
             pollMirror()
             return
         }
-        // First: the resign-key observer fires during the hand-back below.
+        // First: from now on the resign-key observer makes the panel give the keys up for good.
         mirror = MirrorState(threadID: m.threadID, url: m.url, toThread: toThread,
                              since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
                              shown: Date(), typed: typed, turns: [])
@@ -2014,7 +2015,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             s.frame.origin.x = PanelMetrics.inputX(mirroring: true)
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
         }
-        handKeysBack()
+        keepKeys()
         p.onMouseDown = { [weak self] e in self?.mirrorClicked(e) }
         p.onSettleKey = { [weak self] in
             guard let self, let b = self.settleButton, !b.isHidden else { return false }
@@ -2026,13 +2027,13 @@ final class Controller: NSObject, NSTextViewDelegate {
         pollMirror()
     }
 
-    // The keys go back to the app in front, as for "✓ Added to"; the panel stays.
-    private func handKeysBack() {
-        guard let p = panel else { return }
-        p.keyable = false
-        p.animationBehavior = .none
-        p.orderOut(nil)
-        p.orderFrontRegardless()
+    // After a send the keys stay where they are: in the follow-up box when
+    // the panel still has them, so you can type on. When you went to another
+    // app during the send, they stay there, and a click on the panel takes them.
+    private func keepKeys() {
+        guard let p = panel, let f = field else { return }
+        p.keyable = p.isKeyWindow
+        if p.isKeyWindow { p.makeFirstResponder(f) }
     }
 
     @objc private func closeMirror() { dismiss() }
