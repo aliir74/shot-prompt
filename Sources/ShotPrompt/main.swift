@@ -229,7 +229,12 @@ final class ActivityView: NSView {
         setAccessibilityRole(.progressIndicator)
         setAccessibilityLabel("T3 is working")
         colorDots()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(motionSettingChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
+
+    deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
 
     required init?(coder: NSCoder) { fatalError() }
 
@@ -246,6 +251,15 @@ final class ActivityView: NSView {
     // The animation goes when the layer leaves the window, so it starts on each arrival.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        startDots()
+    }
+
+    // Reduce Motion turned on or off mid-reply.
+    @objc private func motionSettingChanged() {
+        startDots()
+    }
+
+    private func startDots() {
         guard window != nil else { return }
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let start = CACurrentMediaTime()
