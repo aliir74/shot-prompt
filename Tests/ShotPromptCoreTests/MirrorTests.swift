@@ -186,7 +186,7 @@ final class ReplyDBTests: XCTestCase {
         let s = load(path)
         XCTAssertEqual(items(s).prefix(7), ["command_execution|completed|git status", "command_execution|completed|",
                                             "file_change|completed|/a/b/main.swift", "dynamic_tool|running|Read /a/Mirror.swift",
-                                            "dynamic_tool|running|html_render", "file_search|running|replyScroll",
+                                            "dynamic_tool|running|html_render", "file_search|running|Search replyScroll",
                                             "reasoning|running|"])
         XCTAssertEqual(s?.items.last?.text.count, 300, "never a whole payload")
         XCTAssertEqual(s?.items.map(\.ordinal), Array(7...14))

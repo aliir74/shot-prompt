@@ -327,11 +327,15 @@ final class ActivityView: NSView {
         case .done: mark = "✓"; color = .tertiaryLabelColor
         case .failed: mark = "✕"; color = .tertiaryLabelColor
         }
-        let text = NSMutableAttributedString(string: mark + "  ", attributes: [
-            .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color,
+        // A tab stop lines the labels up, whatever the mark's width.
+        let para = NSMutableParagraphStyle()
+        para.tabStops = [NSTextTab(textAlignment: .left, location: 14)]
+        para.lineBreakMode = .byTruncatingTail
+        let text = NSMutableAttributedString(string: mark + "\t", attributes: [
+            .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: color, .paragraphStyle: para,
         ])
         text.append(NSAttributedString(string: line.label, attributes: [
-            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: color,
+            .font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: color, .paragraphStyle: para,
         ]))
         l.attributedStringValue = text
         l.toolTip = line.label

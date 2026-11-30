@@ -161,7 +161,7 @@ private let itemsSQL = """
                   THEN substr(coalesce(nullif(json_extract(i.payload_json, '$.title'), ''),
                                        nullif(json_extract(i.payload_json, '$.toolName'), ''),
                                        CASE WHEN json_type(i.payload_json, '$.pattern') = 'text'
-                                            THEN json_extract(i.payload_json, '$.pattern') END, ''), 1, 300)
+                                            THEN 'Search ' || json_extract(i.payload_json, '$.pattern') END, ''), 1, 300)
                 ELSE '' END,
            coalesce(i.ordinal, 0)
     FROM orchestration_v2_projection_turn_items i
