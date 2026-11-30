@@ -130,14 +130,14 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
 
 ### Task 1.4: Read the reply snapshot from T3's database
 **Files:** Modify: `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`
-- [ ] Add a `ReplyDBTests` case class to `MirrorTests.swift` with `makeDB` (copy the helper from `ThreadTests`) and this schema:
+- [x] Add a `ReplyDBTests` case class to `MirrorTests.swift` with `makeDB` (copy the helper from `ThreadTests`) and this schema:
   ```sql
   CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, role TEXT, created_at TEXT, payload_json TEXT);
   CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
   CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT, status TEXT);
   ```
   Helpers: `message(_ id:, thread:, run: String?, role:, at:, text:, createdBy: String? = nil)` (the payload has `createdBy` only when given), `item(_ id:, thread:, run:, ordinal:, type:, status:, at:, payload:)`, `run(_ id:, thread:, status:)`. All calls below use `threadID: "t"`, `since: "2026-11-30T18:00:00.000Z"`, `prompt: "ask"` unless said.
-- [ ] Write failing tests:
+- [x] Write failing tests:
   - Missing file → nil. A database without these tables → nil.
   - Only an older user message (`17:59:59.000Z`) → nil. A user message after `since` in thread `"other"` → nil. An assistant message after `since` → nil.
   - Anchor with no run: user message `u1` at `18:00:01.000Z`, `run_id` NULL, no turn item → `ReplySnapshot(runStatus: nil, items: [])`.
@@ -149,14 +149,14 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
   - Agent-made user rows are never the anchor: `u-agent` (`18:00:01`, text `"notice"`, `createdBy: "agent"`, run `r2`) and `u-mine` (`18:00:02`, text `"ask"`, `createdBy: "user"`, run `r3`), called with `prompt: "no such text"` → `r3`'s snapshot. With only `u-agent` after `since` → nil. A user row whose payload has no `createdBy` still counts (the tests above).
   - Bad JSON: an `assistant_message` item with payload `not json` → text `""`; a user message with payload `not json` is still found by time. An item with NULL `type` and `status` comes back as `("", "", "")`.
   - Read-only: copy the check from `ProjectTests.testOpensReadOnly`.
-- [ ] Run `swift test --filter ReplyDBTests`, see red.
-- [ ] Implement:
+- [x] Run `swift test --filter ReplyDBTests`, see red.
+- [x] Implement:
   - `public struct ReplyItem: Equatable { public let type: String; public let status: String; public let text: String; public init(type:status:text:) }`
   - `public struct ReplySnapshot: Equatable { public let runStatus: String?; public let items: [ReplyItem]; public init(runStatus:items:) }`
   - `public func loadReply(databasePath: String, threadID: String, since: String, prompt: String) -> ReplySnapshot?` with the anchor query, the run status query and the items query from "T3 database facts". Nil when the database cannot be opened, a statement cannot be prepared, or no anchor row is found. An empty run id (the `coalesce(…, '')`) returns `ReplySnapshot(runStatus: nil, items: [])` without the two other queries. Read the run's status before its items, so the items are never older than the status they are shown with.
   - Bind text with `sqlite3_bind_text(stmt, n, value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))` (SQLITE_TRANSIENT; the existing code only binds an int). Every selected column is wrapped in `coalesce`, so each has text and no per-column nil branch is needed. A small private helper that prepares, binds and steps keeps the three queries short and fully covered.
-- [ ] Verify: `swift test --filter ReplyDBTests` → pass; `sqlite3 -readonly 'file:/Users/aliirani/.t3/userdata/statev2.sqlite?mode=ro' "EXPLAIN QUERY PLAN <items query with literals>"` → `SEARCH i USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx`.
-- [ ] Commit: `Read a send's reply from T3's database`
+- [x] Verify: `swift test --filter ReplyDBTests` → pass; `sqlite3 -readonly 'file:/Users/aliirani/.t3/userdata/statev2.sqlite?mode=ro' "EXPLAIN QUERY PLAN <items query with literals>"` → `SEARCH i USING INDEX orchestration_v2_projection_turn_items_run_ordinal_idx`.
+- [x] Commit: `Read a send's reply from T3's database`
 
 ### Task 1.5: Turn the snapshot into what the panel shows
 **Files:** Modify: `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`

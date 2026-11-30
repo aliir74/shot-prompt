@@ -81,3 +81,108 @@ public func t3Timestamp(_ date: Date) -> String {
 public func mirrorSince(sendStarted: Date) -> String {
     t3Timestamp(sendStarted - mirrorSkewSeconds)
 }
+
+// One row of a run, in order: its type, its status, and the text the panel
+// can use (an assistant message's text, an error's message, else empty).
+public struct ReplyItem: Equatable {
+    public let type: String
+    public let status: String
+    public let text: String
+
+    public init(type: String, status: String, text: String) {
+        self.type = type
+        self.status = status
+        self.text = text
+    }
+}
+
+// What T3 has for one send: the status of its run (nil before T3 made one)
+// and the run's items after the send's own message.
+public struct ReplySnapshot: Equatable {
+    public let runStatus: String?
+    public let items: [ReplyItem]
+
+    public init(runStatus: String?, items: [ReplyItem]) {
+        self.runStatus = runStatus
+        self.items = items
+    }
+}
+
+// The user message this send created (made by the user, not an agent, at or
+// after `since`; the prompt's text breaks a tie, else the earliest), its run,
+// and its place in the run. The turn item wins over the message row's run,
+// because a queued message can move into another run.
+private let anchorSQL = """
+    SELECT coalesce(m.message_id, ''), coalesce(i.run_id, m.run_id, ''), coalesce(i.ordinal, 0)
+    FROM orchestration_v2_projection_messages m
+    LEFT JOIN orchestration_v2_projection_turn_items i
+      ON i.thread_id = m.thread_id AND i.type = 'user_message' AND i.updated_at >= ?2
+     AND json_valid(i.payload_json) AND json_extract(i.payload_json, '$.messageId') = m.message_id
+    WHERE m.thread_id = ?1 AND m.role = 'user' AND m.created_at >= ?2
+      AND coalesce(CASE WHEN json_valid(m.payload_json)
+                        THEN json_extract(m.payload_json, '$.createdBy') END, 'user') = 'user'
+    ORDER BY (CASE WHEN json_valid(m.payload_json) THEN json_extract(m.payload_json, '$.text') END = ?3) DESC,
+             m.created_at ASC, m.message_id ASC, i.ordinal DESC
+    LIMIT 1
+    """
+
+private let runStatusSQL = "SELECT coalesce(status, '') FROM orchestration_v2_projection_runs WHERE run_id = ?1"
+
+// What the run did after the anchor. Only one short text per row, never a whole payload.
+private let itemsSQL = """
+    SELECT coalesce(i.type, ''), coalesce(i.status, ''),
+           CASE WHEN i.type = 'assistant_message' AND json_valid(i.payload_json)
+                  THEN coalesce(json_extract(i.payload_json, '$.text'), '')
+                WHEN i.type = 'error' AND json_valid(i.payload_json)
+                  THEN coalesce(json_extract(i.payload_json, '$.failure.message'), '')
+                ELSE '' END
+    FROM orchestration_v2_projection_turn_items i
+    WHERE i.run_id = ?1 AND i.thread_id = ?2 AND i.ordinal > ?3
+    ORDER BY i.ordinal
+    """
+
+private enum SQLValue {
+    case text(String)
+    case int(Int64)
+}
+
+// SQLITE_TRANSIENT: SQLite copies the bound text.
+private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+// Every row of a query whose columns are all text (each wrapped in coalesce),
+// or nil when it cannot be prepared.
+private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [SQLValue]) -> [[String]]? {
+    var stmt: OpaquePointer?
+    defer { sqlite3_finalize(stmt) }
+    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+    for (i, value) in values.enumerated() {
+        switch value {
+        case .text(let s): sqlite3_bind_text(stmt, Int32(i + 1), s, -1, sqliteTransient)
+        case .int(let n): sqlite3_bind_int64(stmt, Int32(i + 1), n)
+        }
+    }
+    let columns = sqlite3_column_count(stmt)
+    var rows: [[String]] = []
+    while sqlite3_step(stmt) == SQLITE_ROW {
+        rows.append((0..<columns).map { String(cString: sqlite3_column_text(stmt, $0)) })
+    }
+    return rows
+}
+
+// The reply to one send, read from T3's database without writing to it. Nil
+// when the database cannot be read or the send's message is not there yet.
+public func loadReply(databasePath: String, threadID: String, since: String, prompt: String) -> ReplySnapshot? {
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    let uri = "file:\(databasePath)?mode=ro"
+    guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return nil }
+    sqlite3_busy_timeout(db, 500)
+    guard let anchor = textRows(db, anchorSQL, [.text(threadID), .text(since), .text(prompt)])?.first else { return nil }
+    let run = anchor[1]
+    guard !run.isEmpty else { return ReplySnapshot(runStatus: nil, items: []) }
+    // The status first, so the items are never older than the status shown with them.
+    guard let status = textRows(db, runStatusSQL, [.text(run)]),
+          let items = textRows(db, itemsSQL, [.text(run), .text(threadID), .int(Int64(anchor[2]) ?? 0)]) else { return nil }
+    return ReplySnapshot(runStatus: status.first?.first,
+                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2]) })
+}

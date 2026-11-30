@@ -68,3 +68,173 @@ final class MirrorTests: XCTestCase {
         XCTAssertEqual(mirrorMissingSeconds, 20)
     }
 }
+
+final class ReplyDBTests: XCTestCase {
+    var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = try makeTempDir(self)
+    }
+
+    func makeDB(_ statements: [String]) throws -> String {
+        let path = dir.appendingPathComponent("state.sqlite").path
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        for sql in statements {
+            var err: UnsafeMutablePointer<CChar>?
+            if sqlite3_exec(db, sql, nil, nil, &err) != SQLITE_OK {
+                XCTFail("\(sql): \(String(cString: err!))")
+            }
+        }
+        return path
+    }
+
+    let schema = [
+        "CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, role TEXT, created_at TEXT, payload_json TEXT)",
+        "CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT PRIMARY KEY, thread_id TEXT, run_id TEXT, ordinal INTEGER, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)",
+        "CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT, status TEXT)",
+    ]
+
+    func q(_ s: String?) -> String { s.map { "'\($0.replacingOccurrences(of: "'", with: "''"))'" } ?? "NULL" }
+
+    // `payload` replaces the JSON built from text and createdBy (for bad JSON).
+    func message(_ id: String, thread: String = "t", run: String?, role: String = "user", at: String,
+                 text: String = "ask", createdBy: String? = nil, payload: String? = nil) -> String {
+        let json = payload.map(q) ?? (createdBy.map { "json_object('text', \(q(text)), 'createdBy', \(q($0)))" }
+            ?? "json_object('text', \(q(text)))")
+        return "INSERT INTO orchestration_v2_projection_messages VALUES (\(q(id)), \(q(thread)), \(q(run)), \(q(role)), \(q(at)), \(json))"
+    }
+
+    func item(_ id: String, thread: String = "t", run: String, ordinal: Int, type: String?, status: String?,
+              at: String = "2026-11-30T18:00:02.000Z", payload: String = "{}") -> String {
+        "INSERT INTO orchestration_v2_projection_turn_items VALUES (\(q(id)), \(q(thread)), \(q(run)), \(ordinal), \(q(type)), \(q(status)), \(q(at)), \(q(payload)))"
+    }
+
+    func run(_ id: String, thread: String = "t", status: String) -> String {
+        "INSERT INTO orchestration_v2_projection_runs VALUES (\(q(id)), \(q(thread)), \(q(status)))"
+    }
+
+    func load(_ path: String, prompt: String = "ask") -> ReplySnapshot? {
+        loadReply(databasePath: path, threadID: "t", since: "2026-11-30T18:00:00.000Z", prompt: prompt)
+    }
+
+    func items(_ s: ReplySnapshot?) -> [String] { (s?.items ?? []).map { "\($0.type)|\($0.status)|\($0.text)" } }
+
+    func testMissingDatabaseOrTables() throws {
+        XCTAssertNil(load(dir.appendingPathComponent("none.sqlite").path))
+        XCTAssertNil(load(try makeDB(["CREATE TABLE other (x)"])))
+    }
+
+    func testNoAnchor() throws {
+        XCTAssertNil(load(try makeDB(schema + [message("u0", run: nil, at: "2026-11-30T17:59:59.000Z")])), "older")
+    }
+
+    func testOtherThreadIsNotAnchor() throws {
+        XCTAssertNil(load(try makeDB(schema + [message("u0", thread: "other", run: nil, at: "2026-11-30T18:00:01.000Z")])))
+    }
+
+    func testAssistantIsNotAnchor() throws {
+        XCTAssertNil(load(try makeDB(schema + [message("a0", run: nil, role: "assistant", at: "2026-11-30T18:00:01.000Z")])))
+    }
+
+    func testAnchorWithNoRun() throws {
+        let path = try makeDB(schema + [message("u1", run: nil, at: "2026-11-30T18:00:01.000Z")])
+        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: []))
+    }
+
+    func testFullRun() throws {
+        let path = try makeDB(schema + [
+            run("r1", status: "running"),
+            item("i0", run: "r1", ordinal: 1_000_009, type: "assistant_message", status: "completed",
+                 at: "2026-11-30T18:00:05.000Z", payload: #"{"text":"old reply"}"#),
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+            run("r2", status: "running"),
+            item("i1", run: "r2", ordinal: 2_000_001, type: "user_message", status: "completed", payload: #"{"messageId":"u1"}"#),
+            item("i2", run: "r2", ordinal: 2_000_002, type: "command_execution", status: "completed"),
+            item("i3", run: "r2", ordinal: 2_000_003, type: "assistant_message", status: "completed", payload: #"{"text":"Hello"}"#),
+            item("i4", run: "r2", ordinal: 2_000_004, type: "dynamic_tool", status: "running"),
+            item("i5", run: "r2", ordinal: 2_000_005, type: "error", status: "failed", payload: #"{"failure":{"message":"boom"}}"#),
+            item("i6", run: "r2", ordinal: 2_000_006, type: "user_input_request", status: "waiting"),
+        ])
+        let s = load(path)
+        XCTAssertEqual(s?.runStatus, "running")
+        XCTAssertEqual(items(s), ["command_execution|completed|", "assistant_message|completed|Hello",
+                                  "dynamic_tool|running|", "error|failed|boom", "user_input_request|waiting|"])
+    }
+
+    func testSteerTakesItemsAfterTheMessage() throws {
+        let path = try makeDB(schema + [
+            run("r1", status: "running"),
+            message("u1", run: "r1", at: "2026-11-30T18:00:01.000Z"),
+            item("i1", run: "r1", ordinal: 1_000_003, type: "assistant_message", status: "completed", payload: #"{"text":"before"}"#),
+            item("i2", run: "r1", ordinal: 1_000_007, type: "user_message", status: "completed", payload: #"{"messageId":"u1"}"#),
+            item("i3", run: "r1", ordinal: 1_000_008, type: "assistant_message", status: "completed", payload: #"{"text":"after"}"#),
+        ])
+        XCTAssertEqual(items(load(path)), ["assistant_message|completed|after"])
+    }
+
+    func testRunFromMessageRowWithoutTurnItem() throws {
+        let path = try makeDB(schema + [
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+            run("r2", status: "running"),
+            item("i1", run: "r2", ordinal: 2_000_001, type: "command_execution", status: "running"),
+            item("i2", run: "r2", ordinal: 2_000_002, type: "assistant_message", status: "completed", payload: #"{"text":"A"}"#),
+        ])
+        XCTAssertEqual(items(load(path)), ["command_execution|running|", "assistant_message|completed|A"])
+    }
+
+    func testMissingRunRow() throws {
+        let path = try makeDB(schema + [
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+            item("i1", run: "r2", ordinal: 2_000_002, type: "assistant_message", status: "completed", payload: #"{"text":"A"}"#),
+        ])
+        XCTAssertEqual(load(path), ReplySnapshot(runStatus: nil, items: [ReplyItem(type: "assistant_message", status: "completed", text: "A")]))
+    }
+
+    func testPromptTextBreaksATie() throws {
+        let path = try makeDB(schema + [
+            message("u-other", run: "r2", at: "2026-11-30T18:00:01.000Z", text: "other"),
+            message("u-mine", run: "r3", at: "2026-11-30T18:00:02.000Z", text: "ask"),
+            run("r2", status: "completed"), run("r3", status: "running"),
+        ])
+        XCTAssertEqual(load(path)?.runStatus, "running", "the message with the prompt's text")
+        XCTAssertEqual(load(path, prompt: "no such text")?.runStatus, "completed", "else the earliest")
+    }
+
+    func testAgentRowsAreNeverTheAnchor() throws {
+        let path = try makeDB(schema + [
+            message("u-agent", run: "r2", at: "2026-11-30T18:00:01.000Z", text: "notice", createdBy: "agent"),
+            message("u-mine", run: "r3", at: "2026-11-30T18:00:02.000Z", text: "ask", createdBy: "user"),
+            run("r2", status: "completed"), run("r3", status: "running"),
+        ])
+        XCTAssertEqual(load(path, prompt: "no such text")?.runStatus, "running")
+    }
+
+    func testOnlyAnAgentRow() throws {
+        let path = try makeDB(schema + [
+            message("u-agent", run: "r2", at: "2026-11-30T18:00:01.000Z", text: "notice", createdBy: "agent"),
+            run("r2", status: "completed"),
+        ])
+        XCTAssertNil(load(path))
+    }
+
+    func testBadJSON() throws {
+        let path = try makeDB(schema + [
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z", payload: "not json"),
+            run("r2", status: "running"),
+            item("i1", run: "r2", ordinal: 2_000_001, type: "assistant_message", status: "completed", payload: "not json"),
+            item("i2", run: "r2", ordinal: 2_000_002, type: "error", status: "failed", payload: "not json"),
+            item("i3", run: "r2", ordinal: 2_000_003, type: nil, status: nil),
+        ])
+        XCTAssertEqual(items(load(path)), ["assistant_message|completed|", "error|failed|", "||"])
+    }
+
+    func testOpensReadOnly() throws {
+        let path = try makeDB(schema + [message("u1", run: nil, at: "2026-11-30T18:00:01.000Z")])
+        _ = load(path)
+        // The file is untouched: no journal or WAL left behind by a writer.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path + "-wal"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path + "-journal"))
+    }
+}
