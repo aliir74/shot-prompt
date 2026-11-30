@@ -168,6 +168,19 @@ final class ReplyDBTests: XCTestCase {
                                   "dynamic_tool|running|", "error|failed|boom", "user_input_request|waiting|"])
     }
 
+    func testWorkspacePreparationIsNotATool() throws {
+        let path = try makeDB(schema + [
+            message("u1", run: "r2", at: "2026-11-30T18:00:01.000Z"),
+            run("r2", status: "completed"),
+            item("i1", run: "r2", ordinal: 2_000_002, type: "command_execution", status: "completed",
+                 payload: #"{"id":"turn-item:provider:claudeAgent:native-item:workspace-preparation%3Arun"}"#),
+            item("i2", run: "r2", ordinal: 2_000_003, type: "command_execution", status: "completed",
+                 payload: #"{"id":"turn-item:provider:claudeAgent:native-item:toolu_1"}"#),
+            item("i3", run: "r2", ordinal: 2_000_004, type: "assistant_message", status: "completed", payload: #"{"text":"A"}"#),
+        ])
+        XCTAssertEqual(items(load(path)), ["command_execution|completed|", "assistant_message|completed|A"])
+    }
+
     func testSteerTakesItemsAfterTheMessage() throws {
         let path = try makeDB(schema + [
             run("r1", status: "running"),

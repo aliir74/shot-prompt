@@ -138,6 +138,8 @@ private let itemsSQL = """
                 ELSE '' END
     FROM orchestration_v2_projection_turn_items i
     WHERE i.run_id = ?1 AND i.thread_id = ?2 AND i.ordinal > CAST(?3 AS INTEGER)
+      AND NOT (i.type = 'command_execution' AND json_valid(i.payload_json)
+               AND coalesce(json_extract(i.payload_json, '$.id'), '') LIKE '%:workspace-preparation%')
     ORDER BY i.ordinal
     """
 
@@ -178,7 +180,8 @@ public func loadReply(databasePath: String, threadID: String, since: String, pro
 }
 
 // Item types that are a tool call. reasoning, checkpoint, notification,
-// system_notice, compaction, todo_list and handoff are not.
+// system_notice, compaction, todo_list and handoff are not. T3's own workspace
+// preparation (a command_execution item whose id names it) is left out by itemsSQL.
 public let toolItemTypes: Set<String> = [
     "command_execution", "dynamic_tool", "file_change", "file_search", "web_search", "subagent",
 ]
