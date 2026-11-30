@@ -116,17 +116,17 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
 
 ### Task 1.3: T3 timestamps and the poll constants
 **Files:** Modify: `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`
-- [ ] Write failing tests:
+- [x] Write failing tests:
   - `t3Timestamp(parseT3Date("2026-11-30T18:03:23.500Z")!) == "2026-11-30T18:03:23.500Z"`; a date without milliseconds, `parseT3Date("2026-11-30T18:03:23Z")!`, → `"2026-11-30T18:03:23.000Z"`.
   - `mirrorSince(sendStarted: parseT3Date("2026-11-30T18:03:23.500Z")!) == "2026-11-30T18:03:21.500Z"`.
   - `mirrorPollSeconds == 0.3`, `mirrorSkewSeconds == 2`, `mirrorMissingSeconds == 20`.
-- [ ] Run `swift test --filter MirrorTests`, see red.
-- [ ] Implement:
+- [x] Run `swift test --filter MirrorTests`, see red.
+- [x] Implement:
   - `public let mirrorPollSeconds: TimeInterval = 0.3`, `public let mirrorSkewSeconds: TimeInterval = 2`, `public let mirrorMissingSeconds: TimeInterval = 20`
   - `public func t3Timestamp(_ date: Date) -> String` (`ISO8601DateFormatter`, `[.withInternetDateTime, .withFractionalSeconds]`, UTC; the same shape T3 stores, so strings compare in time order).
   - `public func mirrorSince(sendStarted: Date) -> String` (`t3Timestamp(sendStarted - mirrorSkewSeconds)`).
-- [ ] Verify: `swift test --filter MirrorTests` → pass.
-- [ ] Commit: `Format send times the way T3 stores them`
+- [x] Verify: `swift test --filter MirrorTests` → pass.
+- [x] Commit: `Format send times the way T3 stores them`
 
 ### Task 1.4: Read the reply snapshot from T3's database
 **Files:** Modify: `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`

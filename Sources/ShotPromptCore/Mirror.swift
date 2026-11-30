@@ -60,3 +60,24 @@ public func mirrorStart(ok: Bool, output: String, target: SendTarget, mirrors: B
         return link.map { MirrorStart(threadID: $0.id, url: $0.url) }
     }
 }
+
+// How often the panel reads T3's database while a reply arrives.
+public let mirrorPollSeconds: TimeInterval = 0.3
+// How far before the send the anchor message may be stamped (clock skew).
+public let mirrorSkewSeconds: TimeInterval = 2
+// After this long without the sent message in T3, the status line says so.
+public let mirrorMissingSeconds: TimeInterval = 20
+
+// A time in the shape T3 stores (2026-11-30T18:03:23.500Z, UTC), so the
+// strings compare in time order.
+public func t3Timestamp(_ date: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    f.timeZone = TimeZone(identifier: "UTC")
+    return f.string(from: date)
+}
+
+// The earliest time the send's own message can carry.
+public func mirrorSince(sendStarted: Date) -> String {
+    t3Timestamp(sendStarted - mirrorSkewSeconds)
+}

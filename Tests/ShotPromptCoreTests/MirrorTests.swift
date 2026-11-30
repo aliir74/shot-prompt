@@ -59,4 +59,12 @@ final class MirrorTests: XCTestCase {
         XCTAssertNil(mirrorStart(ok: true, output: "done", target: .newThread(root: "/w/a"), mirrors: true),
                      "no id: the panel closes as today")
     }
+    func testT3Timestamp() {
+        XCTAssertEqual(t3Timestamp(parseT3Date("2026-11-30T18:03:23.500Z")!), "2026-11-30T18:03:23.500Z")
+        XCTAssertEqual(t3Timestamp(parseT3Date("2026-11-30T18:03:23Z")!), "2026-11-30T18:03:23.000Z")
+        XCTAssertEqual(mirrorSince(sendStarted: parseT3Date("2026-11-30T18:03:23.500Z")!), "2026-11-30T18:03:21.500Z")
+        XCTAssertEqual(mirrorPollSeconds, 0.3)
+        XCTAssertEqual(mirrorSkewSeconds, 2)
+        XCTAssertEqual(mirrorMissingSeconds, 20)
+    }
 }
