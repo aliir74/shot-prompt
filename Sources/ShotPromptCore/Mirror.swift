@@ -186,3 +186,90 @@ public func loadReply(databasePath: String, threadID: String, since: String, pro
     return ReplySnapshot(runStatus: status.first?.first,
                          items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2]) })
 }
+
+// Item types that are a tool call. reasoning, checkpoint, notification,
+// system_notice, compaction, todo_list and handoff are not.
+public let toolItemTypes: Set<String> = [
+    "command_execution", "dynamic_tool", "file_change", "file_search", "web_search", "subagent",
+]
+// Item types that wait on you while their status is not settled.
+public let requestItemTypes: Set<String> = ["approval_request", "user_input_request", "secret_request", "link_request"]
+public let settledItemStatuses: Set<String> = ["completed", "failed", "cancelled", "interrupted"]
+// A run with any other status is still active (queued, preparing, starting,
+// running, waiting, or one this version does not know).
+public let settledRunStatuses: Set<String> = ["completed", "failed", "cancelled", "interrupted", "rolled_back"]
+
+public enum ReplyPhase: Equatable {
+    case sending, queued, working, waiting, done, stopped
+}
+
+// What the panel shows for a reply.
+public struct ReplyView: Equatable {
+    public let phase: ReplyPhase
+    // The assistant's text so far, its blocks joined by a blank line.
+    public let markdown: String
+    // The status line.
+    public let status: String
+    // Read the database again.
+    public let polling: Bool
+    // Offer "Open in T3": there is something only T3 shows.
+    public let offersOpen: Bool
+}
+
+// Longest error message the status line shows.
+public let replyErrorChars = 120
+
+private func toolCount(_ n: Int) -> String { n == 1 ? "1 tool" : "\(n) tools" }
+
+// An assistant message with something in it.
+private func isText(_ item: ReplyItem) -> Bool {
+    item.type == "assistant_message" && !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+}
+
+// The panel's view of one send's reply. `waited` is the time since the send
+// finished; `toThread` is true for a send into an existing thread (every
+// follow-up is one), which T3 may queue behind a busy turn.
+public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread: Bool) -> ReplyView {
+    let late = waited >= mirrorMissingSeconds
+    let pending = toThread
+        ? ReplyView(phase: .queued, markdown: "", status: "queued in T3…", polling: true, offersOpen: late)
+        : ReplyView(phase: .sending, markdown: "", status: "waiting for T3…", polling: true, offersOpen: false)
+    guard let snap = snapshot else {
+        return toThread || !late ? pending
+            : ReplyView(phase: .sending, markdown: "", status: "T3 has not shown this message yet", polling: true, offersOpen: true)
+    }
+    let markdown = snap.items.filter(isText).map(\.text).joined(separator: "\n\n")
+    let status = snap.runStatus
+    let settled = status.map(settledRunStatuses.contains) ?? false
+    let asking = snap.items.contains { requestItemTypes.contains($0.type) && !settledItemStatuses.contains($0.status) }
+    if asking || status == "waiting" {
+        return ReplyView(phase: .waiting, markdown: markdown, status: "T3 is waiting for you", polling: !settled, offersOpen: true)
+    }
+    guard let run = status else { return pending }
+    let tools = snap.items.filter { toolItemTypes.contains($0.type) }.count
+    switch run {
+    case "queued":
+        return ReplyView(phase: .queued, markdown: markdown, status: "queued in T3…", polling: true, offersOpen: false)
+    case "completed":
+        return ReplyView(phase: .done, markdown: markdown, status: tools == 0 ? "done" : "done · \(toolCount(tools))",
+                         polling: false, offersOpen: markdown.isEmpty)
+    case "failed":
+        let message = snap.items.last { $0.type == "error" && !$0.text.isEmpty }?.text
+        return ReplyView(phase: .stopped, markdown: markdown,
+                         status: message.map { "T3 failed: " + cutTitle($0, to: replyErrorChars) } ?? "T3 failed",
+                         polling: false, offersOpen: true)
+    case _ where settled:
+        return ReplyView(phase: .stopped, markdown: markdown, status: "stopped in T3", polling: false, offersOpen: true)
+    default:
+        // Tools since the last text block.
+        let recent = snap.items[(snap.items.lastIndex(where: isText).map { $0 + 1 } ?? 0)...].filter { toolItemTypes.contains($0.type) }.count
+        return ReplyView(phase: .working, markdown: markdown, status: recent == 0 ? "thinking…" : "running \(toolCount(recent))…",
+                         polling: true, offersOpen: false)
+    }
+}
+
+// T3 writes rows a moment after it settles a run, so polling stops only once
+// a settled view comes back unchanged.
+public func mirrorKeepsPolling(_ view: ReplyView, last: ReplyView?) -> Bool {
+    view.polling || view != last
+}

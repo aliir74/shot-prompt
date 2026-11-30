@@ -160,7 +160,7 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
 
 ### Task 1.5: Turn the snapshot into what the panel shows
 **Files:** Modify: `Sources/ShotPromptCore/Mirror.swift`, `Tests/ShotPromptCoreTests/MirrorTests.swift`
-- [ ] Write failing tests for `replyView(_:waited:toThread:)` (helper `snap(_ status: String?, _ items: (String, String, String)...)`; `tool` = `("command_execution","completed","")`; `toThread: false` unless said):
+- [x] Write failing tests for `replyView(_:waited:toThread:)` (helper `snap(_ status: String?, _ items: (String, String, String)...)`; `tool` = `("command_execution","completed","")`; `toThread: false` unless said):
   - `nil`, waited 0 → `phase .sending`, `markdown ""`, `status "waiting for T3…"`, `polling true`, `offersOpen false`. `nil`, waited 20 → status `"T3 has not shown this message yet"`, `polling true`, `offersOpen true`.
   - A send into an open thread with no anchor yet reads as queued: `nil`, waited 0, `toThread: true` → `.queued`, `"queued in T3…"`, `polling true`, `offersOpen false`; waited 20, `toThread: true` → still `"queued in T3…"`, `offersOpen true`.
   - `snap(nil)` (the message is there, T3 has made no run for it yet) → `.sending`, `"waiting for T3…"`, `polling true`, `offersOpen false`, also with `waited: 60`; with `toThread: true` → `.queued`, `"queued in T3…"`. `snap("queued")` → `.queued`, `"queued in T3…"`, polling, for both values of `toThread`.
@@ -176,15 +176,15 @@ Ground rules for all three phases (repo: `/Users/aliirani/.t3/worktrees/shot-pro
   - `snap("failed", ("error","failed","Usage limit reached"))` → `.stopped`, `"T3 failed: Usage limit reached"`, `polling false`, `offersOpen true`. `snap("failed")` → `"T3 failed"`. An error text of 200 characters is cut to 120 ending in `"…"`.
   - `snap("cancelled")`, `snap("interrupted")`, `snap("rolled_back")` → `.stopped`, `"stopped in T3"`.
   - `mirrorKeepsPolling` (`working` = the view of `snap("running")`, `done` = the view of `snap("completed", text "A")`, `done2` = the view of `snap("completed", text "A", text "B")`): `(working, last: nil)` → `true`; `(done, last: nil)` → `true`; `(done, last: working)` → `true`; `(done2, last: done)` → `true`; `(done, last: done)` → `false`.
-- [ ] Run `swift test --filter MirrorTests`, see red.
-- [ ] Implement:
+- [x] Run `swift test --filter MirrorTests`, see red.
+- [x] Implement:
   - `public let toolItemTypes: Set<String>`, `requestItemTypes`, `settledItemStatuses`, `settledRunStatuses` with the values from "T3 database facts".
   - `public enum ReplyPhase: Equatable { case sending, queued, working, waiting, done, stopped }`
   - `public struct ReplyView: Equatable { public let phase: ReplyPhase; public let markdown: String; public let status: String; public let polling: Bool; public let offersOpen: Bool }`
   - `public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread: Bool) -> ReplyView`. `toThread` is true for a send into an existing thread (every follow-up is one). Order of the rules: no snapshot (queued when `toThread`, else waiting, then "not shown yet" after `mirrorMissingSeconds`); an open request item or run status `waiting` (before any other run status); no run yet (queued when `toThread`, else waiting); `queued`; `completed`; another settled status; else working.
   - `public func mirrorKeepsPolling(_ view: ReplyView, last: ReplyView?) -> Bool` (`view.polling || view != last`). T3 writes rows a moment after it settles a run (in a real run the status was `completed` at 18:04:13.040 and its last item came at 18:04:13.153), so polling stops only once a settled view comes back unchanged. `markdown` joins the non-blank assistant texts with a blank line. Reuse `cutTitle(_:to:)` for the error text.
-- [ ] Verify: `swift test --filter MirrorTests` → pass.
-- [ ] Commit: `Work out the reply text, the status line and when to stop polling`
+- [x] Verify: `swift test --filter MirrorTests` → pass.
+- [x] Commit: `Work out the reply text, the status line and when to stop polling`
 
 ### Task 1.6: Markdown blocks, inline spans and copy text
 **Files:** Create: `Sources/ShotPromptCore/Markdown.swift`, `Tests/ShotPromptCoreTests/MarkdownTests.swift`
@@ -487,6 +487,8 @@ Shell tasks have no unit tests. Each ends with `swift build -c release --product
 | The panel keeps its 420 pt width | The popup, the chips and the status layout all assume it |
 | No timeout on a reply that never appears | The status line says `T3 has not shown this message yet` after 20 s and offers the link (a new thread; a send into an open thread keeps `queued in T3…` and offers the link after 20 s); polling stops when the panel closes |
 | Commit subjects use the repo's plain-sentence style | `git log` |
+| Task 1.5: `snap(nil)` with `toThread: true` offers the link after 20 s, like the no-snapshot case; with `toThread: false` it never does (the plan's test) | The owner ruling's reading says "the same holds while the message is there but has no run"; the plan pins only the `toThread: false` case. Pinned in `ReplyViewMirrorTests.testNoRunYet` |
+| Task 1.5: the view tests live in `ReplyViewMirrorTests` (in `MirrorTests.swift`), not `ReplyViewTests` | `swift test --filter MirrorTests` is a regex on the class name, so the plan's Verify command would otherwise skip them |
 
 ---
 

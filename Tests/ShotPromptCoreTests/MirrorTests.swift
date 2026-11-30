@@ -238,3 +238,108 @@ final class ReplyDBTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: path + "-journal"))
     }
 }
+
+final class ReplyViewMirrorTests: XCTestCase {
+    let tool = ("command_execution", "completed", "")
+
+    func snap(_ status: String?, _ items: (String, String, String)...) -> ReplySnapshot {
+        ReplySnapshot(runStatus: status, items: items.map { ReplyItem(type: $0.0, status: $0.1, text: $0.2) })
+    }
+
+    func view(_ s: ReplySnapshot?, waited: TimeInterval = 0, toThread: Bool = false) -> ReplyView {
+        replyView(s, waited: waited, toThread: toThread)
+    }
+
+    func testNoSnapshot() {
+        XCTAssertEqual(view(nil), ReplyView(phase: .sending, markdown: "", status: "waiting for T3…", polling: true, offersOpen: false))
+        XCTAssertEqual(view(nil, waited: 20),
+                       ReplyView(phase: .sending, markdown: "", status: "T3 has not shown this message yet", polling: true, offersOpen: true))
+        XCTAssertEqual(view(nil, toThread: true),
+                       ReplyView(phase: .queued, markdown: "", status: "queued in T3…", polling: true, offersOpen: false),
+                       "an open thread may be busy")
+        XCTAssertEqual(view(nil, waited: 20, toThread: true),
+                       ReplyView(phase: .queued, markdown: "", status: "queued in T3…", polling: true, offersOpen: true))
+    }
+
+    func testNoRunYet() {
+        let waiting = ReplyView(phase: .sending, markdown: "", status: "waiting for T3…", polling: true, offersOpen: false)
+        XCTAssertEqual(view(snap(nil)), waiting)
+        XCTAssertEqual(view(snap(nil), waited: 60), waiting)
+        XCTAssertEqual(view(snap(nil), toThread: true),
+                       ReplyView(phase: .queued, markdown: "", status: "queued in T3…", polling: true, offersOpen: false))
+        XCTAssertEqual(view(snap(nil), waited: 20, toThread: true).offersOpen, true,
+                       "a send into an open thread keeps queued and offers the link after 20 s")
+        for toThread in [false, true] {
+            XCTAssertEqual(view(snap("queued"), toThread: toThread),
+                           ReplyView(phase: .queued, markdown: "", status: "queued in T3…", polling: true, offersOpen: false))
+        }
+    }
+
+    func testWorking() {
+        XCTAssertEqual(view(snap("running")),
+                       ReplyView(phase: .working, markdown: "", status: "thinking…", polling: true, offersOpen: false))
+        for s in ["preparing", "starting", "brand_new", ""] { XCTAssertEqual(view(snap(s)).phase, .working, s) }
+        XCTAssertEqual(view(snap("running", tool, ("dynamic_tool", "running", ""))).status, "running 2 tools…")
+        let v = view(snap("running", tool, ("assistant_message", "completed", "A"), ("web_search", "running", "")))
+        XCTAssertEqual(v.markdown, "A")
+        XCTAssertEqual(v.status, "running 1 tool…", "tools since the last text")
+        let t = view(snap("running", ("assistant_message", "completed", "A"), ("reasoning", "running", ""),
+                          ("assistant_message", "completed", "B"), ("assistant_message", "completed", "  \n")))
+        XCTAssertEqual(t.markdown, "A\n\nB")
+        XCTAssertEqual(t.status, "thinking…")
+    }
+
+    func testWhatCountsAsATool() {
+        for type in ["file_change", "file_search", "subagent"] {
+            XCTAssertEqual(view(snap("running", (type, "running", ""))).status, "running 1 tool…", type)
+        }
+        for type in ["checkpoint", "notification"] {
+            XCTAssertEqual(view(snap("running", (type, "running", ""))).status, "thinking…", type)
+        }
+    }
+
+    func testWaitingOnYou() {
+        XCTAssertEqual(view(snap("running", ("assistant_message", "completed", "A"), ("user_input_request", "waiting", ""))),
+                       ReplyView(phase: .waiting, markdown: "A", status: "T3 is waiting for you", polling: true, offersOpen: true))
+        for (type, status) in [("approval_request", "pending"), ("secret_request", "running"), ("link_request", "waiting")] {
+            XCTAssertEqual(view(snap("running", ("assistant_message", "completed", "A"), (type, status, ""))).phase, .waiting, type)
+        }
+        let stale = view(snap("completed", ("user_input_request", "waiting", "")))
+        XCTAssertEqual(stale.phase, .waiting)
+        XCTAssertFalse(stale.polling, "the run is settled")
+        XCTAssertEqual(view(snap("waiting")).phase, .waiting)
+        XCTAssertEqual(view(snap("running", ("approval_request", "completed", ""))).phase, .working)
+    }
+
+    func testDone() {
+        XCTAssertEqual(view(snap("completed", tool, tool, ("assistant_message", "completed", "Done."))),
+                       ReplyView(phase: .done, markdown: "Done.", status: "done · 2 tools", polling: false, offersOpen: false))
+        XCTAssertEqual(view(snap("completed", ("assistant_message", "completed", "Hi"))).status, "done")
+        XCTAssertEqual(view(snap("completed", tool)),
+                       ReplyView(phase: .done, markdown: "", status: "done · 1 tool", polling: false, offersOpen: true))
+    }
+
+    func testStopped() {
+        XCTAssertEqual(view(snap("failed", ("error", "failed", "Usage limit reached"))),
+                       ReplyView(phase: .stopped, markdown: "", status: "T3 failed: Usage limit reached", polling: false, offersOpen: true))
+        XCTAssertEqual(view(snap("failed")).status, "T3 failed")
+        let long = String(repeating: "x", count: 200)
+        let cut = view(snap("failed", ("error", "failed", long))).status
+        XCTAssertEqual(cut, "T3 failed: " + String(repeating: "x", count: 119) + "…")
+        for s in ["cancelled", "interrupted", "rolled_back"] {
+            XCTAssertEqual(view(snap(s)),
+                           ReplyView(phase: .stopped, markdown: "", status: "stopped in T3", polling: false, offersOpen: true), s)
+        }
+    }
+
+    func testKeepsPolling() {
+        let working = view(snap("running"))
+        let done = view(snap("completed", ("assistant_message", "completed", "A")))
+        let done2 = view(snap("completed", ("assistant_message", "completed", "A"), ("assistant_message", "completed", "B")))
+        XCTAssertTrue(mirrorKeepsPolling(working, last: nil))
+        XCTAssertTrue(mirrorKeepsPolling(done, last: nil))
+        XCTAssertTrue(mirrorKeepsPolling(done, last: working))
+        XCTAssertTrue(mirrorKeepsPolling(done2, last: done), "T3 wrote a last row after it settled the run")
+        XCTAssertFalse(mirrorKeepsPolling(done, last: done))
+    }
+}
