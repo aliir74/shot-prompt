@@ -382,16 +382,30 @@ final class ReplyViewMirrorTests: XCTestCase {
 
     func testReplyChrome() {
         let waiting = view(snap("running", ("assistant_message", "completed", "A"), ("user_input_request", "waiting", "")))
-        XCTAssertEqual(replyChrome(view: waiting, hasURL: true), ReplyChrome(showsOpen: true, showsCopy: true, tone: .attention))
-        XCTAssertEqual(replyChrome(view: waiting, hasURL: false), ReplyChrome(showsOpen: false, showsCopy: true, tone: .attention))
+        XCTAssertEqual(replyChrome(view: waiting, hasURL: true),
+                       ReplyChrome(showsOpen: true, showsCopy: true, showsSettle: false, tone: .attention))
+        XCTAssertEqual(replyChrome(view: waiting, hasURL: false),
+                       ReplyChrome(showsOpen: false, showsCopy: true, showsSettle: false, tone: .attention))
         let done = view(snap("completed", ("assistant_message", "completed", "A")))
-        XCTAssertEqual(replyChrome(view: done, hasURL: true), ReplyChrome(showsOpen: false, showsCopy: true, tone: .normal))
+        XCTAssertEqual(replyChrome(view: done, hasURL: true),
+                       ReplyChrome(showsOpen: false, showsCopy: true, showsSettle: true, tone: .normal))
+        // A follow-up on its way: the run on screen is no longer the thread's last.
+        XCTAssertFalse(replyChrome(view: done, hasURL: true, sending: true).showsSettle)
         let toolsOnly = view(snap("completed", tool))
-        XCTAssertEqual(replyChrome(view: toolsOnly, hasURL: true), ReplyChrome(showsOpen: true, showsCopy: false, tone: .normal))
+        XCTAssertEqual(replyChrome(view: toolsOnly, hasURL: true),
+                       ReplyChrome(showsOpen: true, showsCopy: false, showsSettle: true, tone: .normal))
         let failed = view(snap("failed", ("error", "failed", "boom")))
-        XCTAssertEqual(replyChrome(view: failed, hasURL: true), ReplyChrome(showsOpen: true, showsCopy: false, tone: .error))
+        XCTAssertEqual(replyChrome(view: failed, hasURL: true),
+                       ReplyChrome(showsOpen: true, showsCopy: false, showsSettle: false, tone: .error))
         XCTAssertEqual(replyChrome(view: view(snap("running")), hasURL: true),
-                       ReplyChrome(showsOpen: false, showsCopy: false, tone: .normal))
+                       ReplyChrome(showsOpen: false, showsCopy: false, showsSettle: false, tone: .normal))
+    }
+
+    func testSettleFailure() {
+        XCTAssertEqual(settleFailure(""), "could not settle")
+        XCTAssertEqual(settleFailure("noise\nt3-dispatch: T3 refused it"), "could not settle: t3-dispatch: T3 refused it")
+        XCTAssertEqual(settleFailure(String(repeating: "x", count: 200)),
+                       "could not settle: " + String(repeating: "x", count: 119) + "…")
     }
 
     func testFollowupPayload() {

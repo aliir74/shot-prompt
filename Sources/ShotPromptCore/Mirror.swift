@@ -331,10 +331,21 @@ public enum StatusTone: Equatable {
 public struct ReplyChrome: Equatable {
     public let showsOpen: Bool
     public let showsCopy: Bool
+    // Settle the thread: only once the turn is done (T3 refuses a settle
+    // while a run is active), and not while a follow-up is on its way.
+    public let showsSettle: Bool
     public let tone: StatusTone
 }
 
-public func replyChrome(view: ReplyView, hasURL: Bool) -> ReplyChrome {
+public func replyChrome(view: ReplyView, hasURL: Bool, sending: Bool = false) -> ReplyChrome {
     let tone: StatusTone = view.phase == .waiting ? .attention : view.phase == .stopped ? .error : .normal
-    return ReplyChrome(showsOpen: view.offersOpen && hasURL, showsCopy: !view.markdown.isEmpty, tone: tone)
+    return ReplyChrome(showsOpen: view.offersOpen && hasURL, showsCopy: !view.markdown.isEmpty,
+                       showsSettle: view.phase == .done && !sending, tone: tone)
+}
+
+// The status shown while a settle runs, and what a failed one says.
+public let settlingStatus = "settling…"
+public func settleFailure(_ output: String) -> String {
+    let reason = output.split(separator: "\n").last.map(String.init) ?? ""
+    return reason.isEmpty ? "could not settle" : "could not settle: " + cutTitle(reason, to: replyErrorChars)
 }

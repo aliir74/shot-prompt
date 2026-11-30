@@ -199,3 +199,18 @@ public func fitMirror(replyContent: CGFloat, promptHeight: CGFloat, chips: CGFlo
 public func followsBottom(visibleMaxY: CGFloat, documentHeight: CGFloat) -> Bool {
     documentHeight - visibleMaxY <= MirrorMetrics.followSlack
 }
+
+// The x of each button under a reply, laid right to left from `right` with
+// `gap` between those that show; a hidden one gets nil. Returns the x where
+// the status line must end too.
+public func replyButtonsX(widths: [CGFloat], shown: [Bool], right: CGFloat, gap: CGFloat = 8)
+    -> (xs: [CGFloat?], statusRight: CGFloat) {
+    var edge = right
+    var xs: [CGFloat?] = []
+    for (w, show) in zip(widths, shown) {
+        guard show else { xs.append(nil); continue }
+        xs.append(edge - w)
+        edge -= w + gap
+    }
+    return (xs, edge)
+}

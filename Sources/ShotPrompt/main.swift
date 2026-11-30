@@ -131,6 +131,8 @@ final class PromptPanel: NSPanel {
     override var canBecomeKey: Bool { keyable }
     // A reply panel hears each click first, to take the keys back on a click.
     var onMouseDown: ((NSEvent) -> Void)?
+    // A reply panel settles its thread on Cmd+Shift+S; true when it did.
+    var onSettleKey: (() -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown { onMouseDown?(event) }
@@ -140,6 +142,12 @@ final class PromptPanel: NSPanel {
     // Cmd+A, Cmd+V and the other edit shortcuts, which a menu bar would map.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let m = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if settleShortcut(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
+                          command: m.contains(.command), shift: m.contains(.shift),
+                          option: m.contains(.option), control: m.contains(.control)),
+           onSettleKey?() == true {
+            return true
+        }
         if let name = editCommand(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
                                   command: m.contains(.command), shift: m.contains(.shift),
                                   option: m.contains(.option), control: m.contains(.control)),
@@ -576,6 +584,9 @@ final class Controller: NSObject, NSTextViewDelegate {
     private var replyStack: NSStackView?
     private var copyButton: NSButton?
     private var openButton: NSButton?
+    private var settleButton: NSButton?
+    // A settle is running: the panel closes when it lands.
+    private var settling = false
     private var shownBlocks: [MarkdownBlock] = []
     // The earlier replies you opened. A follow-up folds them all again.
     private var openTurns: Set<Int> = []
@@ -1608,7 +1619,7 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     private func send(shift: Bool) {
         guard let url = image, let f = field else { return }
-        guard let typed = sendablePrompt(f.string) else { return }
+        guard !settling, let typed = sendablePrompt(f.string) else { return }
         // A follow-up in a reply panel carries what you typed and the captures added since.
         let payload = followupPayload(typed: typed, context: context,
                                       images: [url] + [context.windowShot].compactMap { $0 },
@@ -1617,6 +1628,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         followUpSending = mirror != nil
         statusNoted = false
         actedSinceNote = false
+        if mirror != nil { settleButton?.isHidden = true }
         let sentTo = target
         let app = self.app ?? currentTarget()
         let started = Date()
@@ -1669,6 +1681,8 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.status?.stringValue = message
                     self.status?.textColor = .systemRed
                     self.layoutStatus()
+                    // Settle comes back with the reply's own buttons.
+                    if let v = self.mirrorView { self.applyStatus(v) }
                     self.fitMirrorStatus()
                 }
             }
@@ -1698,6 +1712,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             mirrorView = nil
             openTurns = []
             followUpSending = false
+            settleButton?.isHidden = true
             f.string = ""
             f.isEditable = true
             f.placeholder = "Type a follow-up"
@@ -1798,7 +1813,16 @@ final class Controller: NSObject, NSTextViewDelegate {
         open.frame.origin = NSPoint(x: copy.frame.minX - 8 - open.frame.width, y: 10)
         open.isHidden = true
         content.addSubview(open)
-        replyScroll = rs; replyStack = stack; copyButton = copy; openButton = open
+        let settle = FirstMouseButton(title: "Settle", target: self, action: #selector(settleThread))
+        settle.bezelStyle = .inline
+        settle.controlSize = .small
+        settle.font = .systemFont(ofSize: 11)
+        settle.toolTip = "Settle this thread in T3 (⌘⇧S)"
+        settle.sizeToFit()
+        settle.frame.origin = NSPoint(x: PanelMetrics.width - 12 - settle.frame.width, y: 10)
+        settle.isHidden = true
+        content.addSubview(settle)
+        replyScroll = rs; replyStack = stack; copyButton = copy; openButton = open; settleButton = settle
 
         f.string = ""
         f.placeholder = "Type a follow-up"
@@ -1814,6 +1838,11 @@ final class Controller: NSObject, NSTextViewDelegate {
         }
         handKeysBack()
         p.onMouseDown = { [weak self] e in self?.mirrorClicked(e) }
+        p.onSettleKey = { [weak self] in
+            guard let self, let b = self.settleButton, !b.isHidden else { return false }
+            self.settleThread()
+            return true
+        }
         fitPrompt()
         pollMirror()
     }
@@ -1828,6 +1857,41 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     @objc private func closeMirror() { dismiss() }
+
+    // `Settle` or Cmd+Shift+S: settle the thread in T3, as its own Settle
+    // button does, then close the panel. A refusal stays on the status line.
+    @objc private func settleThread() {
+        guard let m = mirror, !settling, !followUpSending else { return }
+        settling = true
+        statusNoted = false
+        settleButton?.isHidden = true
+        status?.stringValue = settlingStatus
+        status?.textColor = .secondaryLabelColor
+        status?.toolTip = nil
+        fitMirrorStatus()
+        let gen = mirrorGen, thread = m.threadID
+        DispatchQueue.global().async { [weak self] in
+            let (ok, out) = runDispatcher(executable: config.dispatchBin, arguments: settleArguments(thread: thread),
+                                          environment: config.environment, home: config.home)
+            DispatchQueue.main.async { [weak self] in
+                // The panel closed, or a follow-up began, while the settle ran.
+                guard let self, gen == self.mirrorGen, self.mirror != nil else { return }
+                self.settling = false
+                if ok {
+                    self.panel?.animationBehavior = .none
+                    self.dismiss()
+                    return
+                }
+                NSLog("ShotPrompt settle failed: %@", out)
+                self.statusNoted = true
+                self.actedSinceNote = false
+                self.status?.stringValue = settleFailure(out)
+                self.status?.textColor = .systemRed
+                self.status?.toolTip = out
+                if let v = self.mirrorView { self.applyStatus(v) }
+            }
+        }
+    }
 
     // A click on the reply panel (not on a button) takes the keys, for a follow-up.
     private func mirrorClicked(_ e: NSEvent) {
@@ -1914,10 +1978,11 @@ final class Controller: NSObject, NSTextViewDelegate {
     // The status line, its colour and the buttons beside it, for the reply's view.
     private func applyStatus(_ view: ReplyView) {
         guard let m = mirror, let s = status else { return }
-        let chrome = replyChrome(view: view, hasURL: m.url != nil)
+        let chrome = replyChrome(view: view, hasURL: m.url != nil, sending: followUpSending || settling)
         openButton?.isHidden = !chrome.showsOpen
         copyButton?.isHidden = !chrome.showsCopy
-        if !statusHeld(sending: followUpSending, noted: statusNoted, actedSinceNote: actedSinceNote) {
+        settleButton?.isHidden = !chrome.showsSettle
+        if !statusHeld(sending: followUpSending || settling, noted: statusNoted, actedSinceNote: actedSinceNote) {
             s.stringValue = view.status
             s.toolTip = nil
             switch chrome.tone {
@@ -1929,15 +1994,16 @@ final class Controller: NSObject, NSTextViewDelegate {
         fitMirrorStatus()
     }
 
-    // The status line in a reply panel runs up to the buttons that show. They
-    // come and go, so the width is set each time.
+    // The buttons under a reply sit right to left (Settle, Copy, Open in T3),
+    // and the status line runs up to the ones that show. They come and go, so
+    // both are placed each time.
     private func fitMirrorStatus() {
         guard mirror != nil, let s = status, let content = s.superview else { return }
-        let right: CGFloat
-        if let b = openButton, !b.isHidden { right = b.frame.minX - 8 }
-        else if let b = copyButton, !b.isHidden { right = b.frame.minX - 8 }
-        else { right = content.bounds.width - 12 }
-        s.frame.size.width = max(right - s.frame.minX, 0)
+        let buttons = [settleButton, copyButton, openButton].compactMap { $0 }
+        let laid = replyButtonsX(widths: buttons.map(\.frame.width), shown: buttons.map { !$0.isHidden },
+                                 right: content.bounds.width - 12)
+        for (b, x) in zip(buttons, laid.xs) { if let x { b.frame.origin.x = x } }
+        s.frame.size.width = max(laid.statusRight - s.frame.minX, 0)
     }
 
     // Typing or removing a capture brings the reply's own status back.
@@ -2195,8 +2261,10 @@ final class Controller: NSObject, NSTextViewDelegate {
         mirrorGen += 1
         mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []
         followUpSending = false; statusNoted = false; actedSinceNote = false
-        panel?.onMouseDown = nil
-        replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; sentLabel = nil; closeButton = nil
+        panel?.onMouseDown = nil; panel?.onSettleKey = nil
+        settling = false
+        replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; settleButton = nil
+        sentLabel = nil; closeButton = nil
         closePopup(refocus: false)
         noticeTimer?.invalidate()
         noticeTimer = nil
