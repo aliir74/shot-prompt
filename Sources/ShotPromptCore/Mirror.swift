@@ -82,17 +82,20 @@ public func mirrorSince(sendStarted: Date) -> String {
     t3Timestamp(sendStarted - mirrorSkewSeconds)
 }
 
-// One row of a run, in order: its type, its status, and the text the panel
-// can use (an assistant message's text, an error's message, else empty).
+// One row of a run, in order: its type, its status, the text the panel can
+// use (an assistant message's text, an error's message, a tool call's title,
+// command or file, else empty) and its place in the run.
 public struct ReplyItem: Equatable {
     public let type: String
     public let status: String
     public let text: String
+    public let ordinal: Int
 
-    public init(type: String, status: String, text: String) {
+    public init(type: String, status: String, text: String, ordinal: Int = 0) {
         self.type = type
         self.status = status
         self.text = text
+        self.ordinal = ordinal
     }
 }
 
@@ -141,14 +144,26 @@ private let anchorSQL = """
 
 private let runStatusSQL = "SELECT coalesce(status, '') FROM orchestration_v2_projection_runs WHERE run_id = ?1"
 
-// What the run did after the anchor. Only one short text per row, never a whole payload.
+// What the run did after the anchor. Only one short text per row, never a
+// whole payload: a tool call gives its title, command or file, cut short.
 private let itemsSQL = """
     SELECT coalesce(i.type, ''), coalesce(i.status, ''),
-           CASE WHEN i.type = 'assistant_message' AND json_valid(i.payload_json)
+           CASE WHEN NOT json_valid(i.payload_json) THEN ''
+                WHEN i.type = 'assistant_message'
                   THEN coalesce(json_extract(i.payload_json, '$.text'), '')
-                WHEN i.type = 'error' AND json_valid(i.payload_json)
+                WHEN i.type = 'error'
                   THEN coalesce(json_extract(i.payload_json, '$.failure.message'), '')
-                ELSE '' END
+                WHEN i.type = 'command_execution' AND json_type(i.payload_json, '$.input') = 'text'
+                  THEN substr(json_extract(i.payload_json, '$.input'), 1, 300)
+                WHEN i.type = 'file_change'
+                  THEN substr(coalesce(json_extract(i.payload_json, '$.fileName'), ''), 1, 300)
+                WHEN i.type IN ('dynamic_tool', 'subagent', 'web_search', 'file_search')
+                  THEN substr(coalesce(nullif(json_extract(i.payload_json, '$.title'), ''),
+                                       nullif(json_extract(i.payload_json, '$.toolName'), ''),
+                                       CASE WHEN json_type(i.payload_json, '$.pattern') = 'text'
+                                            THEN json_extract(i.payload_json, '$.pattern') END, ''), 1, 300)
+                ELSE '' END,
+           coalesce(i.ordinal, 0)
     FROM orchestration_v2_projection_turn_items i
     WHERE i.run_id = ?1 AND i.thread_id = ?2 AND i.ordinal > CAST(?3 AS INTEGER)
       AND NOT (i.type = 'command_execution' AND json_valid(i.payload_json)
@@ -197,7 +212,7 @@ public func loadReply(databasePath: String, threadID: String, since: String, pro
     guard let status = textRows(db, runStatusSQL, [run]),
           let items = textRows(db, itemsSQL, [run, threadID, anchor[2]]) else { return nil }
     return ReplySnapshot(runStatus: status.first?.first,
-                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2]) }, anchor: found)
+                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2], ordinal: Int($0[3]) ?? 0) }, anchor: found)
 }
 
 // Item types that are a tool call. reasoning, checkpoint, notification,
@@ -228,6 +243,65 @@ public struct ReplyView: Equatable {
     public let polling: Bool
     // Offer "Open in T3": there is something only T3 shows.
     public let offersOpen: Bool
+    // The latest tool calls since the last text, for the ticker.
+    public var tools: [ToolLine] = []
+
+    // T3 is still on it: the panel shows its working dots.
+    public var busy: Bool { [.sending, .queued, .working].contains(phase) }
+}
+
+public enum ToolState: Equatable {
+    case running, done, failed
+}
+
+// One tool call in the panel's ticker. `id` is its place in the run, so a
+// line keeps its view while its state changes.
+public struct ToolLine: Equatable {
+    public let id: Int
+    public let label: String
+    public let state: ToolState
+
+    public init(id: Int, label: String, state: ToolState) {
+        self.id = id
+        self.label = label
+        self.state = state
+    }
+}
+
+// How many tool calls the ticker shows at once.
+public let tickerLineCount = 4
+// Longest tool label; the panel cuts it again to its width.
+public let toolLabelChars = 120
+
+// A tool call's line: a command's first line, an edited file's name, else its
+// title with every path cut to the file's name.
+public func toolLabel(type: String, text: String) -> String {
+    let words = { (s: String) in s.split(whereSeparator: \.isWhitespace).map(String.init) }
+    let name = { (path: String) in (path.hasPrefix("/") || path.hasPrefix("~/")) && path.count > 1
+        ? (path.split(separator: "/").last.map(String.init) ?? path) : path }
+    let line: String
+    switch type {
+    case "command_execution":
+        let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        line = first.isEmpty ? "Command" : "$ " + words(first).joined(separator: " ")
+    case "file_change":
+        line = text.isEmpty ? "Edit" : "Edit " + name(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    default:
+        let title = words(text).map(name).joined(separator: " ")
+        let fallback = ["subagent": "Agent", "web_search": "Web search", "file_search": "Search"][type] ?? "Tool"
+        line = title.isEmpty ? fallback : type == "subagent" ? "Agent: " + title : title
+    }
+    return line.count > toolLabelChars ? String(line.prefix(toolLabelChars - 1)) + "…" : line
+}
+
+// The ticker: the last few tool calls after the last text, oldest first.
+public func toolLines(_ items: [ReplyItem]) -> [ToolLine] {
+    let start = items.lastIndex(where: isText).map { $0 + 1 } ?? 0
+    return items[start...].filter { toolItemTypes.contains($0.type) }.suffix(tickerLineCount).map { item in
+        let state: ToolState = item.status == "completed" ? .done
+            : settledItemStatuses.contains(item.status) ? .failed : .running
+        return ToolLine(id: item.ordinal, label: toolLabel(type: item.type, text: item.text), state: state)
+    }
 }
 
 // Longest error message the status line shows.
@@ -279,7 +353,7 @@ public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread
         // Tools since the last text block.
         let recent = snap.items[(snap.items.lastIndex(where: isText).map { $0 + 1 } ?? 0)...].filter { toolItemTypes.contains($0.type) }.count
         return ReplyView(phase: .working, markdown: markdown, status: recent == 0 ? "thinking…" : "running \(toolCount(recent))…",
-                         polling: true, offersOpen: false)
+                         polling: true, offersOpen: false, tools: toolLines(snap.items))
     }
 }
 
