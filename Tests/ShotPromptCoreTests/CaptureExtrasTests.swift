@@ -35,6 +35,8 @@ final class CaptureExtrasTests: XCTestCase {
     }
 
     func testDescribeElement() {
+        XCTAssertEqual(describeElement([ElementInfo(role: "AXTextArea"), ElementInfo(role: "AXApplication", title: "TextEdit")]),
+                       "TextArea")
         XCTAssertNil(describeElement([]))
         XCTAssertNil(describeElement([ElementInfo()]))
         let button = ElementInfo(role: "AXButton", title: "Merge", domID: "merge", classes: ["btn", "primary", "x", "y"])

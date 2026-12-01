@@ -1040,17 +1040,30 @@ final class Controller: NSObject, NSTextViewDelegate {
         guard let content = panel?.contentView, scroll != nil else { return }
         chipViews.forEach { $0.removeFromSuperview() }
         chipViews = contextChips(context).map { chip in
-            let b = FirstMouseButton(title: chip.label, target: self, action: #selector(removeChip(_:)))
+            let b = FirstMouseButton(title: "", target: self, action: #selector(removeChip(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
+            // A symbol for its kind in front, so two chips never look alike.
+            let title = NSMutableAttributedString()
+            if let symbol = NSImage(systemSymbolName: chip.kind.symbolName, accessibilityDescription: chip.kind.noun)?
+                .withSymbolConfiguration(.init(pointSize: 9, weight: .regular)) {
+                let pic = NSTextAttachment()
+                pic.image = symbol
+                pic.bounds = NSRect(x: 0, y: -1.5, width: symbol.size.width, height: symbol.size.height)
+                title.append(NSAttributedString(attachment: pic))
+                title.append(NSAttributedString(string: " "))
+            }
+            title.append(NSAttributedString(string: chip.label, attributes: [.font: NSFont.systemFont(ofSize: 10)]))
+            b.attributedTitle = title
+            b.setAccessibilityLabel("\(chip.kind.noun): \(chip.label). Remove")
             b.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")
             b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 7, weight: .bold)
             b.imagePosition = .imageTrailing
             b.lineBreakMode = .byTruncatingTail
             b.refusesFirstResponder = true
-            b.identifier = NSUserInterfaceItemIdentifier(chip.kind.rawValue)
-            b.toolTip = chip.detail + "\nSent with the prompt. Click to leave it out."
+            b.identifier = NSUserInterfaceItemIdentifier(chip.kinds.map(\.rawValue).joined(separator: "+"))
+            b.toolTip = "\(chip.kind.noun): \(chip.detail)\nSent with the prompt. Click to leave it out."
             return b
         }
         for (i, url) in extraImages.enumerated() {
@@ -1099,9 +1112,11 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     @objc private func removeChip(_ sender: NSButton) {
-        guard let raw = sender.identifier?.rawValue, let kind = ContextKind(rawValue: raw) else { return }
-        removedKinds.insert(kind)
-        context = context.removing(kind)
+        guard let raw = sender.identifier?.rawValue else { return }
+        for kind in raw.split(separator: "+").compactMap({ ContextKind(rawValue: String($0)) }) {
+            removedKinds.insert(kind)
+            context = context.removing(kind)
+        }
         layoutChips()
         refocus()
     }
@@ -1814,6 +1829,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         f.isEditable = false
         chip?.isEnabled = false
         chipViews.forEach { $0.isEnabled = false }
+        offerOpenT3(false)
         status?.stringValue = thread == nil ? "launching…" : "sending…"
         if mirror != nil { status?.textColor = .secondaryLabelColor }
         layoutStatus()
@@ -1856,6 +1872,7 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.status?.toolTip = out
                     self.status?.stringValue = message
                     self.status?.textColor = .systemRed
+                    self.offerOpenT3(t3Unreachable(output: out))
                     self.layoutStatus()
                     // Settle comes back with the reply's own buttons.
                     if let v = self.mirrorView { self.applyStatus(v) }
@@ -2383,6 +2400,25 @@ final class Controller: NSObject, NSTextViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in sender?.title = "Copy" }
     }
 
+    // After a failed send because T3 is down, a click on the status line opens T3.
+    private func offerOpenT3(_ on: Bool) {
+        guard let s = status else { return }
+        s.gestureRecognizers.forEach { s.removeGestureRecognizer($0) }
+        guard on, NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil else { return }
+        s.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(openT3App)))
+        s.toolTip = "Click to open T3.\n" + (s.toolTip ?? "")
+    }
+
+    @objc private func openT3App() {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = false
+        NSWorkspace.shared.openApplication(at: app, configuration: config)
+        status?.stringValue = "Opening T3\u{2026} \u{21A9} to retry"
+        status?.textColor = .secondaryLabelColor
+        refocus()
+    }
+
     // `Open in T3`: the thread's link, in the T3 app when it is installed.
     @objc private func openInT3() {
         guard let url = mirror?.url else { return }
@@ -2401,9 +2437,16 @@ final class Controller: NSObject, NSTextViewDelegate {
         gear?.isHidden = true
         if let s = status, let content = s.superview {
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
-            s.stringValue = text
-            s.textColor = .systemGreen
+            // Readable body text; only the check mark is green.
+            let notice = NSMutableAttributedString(string: text, attributes: [
+                .foregroundColor: NSColor.labelColor, .font: s.font ?? NSFont.systemFont(ofSize: 11)])
+            if text.hasPrefix("✓") {
+                notice.addAttribute(.foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: 1))
+            }
+            s.attributedStringValue = notice
             s.toolTip = nil
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
         if let p = panel {
             p.keyable = false

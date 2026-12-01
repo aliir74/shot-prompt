@@ -372,7 +372,10 @@ final class TargetPickerTests: XCTestCase {
     func testSendOutcome() {
         let threads = [OpenThread(id: "1", title: "Fix the picker", project: "app")]
         XCTAssertEqual(sendOutcome(ok: false, output: "boom", target: .thread(id: "1"), threads: threads),
-                       .failure("failed: boom"))
+                       .failure("Couldn\u{2019}t send. \u{21A9} to retry \u{00B7} hover for details"))
+        XCTAssertEqual(sendOutcome(ok: false, output: "t3-dispatch: T3 is not running (connection refused)",
+                                   target: .newThread(root: "/w/a"), threads: threads),
+                       .failure("T3 isn\u{2019}t running. Open it, then \u{21A9} to retry"))
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .newThread(root: "/w/a"), threads: threads), .close)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "1"), threads: threads),
                        .notice("✓ Added to Fix the picker"))
@@ -382,6 +385,6 @@ final class TargetPickerTests: XCTestCase {
                        .notice("✓ Added to \(cutTitle(long))"))
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "9"), threads: threads),
                        .notice("✓ Added to thread"))
-        XCTAssertEqual(addedNoticeSeconds, 1)
+        XCTAssertEqual(addedNoticeSeconds, 2)
     }
 }

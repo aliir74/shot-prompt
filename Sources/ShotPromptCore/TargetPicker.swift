@@ -349,7 +349,7 @@ public func targetHint(hasPicker: Bool, app: Target = .command) -> String {
 }
 
 // How long "✓ Added to" shows before the panel closes.
-public let addedNoticeSeconds: TimeInterval = 1
+public let addedNoticeSeconds: TimeInterval = 2
 
 public enum SendOutcome: Equatable {
     // A new thread opens in T3, which is confirmation enough.
@@ -360,8 +360,24 @@ public enum SendOutcome: Equatable {
     case failure(String)
 }
 
+// Whether a failed send's output says T3 is not running or not reachable.
+public func t3Unreachable(output: String) -> Bool {
+    let o = output.lowercased()
+    return ["not running", "econnrefused", "connection refused", "could not connect", "failed to connect"]
+        .contains { o.contains($0) }
+}
+
+// The status line after a failed send: what went wrong in plain words, and
+// that Enter tries again (the prompt and captures stay). The raw output goes
+// in the tooltip.
+public func sendFailureMessage(output: String) -> String {
+    t3Unreachable(output: output)
+        ? "T3 isn\u{2019}t running. Open it, then \u{21A9} to retry"
+        : "Couldn\u{2019}t send. \u{21A9} to retry \u{00B7} hover for details"
+}
+
 public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread]) -> SendOutcome {
-    guard ok else { return .failure("failed: \(output)") }
+    guard ok else { return .failure(sendFailureMessage(output: output)) }
     guard case .thread(let id) = target else { return .close }
     let title = threads.first { $0.id == id }.map { cutTitle($0.title) } ?? "thread"
     return .notice("✓ Added to \(title)")

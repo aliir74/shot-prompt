@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import ShotPromptCore
 
@@ -165,9 +166,48 @@ final class ContextTests: XCTestCase {
                        [ContextChip(kind: .app, label: "x.y", detail: "x.y (x.y)")])
         XCTAssertEqual(contextChips(CaptureContext(url: "not a url")).first?.label, "not a url")
         XCTAssertEqual(contextChips(CaptureContext(element: "Button", windowShot: URL(fileURLWithPath: "/w.png"))), [
-            ContextChip(kind: .element, label: "Button", detail: "Element under the capture: Button"),
+            ContextChip(kind: .element, label: "Button", detail: "Button"),
             ContextChip(kind: .windowShot, label: "Whole window",
                         detail: "A shot of the whole window, the capture outlined in red"),
         ])
+    }
+
+    // A title that only repeats the file, page or app name folds into that chip.
+    func testRepeatingTitleFoldsIntoOneChip() {
+        let c = CaptureContext(appName: "TextEdit", bundleID: "com.apple.TextEdit", windowTitle: "draft.txt",
+                               file: "/p/blog/draft.txt")
+        XCTAssertEqual(contextChips(c), [
+            ContextChip(kind: .app, label: "TextEdit", detail: "TextEdit (com.apple.TextEdit)"),
+            ContextChip(kind: .file, label: "draft.txt", detail: "/p/blog/draft.txt\nWindow title: draft.txt", also: .title),
+        ])
+        XCTAssertEqual(contextChips(CaptureContext(windowTitle: "draft.txt \u{2014} Edited", file: "/p/draft.txt")).map(\.kinds),
+                       [[.file, .title]])
+        XCTAssertEqual(contextChips(CaptureContext(windowTitle: "github.com", url: "https://github.com/a")).map(\.kinds),
+                       [[.url, .title]])
+        XCTAssertEqual(contextChips(CaptureContext(appName: "Notes", windowTitle: "Notes")).map(\.kinds), [[.app, .title]])
+        // A title with more to say keeps its chip.
+        XCTAssertEqual(contextChips(CaptureContext(windowTitle: "Checkout bug", file: "/p/draft.txt")).map(\.kinds),
+                       [[.title], [.file]])
+        // Removing the merged chip removes both.
+        let merged = contextChips(c)[1]
+        let left = merged.kinds.reduce(c) { $0.removing($1) }
+        XCTAssertNil(left.windowTitle)
+        XCTAssertNil(left.file)
+    }
+
+    func testElementChipLabelIsPlainWords() {
+        XCTAssertEqual(elementChipLabel("TextArea in Application \u{201C}TextEdit\u{201D}"), "Text area")
+        XCTAssertEqual(elementChipLabel("Button \u{201C}Merge\u{201D} #merge .btn.primary in Group \u{201C}Checks\u{201D}"),
+                       "Button \u{201C}Merge\u{201D}")
+        XCTAssertEqual(elementChipLabel("PopUpButton"), "Pop up button")
+        XCTAssertEqual(contextChips(CaptureContext(element: "TextArea in Group \u{201C}X\u{201D}")).first?.detail,
+                       "TextArea in Group \u{201C}X\u{201D}")
+    }
+
+    func testEveryKindHasSymbolAndNoun() {
+        for k in ContextKind.allCases {
+            XCTAssertNotNil(NSImage(systemSymbolName: k.symbolName, accessibilityDescription: nil), k.rawValue)
+            XCTAssertFalse(k.noun.isEmpty)
+        }
     }
 }

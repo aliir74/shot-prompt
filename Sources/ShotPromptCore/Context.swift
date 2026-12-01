@@ -48,6 +48,30 @@ public struct CaptureContext: Equatable {
 // The kinds of context, in the order the panel and the prompt list them.
 public enum ContextKind: String, CaseIterable {
     case app, title, url, file, element, windowShot
+
+    // The SF Symbol in front of a chip of this kind, so chips tell apart at a glance.
+    public var symbolName: String {
+        switch self {
+        case .app: return "app"
+        case .title: return "macwindow"
+        case .url: return "link"
+        case .file: return "doc"
+        case .element: return "cursorarrow.rays"
+        case .windowShot: return "rectangle.dashed"
+        }
+    }
+
+    // What the chip is, for its tooltip and VoiceOver.
+    public var noun: String {
+        switch self {
+        case .app: return "App"
+        case .title: return "Window title"
+        case .url: return "Page address"
+        case .file: return "File"
+        case .element: return "UI element"
+        case .windowShot: return "Whole window"
+        }
+    }
 }
 
 // The privacy settings, in the menu bar menu (UserDefaults keys below). They
@@ -252,27 +276,82 @@ public struct ContextChip: Equatable {
     public let label: String
     // The full value, in the tooltip.
     public let detail: String
+    // Another kind this chip stands for, removed with it: a window title that
+    // only repeats the file, page or app name gets no chip of its own.
+    public let also: ContextKind?
+
+    public init(kind: ContextKind, label: String, detail: String, also: ContextKind? = nil) {
+        self.kind = kind
+        self.label = label
+        self.detail = detail
+        self.also = also
+    }
+
+    public var kinds: [ContextKind] { [kind] + (also.map { [$0] } ?? []) }
+}
+
+// Whether a window title says nothing beyond this label ("draft.txt" for the
+// file draft.txt, or "draft.txt — Edited").
+func titleRepeats(_ title: String, _ label: String) -> Bool {
+    let t = title.trimmingCharacters(in: .whitespaces).lowercased(), l = label.lowercased()
+    guard !l.isEmpty else { return false }
+    return t == l || t.hasPrefix(l + " \u{2014} ") || t.hasPrefix(l + " - ")
+}
+
+// The element chip's label in plain words: the element itself, without the
+// parent, the DOM id or the classes ("Text area", "Button “Merge”"). The
+// prompt still carries the whole description.
+public func elementChipLabel(_ element: String) -> String {
+    let own = element.components(separatedBy: " in ").first ?? element
+    var words: [String] = []
+    for part in own.split(separator: " ") {
+        if part.hasPrefix("#") || part.hasPrefix(".") { continue }
+        words.append(String(part))
+    }
+    guard let role = words.first else { return element }
+    // "TextArea" -> "Text area", "PopUpButton" -> "Pop up button".
+    var spaced = ""
+    for (i, ch) in role.enumerated() {
+        if i > 0, ch.isUppercase { spaced += " " }
+        spaced.append(i == 0 ? ch : Character(ch.lowercased()))
+    }
+    return ([spaced] + words.dropFirst()).joined(separator: " ")
 }
 
 // One chip per piece of context, each removable before you send.
 public func contextChips(_ c: CaptureContext) -> [ContextChip] {
     var chips: [ContextChip] = []
-    if c.appName != nil || c.bundleID != nil {
-        let name = c.appName ?? c.bundleID!
-        chips.append(ContextChip(kind: .app, label: name, detail: c.bundleID.map { "\(name) (\($0))" } ?? name))
+    let appName = c.appName ?? c.bundleID
+    let host = c.url.map { URLComponents(string: $0)?.host ?? $0 }
+    let fileName = c.file.map { ($0 as NSString).lastPathComponent }
+    // The chip a repeating title folds into: the file, the page, else the app.
+    let titleFolds: ContextKind? = c.windowTitle.flatMap { t in
+        if let f = fileName, titleRepeats(t, f) { return .file }
+        if let h = host, titleRepeats(t, h) { return .url }
+        if let a = appName, titleRepeats(t, a) { return .app }
+        return nil
     }
-    if let t = c.windowTitle {
+    func titled(_ kind: ContextKind, _ detail: String) -> (String, ContextKind?) {
+        guard titleFolds == kind, let t = c.windowTitle else { return (detail, nil) }
+        return ("\(detail)\nWindow title: \(t)", .title)
+    }
+    if let name = appName {
+        let (detail, also) = titled(.app, c.bundleID.map { "\(name) (\($0))" } ?? name)
+        chips.append(ContextChip(kind: .app, label: name, detail: detail, also: also))
+    }
+    if let t = c.windowTitle, titleFolds == nil {
         chips.append(ContextChip(kind: .title, label: t, detail: t))
     }
-    if let u = c.url {
-        let host = URLComponents(string: u)?.host ?? u
-        chips.append(ContextChip(kind: .url, label: host, detail: u))
+    if let u = c.url, let h = host {
+        let (detail, also) = titled(.url, u)
+        chips.append(ContextChip(kind: .url, label: h, detail: detail, also: also))
     }
-    if let f = c.file {
-        chips.append(ContextChip(kind: .file, label: (f as NSString).lastPathComponent, detail: f))
+    if let f = c.file, let name = fileName {
+        let (detail, also) = titled(.file, f)
+        chips.append(ContextChip(kind: .file, label: name, detail: detail, also: also))
     }
     if let e = c.element {
-        chips.append(ContextChip(kind: .element, label: e, detail: "Element under the capture: " + e))
+        chips.append(ContextChip(kind: .element, label: elementChipLabel(e), detail: e))
     }
     if c.windowShot != nil {
         chips.append(ContextChip(kind: .windowShot, label: "Whole window",
