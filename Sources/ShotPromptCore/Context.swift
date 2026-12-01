@@ -56,7 +56,7 @@ public enum ContextKind: String, CaseIterable {
         case .title: return "macwindow"
         case .url: return "link"
         case .file: return "doc"
-        case .element: return "cursorarrow.rays"
+        case .element: return "cursorarrow.click"
         case .windowShot: return "rectangle.dashed"
         }
     }
@@ -302,11 +302,23 @@ func titleRepeats(_ title: String, _ label: String) -> Bool {
 // parent, the DOM id or the classes ("Text area", "Button “Merge”"). The
 // prompt still carries the whole description.
 public func elementChipLabel(_ element: String) -> String {
-    let own = element.components(separatedBy: " in ").first ?? element
+    // The element itself ends at the first " in " outside its “quoted name”.
+    var own = "", quoted = false
+    var rest = Substring(element)
+    while let ch = rest.first {
+        if ch == "\u{201C}" { quoted = true } else if ch == "\u{201D}" { quoted = false }
+        if !quoted, rest.hasPrefix(" in ") { break }
+        own.append(ch)
+        rest = rest.dropFirst()
+    }
+    // Drop the #id and .classes; keep the quoted name whole.
     var words: [String] = []
+    quoted = false
     for part in own.split(separator: " ") {
-        if part.hasPrefix("#") || part.hasPrefix(".") { continue }
+        let opens = part.contains("\u{201C}"), closes = part.contains("\u{201D}")
+        if !quoted, !opens, part.hasPrefix("#") || part.hasPrefix(".") { continue }
         words.append(String(part))
+        if opens && !closes { quoted = true } else if closes { quoted = false }
     }
     guard let role = words.first else { return element }
     // "TextArea" -> "Text area", "PopUpButton" -> "Pop up button".

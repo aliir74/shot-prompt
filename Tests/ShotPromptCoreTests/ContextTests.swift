@@ -200,6 +200,10 @@ final class ContextTests: XCTestCase {
         XCTAssertEqual(elementChipLabel("Button \u{201C}Merge\u{201D} #merge .btn.primary in Group \u{201C}Checks\u{201D}"),
                        "Button \u{201C}Merge\u{201D}")
         XCTAssertEqual(elementChipLabel("PopUpButton"), "Pop up button")
+        // " in " inside the name is part of the name.
+        XCTAssertEqual(elementChipLabel("Button \u{201C}Sign in with Google\u{201D} in Group \u{201C}Login\u{201D}"),
+                       "Button \u{201C}Sign in with Google\u{201D}")
+        XCTAssertEqual(elementChipLabel("Link \u{201C}#1 .top\u{201D} #a"), "Link \u{201C}#1 .top\u{201D}")
         XCTAssertEqual(contextChips(CaptureContext(element: "TextArea in Group \u{201C}X\u{201D}")).first?.detail,
                        "TextArea in Group \u{201C}X\u{201D}")
     }

@@ -390,6 +390,11 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(addedNoticeSeconds, 2)
     }
 
+    func testFailureWithoutT3Installed() {
+        XCTAssertEqual(sendFailureMessage(output: "T3 is not running", t3Installed: false),
+                       "Couldn\u{2019}t send. \u{21A9} retry \u{00B7} click to copy error")
+    }
+
     func testReplySubtitle() {
         let threads = [OpenThread(id: "1", title: "Fix the picker", project: "app")]
         let entries = pickerEntries(projects: [Project(title: "A", root: "/w/a")], defaultRoot: "/w/a")

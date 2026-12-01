@@ -1952,7 +1952,8 @@ final class Controller: NSObject, NSTextViewDelegate {
         DispatchQueue.global().async {
             let (ok, out) = Self.deliver(app, prompt: prompt, images: images, cwd: cwd, thread: thread)
             DispatchQueue.main.async {
-                let outcome = sendOutcome(ok: ok, output: out, target: sentTo, threads: self.threads)
+                let outcome = sendOutcome(ok: ok, output: out, target: sentTo, threads: self.threads,
+                                          t3Installed: NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil)
                 switch outcome {
                 case .close, .notice: if app.usesProject { self.lastTarget = LastTarget(target: sentTo, at: Date()) }
                 case .failure: NSLog("ShotPrompt dispatch failed: %@", out)

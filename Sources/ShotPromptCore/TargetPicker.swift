@@ -386,14 +386,15 @@ public func t3Unreachable(output: String) -> Bool {
 // The status line after a failed send: what went wrong in plain words, and
 // that Enter tries again (the prompt and captures stay). The raw output goes
 // in the tooltip.
-public func sendFailureMessage(output: String) -> String {
-    t3Unreachable(output: output)
+public func sendFailureMessage(output: String, t3Installed: Bool = true) -> String {
+    t3Unreachable(output: output) && t3Installed
         ? "T3 isn\u{2019}t running. Click to open \u{00B7} \u{21A9} retry"
         : "Couldn\u{2019}t send. \u{21A9} retry \u{00B7} click to copy error"
 }
 
-public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread]) -> SendOutcome {
-    guard ok else { return .failure(sendFailureMessage(output: output)) }
+public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
+                        t3Installed: Bool = true) -> SendOutcome {
+    guard ok else { return .failure(sendFailureMessage(output: output, t3Installed: t3Installed)) }
     guard case .thread(let id) = target else { return .close }
     let title = threads.first { $0.id == id }.map { cutTitle($0.title) } ?? "thread"
     return .notice("✓ Added to \(title)")
