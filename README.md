@@ -41,7 +41,7 @@ Pick where Enter sends in the menu bar menu (the viewfinder icon), under **Send 
   - The reply shows under the prompt as it arrives: the text live, and the tool calls as one status line (`thinking…`, `running 3 tools…`, `done · 3 tools`).
   - Basic markdown: bold, italic, inline code, headings, lists, code blocks and quotes. A link shows as `text (url)`. **Copy** copies the whole reply's markdown, and each code block and quote has its own copy button.
   - A long reply scrolls and follows the newest text, unless you scrolled up.
-  - When T3 asks you something, the status reads `T3 is waiting for you` with an **Open in T3** link.
+  - When T3 asks you something, the status reads `T3 is waiting for you` with an **Open in T3** link. The link also shows once the turn is done, next to **Copy** and **Settle**.
   - Type a follow-up (after you worked in another window, click the panel first); Enter sends it into the same thread, and its reply shows under a `You: …` line. Earlier replies fold to one line each, so the newest stays in view; click a line to open or close that reply. A new capture taken while the panel is open joins the follow-up (up to 4).
   - When the turn is done, **Settle** (or Cmd+Shift+S, T3's own keys, while the panel has the keyboard) settles the thread in T3 and closes the panel. If T3 refuses, the reason shows in red and the panel stays.
   - It closes only on Esc while it has the keyboard, or on its `×`; idle time and app switches leave it open.
