@@ -230,4 +230,11 @@ extension DecisionTests {
         XCTAssertEqual(chipKey(keyCode: 36), .back)     // Return
         XCTAssertEqual(chipKey(keyCode: 0), .backAndType)
     }
+
+    func testTypeToOpenSetting() {
+        XCTAssertTrue(typeToOpenSetting(nil))
+        XCTAssertFalse(typeToOpenSetting(false))
+        XCTAssertFalse(typeToOpenSetting("NO"))
+        XCTAssertTrue(typeToOpenSetting(true))
+    }
 }

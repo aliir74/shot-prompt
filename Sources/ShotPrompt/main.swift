@@ -1390,7 +1390,10 @@ final class Controller: NSObject, NSTextViewDelegate {
 
         icon = p
         p.orderFrontRegardless()
-        p.makeKey()
+        // With "Type on the icon" off, the keys stay with your app.
+        let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
+        if typeToOpen { p.makeKey() }
+        click.toolTip = typeToOpen ? "Type or click to ask about this capture" : "Click to ask about this capture"
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -2811,6 +2814,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
                                 mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))
         mirrorItem.toolTip = "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
         menu.addItem(mirrorItem)
+        let typeItem = toggle("Type on the icon to open the prompt", typeToOpenKey,
+                              typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
+        typeItem.toolTip = "Off: the icon leaves the keyboard with your app; click it to ask."
+        menu.addItem(typeItem)
         menu.addItem(.separator())
         menu.addItem(header("Start on the last thread or project used"))
         let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))

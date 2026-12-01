@@ -231,3 +231,11 @@ public func captureNumber(index: Int, hasFirst: Bool) -> Int {
 public func mirrorCaptureCount(mirroring: Bool, extra: Int) -> Int {
     mirroring ? extra : 1 + extra
 }
+
+// "Type on the icon to open the prompt": on unless turned off. Off, the icon
+// never takes the keyboard; your app keeps it until you click the icon.
+public let typeToOpenKey = "typeToOpen"
+
+public func typeToOpenSetting(_ stored: Any?) -> Bool {
+    settingFlag(stored) ?? true
+}
