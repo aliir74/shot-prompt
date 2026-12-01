@@ -124,18 +124,18 @@ final class LayoutTests: XCTestCase {
 
     func testFitMirror() {
         XCTAssertEqual(fitMirror(replyContent: 100, promptHeight: 18, chips: 0, visibleHeight: 900),
-                       MirrorFit(replyY: 68, replyHeight: 100, scrolls: false, panelHeight: 260))
+                       MirrorFit(replyY: 68, replyHeight: 100, scrolls: false, panelHeight: 224))
         XCTAssertEqual(fitMirror(replyContent: 1000, promptHeight: 18, chips: 0, visibleHeight: 900),
-                       MirrorFit(replyY: 68, replyHeight: 420, scrolls: true, panelHeight: 580))
+                       MirrorFit(replyY: 68, replyHeight: 420, scrolls: true, panelHeight: 544))
         XCTAssertEqual(fitMirror(replyContent: 1000, promptHeight: 18, chips: 0, visibleHeight: 400),
-                       MirrorFit(replyY: 68, replyHeight: 224, scrolls: true, panelHeight: 384), "a short screen")
+                       MirrorFit(replyY: 68, replyHeight: 260, scrolls: true, panelHeight: 384), "a short screen")
         XCTAssertEqual(fitMirror(replyContent: 10, promptHeight: 18, chips: 0, visibleHeight: 900),
-                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: false, panelHeight: 204))
+                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: false, panelHeight: 168))
         XCTAssertEqual(fitMirror(replyContent: 500, promptHeight: 18, chips: 0, visibleHeight: 100),
-                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: true, panelHeight: 204))
+                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: true, panelHeight: 168))
         XCTAssertEqual(fitMirror(replyContent: 100, promptHeight: 36, chips: 24, visibleHeight: 900),
-                       MirrorFit(replyY: 110, replyHeight: 100, scrolls: false, panelHeight: 302))
-        XCTAssertEqual(MirrorMetrics.header, PanelMetrics.thumb + 20)
+                       MirrorFit(replyY: 110, replyHeight: 100, scrolls: false, panelHeight: 266))
+        XCTAssertEqual(MirrorMetrics.header, 48)
     }
 
     func testFollowsBottom() {

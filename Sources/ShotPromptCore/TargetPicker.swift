@@ -343,9 +343,13 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
 
 // The hint next to the gear; the chip says where Enter sends. A target with
 // no project (a chat app, the clipboard) has no chip, so the hint names it.
-public func targetHint(hasPicker: Bool, app: Target = .command) -> String {
+// With a picker, the hint says what Enter does with the chip's target:
+// "↩ new thread", "↩ add to thread", or the CLI it starts.
+public func targetHint(hasPicker: Bool, app: Target = .command, target: SendTarget? = nil) -> String {
     let name = app == .command ? "new thread" : app.title
-    return hasPicker ? "↩ send · ⇥ change" : "↩ \(name) · esc dismiss"
+    guard hasPicker else { return "↩ \(name) · esc dismiss" }
+    if case .thread = target { return "↩ add to thread · ⇥ change" }
+    return "↩ \(name) · ⇥ change"
 }
 
 // How long "✓ Added to" shows before the panel closes.

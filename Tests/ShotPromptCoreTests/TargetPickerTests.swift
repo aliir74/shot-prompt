@@ -362,9 +362,11 @@ final class TargetPickerTests: XCTestCase {
     }
 
     func testTargetHint() {
-        XCTAssertEqual(targetHint(hasPicker: true), "↩ send · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true), "↩ new thread · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true, target: .newThread(root: "/w/a")), "↩ new thread · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true, target: .thread(id: "1")), "↩ add to thread · ⇥ change")
         XCTAssertEqual(targetHint(hasPicker: false), "↩ new thread · esc dismiss")
-        XCTAssertEqual(targetHint(hasPicker: true, app: .codex), "↩ send · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true, app: .codex), "↩ Codex · ⇥ change")
         XCTAssertEqual(targetHint(hasPicker: false, app: .claudeApp), "↩ Claude app · esc dismiss")
         XCTAssertEqual(targetHint(hasPicker: false, app: .clipboard), "↩ Clipboard · esc dismiss")
     }

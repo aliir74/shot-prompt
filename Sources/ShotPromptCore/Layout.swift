@@ -167,8 +167,11 @@ public func chipLayout(widths: [CGFloat], x: CGFloat, maxX: CGFloat) -> ChipLayo
 }
 
 public enum MirrorMetrics {
-    // The thumbnail row at the top of a reply panel.
-    public static let header: CGFloat = PanelMetrics.thumb + 20
+    // The header row at the top of a reply panel: a small thumbnail, then the
+    // prompt as sent, then ✕. The reply starts right under it.
+    public static let thumbWidth: CGFloat = 44
+    public static let thumbHeight: CGFloat = 30
+    public static let header: CGFloat = 10 + thumbHeight + 8
     public static let gap: CGFloat = 8
     public static let minReply: CGFloat = 44
     public static let maxReply: CGFloat = 420

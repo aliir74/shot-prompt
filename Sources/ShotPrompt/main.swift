@@ -1030,7 +1030,12 @@ final class Controller: NSObject, NSTextViewDelegate {
             .font: b.font ?? .systemFont(ofSize: 11, weight: .medium), .foregroundColor: text, .paragraphStyle: para,
         ])
         b.toolTip = c.toolTip
+        b.setAccessibilityLabel(c.toolTip)
         b.effectiveAppearance.performAsCurrentDrawingAppearance { b.layer?.backgroundColor = fill.cgColor }
+        // The hint says what Enter does there, unless it shows an error or a notice.
+        if let s = status, s.textColor != .systemRed, !sent, mirror == nil {
+            s.stringValue = targetHint(hasPicker: true, app: app ?? .command, target: target)
+        }
         layoutStatus()
     }
 
@@ -1268,7 +1273,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             .applying(.init(paletteColors: [.white, .controlAccentColor]))
         content.addSubview(badge)
         let click = ClickView(frame: content.bounds)
-        click.toolTip = "Type or click to ask Claude about this capture"
+        click.toolTip = "Type or click to ask about this capture"
         click.onClick = { [weak self] in self?.expand() }
         content.addSubview(click)
 
@@ -1415,7 +1420,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         // fitPrompt sets its frame: its height, and its bottom above the chips.
         sv.autoresizingMask = []
         let f = PromptTextView(frame: NSRect(origin: .zero, size: sv.contentSize))
-        f.placeholder = "Type to ask Claude about this capture"
+        f.placeholder = "Ask about this capture"
         f.font = .systemFont(ofSize: 15)
         f.drawsBackground = false
         f.isRichText = false
@@ -1600,7 +1605,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func pick(_ choice: SendTarget) {
         picked = choice
         if let s = status, s.textColor == .systemRed {
-            s.stringValue = targetHint(hasPicker: true)
+            s.stringValue = targetHint(hasPicker: true, app: app ?? .command, target: choice)
             s.textColor = .secondaryLabelColor
             s.toolTip = nil
         }
@@ -1943,13 +1948,17 @@ final class Controller: NSObject, NSTextViewDelegate {
         extraImages = []
         layoutChips()
 
+        // One header row: a small thumbnail, the prompt as sent, then ✕.
         let top = thumbnail?.frame.maxY ?? content.bounds.height - 10
-        let x = PanelMetrics.thumb + 20
+        thumbnail?.frame = NSRect(x: 12, y: top - MirrorMetrics.thumbHeight,
+                                  width: MirrorMetrics.thumbWidth, height: MirrorMetrics.thumbHeight)
+        thumbnail?.layer?.cornerRadius = 4
+        let x = 12 + MirrorMetrics.thumbWidth + 10
         let close = FirstMouseButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!,
                                      target: self, action: #selector(closeMirror))
         close.isBordered = false
         close.contentTintColor = .secondaryLabelColor
-        close.frame = NSRect(x: PanelMetrics.width - 12 - 18, y: top - 18, width: 18, height: 18)
+        close.frame = NSRect(x: PanelMetrics.width - 12 - 18, y: top - 24, width: 18, height: 18)
         close.autoresizingMask = [.minYMargin]
         close.toolTip = "Close"
         content.addSubview(close)
@@ -1961,7 +1970,9 @@ final class Controller: NSObject, NSTextViewDelegate {
         label.cell?.truncatesLastVisibleLine = true
         label.isSelectable = false
         label.toolTip = typed
-        label.frame = NSRect(x: x, y: top - 34, width: close.frame.minX - 8 - x, height: 34)
+        label.alignment = .left
+        label.frame = NSRect(x: x, y: top - MirrorMetrics.thumbHeight - 2, width: close.frame.minX - 8 - x,
+                             height: MirrorMetrics.thumbHeight + 2)
         label.autoresizingMask = [.minYMargin]
         content.addSubview(label)
         sentLabel = label; closeButton = close
