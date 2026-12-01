@@ -1465,6 +1465,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            // Esc on a capture preview closes only the preview.
+            if let pop = self.preview, event.keyCode == 53 {
+                pop.close()
+                return nil
+            }
             let w = event.window
             // Keys typed fast after the first one were queued for the icon,
             // which the first key just closed: they belong in the new prompt.
