@@ -667,7 +667,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 }
 
-final class Controller: NSObject, NSTextViewDelegate {
+final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private let watchers = config.captureDirs.map { CaptureWatcher(directory: $0) }
     private var icon: PromptPanel?
     private var panel: PromptPanel?
@@ -1119,7 +1119,7 @@ final class Controller: NSObject, NSTextViewDelegate {
                 return true
             }
             let n = captureNumber(index: i, hasFirst: mirror == nil)
-            let b = ChipButton(title: "", target: self, action: #selector(removeImage(_:)))
+            let b = ChipButton(title: "", target: self, action: #selector(previewImage(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
@@ -1136,7 +1136,9 @@ final class Controller: NSObject, NSTextViewDelegate {
             b.imagePosition = .imageTrailing
             b.refusesFirstResponder = true
             b.tag = i
-            b.toolTip = "Capture \(n), sent with the prompt. Click to remove it."
+            b.toolTip = "Capture \(n), sent with the prompt. Click to see it (and remove it)."
+            b.setAccessibilityLabel("Capture \(n). Show")
+            b.image = NSImage(systemSymbolName: "eye", accessibilityDescription: "Show")
             chipViews.append(b)
         }
         for b in chipViews {
@@ -1156,6 +1158,69 @@ final class Controller: NSObject, NSTextViewDelegate {
         }
         chipsHeight = layout.height
         fitPrompt()
+    }
+
+    // A capture at a readable size, under its chip or the thumbnail. A
+    // capture chip's preview has its own Remove button.
+    private var preview: NSPopover?
+    @objc private func previewImage(_ sender: NSButton) {
+        guard extraImages.indices.contains(sender.tag) else { return }
+        showPreview(extraImages[sender.tag], from: sender, removeTag: sender.tag)
+    }
+
+    @objc private func previewMain() {
+        guard let url = image, let t = thumbnail else { return }
+        showPreview(url, from: t, removeTag: nil)
+    }
+
+    private func showPreview(_ url: URL, from view: NSView, removeTag: Int?) {
+        preview?.close()
+        guard let img = NSImage(contentsOf: url) else { return }
+        let maxW: CGFloat = 360, maxH: CGFloat = 240
+        let scale = min(maxW / max(img.size.width, 1), maxH / max(img.size.height, 1), 1)
+        let size = NSSize(width: max(img.size.width * scale, 120), height: max(img.size.height * scale, 40))
+        let bar: CGFloat = removeTag == nil ? 0 : 32
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 16, height: size.height + 16 + bar))
+        let iv = NSImageView(frame: NSRect(x: 8, y: 8 + bar, width: size.width, height: size.height))
+        iv.image = img
+        iv.imageScaling = .scaleProportionallyUpOrDown
+        iv.setAccessibilityLabel("Capture preview")
+        box.addSubview(iv)
+        if let tag = removeTag {
+            let remove = FirstMouseButton(title: "Remove", target: self, action: #selector(removeFromPreview(_:)))
+            remove.bezelStyle = .rounded
+            remove.controlSize = .small
+            remove.tag = tag
+            remove.sizeToFit()
+            remove.frame.origin = NSPoint(x: box.frame.width - 8 - remove.frame.width, y: 6)
+            box.addSubview(remove)
+        }
+        let vc = NSViewController()
+        vc.view = box
+        let pop = NSPopover()
+        pop.contentViewController = vc
+        pop.behavior = .transient
+        pop.delegate = self
+        menuOpen = true
+        idleTimer?.invalidate()
+        preview = pop
+        pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+    }
+
+    @objc private func removeFromPreview(_ sender: NSButton) {
+        preview?.close()
+        guard extraImages.indices.contains(sender.tag) else { return }
+        extraImages.remove(at: sender.tag)
+        layoutChips()
+        releaseNote()
+        refocus()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        preview = nil
+        menuOpen = false
+        refocus()
+        if !hasText { armIdle() }
     }
 
     @objc private func removeImage(_ sender: NSButton) {
@@ -1191,7 +1256,10 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func chipKeyed(_ b: ChipButton, _ key: ChipKey, _ event: NSEvent) {
         guard let i = chipViews.firstIndex(where: { $0 === b }) else { return }
         if mirror == nil { armIdle() }
+        let isCapture = b.action == #selector(previewImage(_:))
         switch key {
+        case .remove where isCapture && event.keyCode == 49: previewImage(b)
+        case .remove where isCapture: removeImage(b)
         case .remove: b.performClick(nil)
         case .previous: panel?.makeFirstResponder(chipViews[max(i - 1, 0)])
         case .next: panel?.makeFirstResponder(chipViews[min(i + 1, chipViews.count - 1)])
@@ -1509,6 +1577,8 @@ final class Controller: NSObject, NSTextViewDelegate {
         iv.layer?.cornerRadius = 6
         iv.layer?.masksToBounds = true
         iv.autoresizingMask = [.minYMargin]
+        iv.toolTip = "Click to see the capture"
+        iv.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(previewMain)))
         content.addSubview(iv)
 
         let x = thumb + 20, w = width - x - 12
@@ -2736,6 +2806,8 @@ final class Controller: NSObject, NSTextViewDelegate {
         handBackObserver = nil
         icon?.orderOut(nil)
         icon = nil
+        preview?.close()
+        preview = nil
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []
