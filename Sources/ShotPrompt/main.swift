@@ -168,6 +168,8 @@ final class ClickView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) { onClick() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    // VoiceOver's press opens the prompt too.
+    override func accessibilityPerformPress() -> Bool { onClick(); return true }
 }
 
 // A button that works on the first click while its panel does not have the
@@ -485,9 +487,21 @@ final class PopupCell: NSTableCellView {
                 detail = d
             }
         case .addFolder:
-            title = NSTextField(labelWithString: addFolderTitle)
-            title.font = .systemFont(ofSize: 13)
-            title.textColor = .secondaryLabelColor
+            title = NSTextField(labelWithString: "")
+            // A folder symbol marks it as an action, not a project.
+            let text = NSMutableAttributedString()
+            if let symbol = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .regular)) {
+                let pic = NSTextAttachment()
+                pic.image = symbol
+                pic.bounds = NSRect(x: 0, y: -2, width: symbol.size.width, height: symbol.size.height)
+                text.append(NSAttributedString(attachment: pic))
+                text.append(NSAttributedString(string: " "))
+            }
+            text.append(NSAttributedString(string: addFolderTitle))
+            text.addAttributes([.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor],
+                               range: NSRange(location: 0, length: text.length))
+            title.attributedStringValue = text
             detail = nil
         }
         title.lineBreakMode = .byTruncatingTail
@@ -547,7 +561,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         window.contentView = content
 
         let sh = PopupMetrics.searchHeight
-        search = NSTextField(frame: NSRect(x: 12, y: height - sh + (sh - 20) / 2, width: width - 24, height: 20))
+        // The same left edge as the rows' text.
+        search = NSTextField(frame: NSRect(x: 10, y: height - sh + (sh - 20) / 2, width: width - 20, height: 20))
         search.isBordered = false
         search.drawsBackground = false
         search.focusRingType = .none
@@ -556,6 +571,11 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         search.cell?.wraps = false
         search.autoresizingMask = [.width, .minYMargin]
         content.addSubview(search)
+        // A hairline between the search field and the list.
+        let rule = NSBox(frame: NSRect(x: 10, y: height - sh, width: width - 20, height: 1))
+        rule.boxType = .separator
+        rule.autoresizingMask = [.width, .minYMargin]
+        content.addSubview(rule)
 
         let pad = PopupMetrics.padding
         let sv = NSScrollView(frame: NSRect(x: 0, y: pad / 2, width: width, height: height - sh - pad))
@@ -1346,6 +1366,9 @@ final class Controller: NSObject, NSTextViewDelegate {
         content.addSubview(badge)
         let click = ClickView(frame: content.bounds)
         click.toolTip = "Type or click to ask about this capture"
+        click.setAccessibilityElement(true)
+        click.setAccessibilityRole(.button)
+        click.setAccessibilityLabel("Ask about this capture")
         click.onClick = { [weak self] in self?.expand() }
         content.addSubview(click)
 
@@ -1694,6 +1717,14 @@ final class Controller: NSObject, NSTextViewDelegate {
     // target, and choosing none leaves the target as it was. The dialog needs
     // ShotPrompt in front, so afterwards the front goes back to the app you
     // were in and the panel takes the keys again.
+    // "Add project folder…" from the gear or menu bar menu while a panel is
+    // open (not a reply panel, whose target is fixed). False when there is none.
+    func addFolderToOpenPanel() -> Bool {
+        guard field != nil, mirror == nil, chip != nil else { return false }
+        addFolder()
+        return true
+    }
+
     private func addFolder() {
         closePopup(refocus: false)
         let f = field
@@ -1954,7 +1985,7 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.status?.toolTip = out
                     self.status?.stringValue = message
                     self.status?.textColor = .systemRed
-                    self.offerOpenT3(t3Unreachable(output: out))
+                    self.offerOpenT3(t3Unreachable(output: out), output: out)
                     self.layoutStatus()
                     // Settle comes back with the reply's own buttons.
                     if let v = self.mirrorView { self.applyStatus(v) }
@@ -2012,6 +2043,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         mirrorGen += 1
         mirrorView = nil
         idleTimer?.invalidate()
+        let subtitle = replySubtitle(target, threads: threads, entries: entries)
         picked = .thread(id: m.threadID)
         target = picked!
         chip?.isHidden = true
@@ -2039,14 +2071,24 @@ final class Controller: NSObject, NSTextViewDelegate {
         close.autoresizingMask = [.minYMargin]
         close.toolTip = "Close"
         content.addSubview(close)
-        let label = NSTextField(wrappingLabelWithString: typed)
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .secondaryLabelColor
+        // The prompt as sent on one line, and under it where the reply comes from.
+        let label = NSTextField(labelWithString: "")
+        let oneLine = typed.replacingOccurrences(of: "\n", with: " ")
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingTail
+        let header = NSMutableAttributedString(string: oneLine + "\n", attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: para])
+        header.append(NSAttributedString(string: subtitle, attributes: [
+            .font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: para]))
+        label.attributedStringValue = header
         label.maximumNumberOfLines = 2
-        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = false
+        label.cell?.wraps = false
         label.cell?.truncatesLastVisibleLine = true
         label.isSelectable = false
-        label.toolTip = typed
+        label.toolTip = typed + "\n" + subtitle
         label.alignment = .left
         label.frame = NSRect(x: x, y: top - MirrorMetrics.thumbHeight - 2, width: close.frame.minX - 8 - x,
                              height: MirrorMetrics.thumbHeight + 2)
@@ -2488,13 +2530,30 @@ final class Controller: NSObject, NSTextViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in sender?.title = "Copy" }
     }
 
-    // After a failed send because T3 is down, a click on the status line opens T3.
-    private func offerOpenT3(_ on: Bool) {
+    // After a failed send, a click on the status line opens T3 when T3 is
+    // down, else copies the dispatcher's whole output. Nil clears it.
+    private var failureOutput: String?
+    private func offerOpenT3(_ on: Bool, output: String? = nil) {
         guard let s = status else { return }
         s.gestureRecognizers.forEach { s.removeGestureRecognizer($0) }
-        guard on, NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil else { return }
-        s.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(openT3App)))
-        s.toolTip = "Click to open T3.\n" + (s.toolTip ?? "")
+        failureOutput = output
+        guard output != nil else { return }
+        if on, NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil {
+            s.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(openT3App)))
+            s.toolTip = "Click to open T3.\n" + (s.toolTip ?? "")
+        } else {
+            s.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(copyFailure)))
+            s.toolTip = "Click to copy.\n" + (s.toolTip ?? "")
+        }
+        s.setAccessibilityRole(.button)
+    }
+
+    @objc private func copyFailure() {
+        guard let out = failureOutput else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(out, forType: .string)
+        status?.stringValue = "Details copied. \u{21A9} to retry"
+        refocus()
     }
 
     @objc private func openT3App() {
@@ -2747,6 +2806,9 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func addFolder() {
+        // With a panel open, the panel adds it: the panel stays open behind the
+        // dialog, and the new folder becomes its target.
+        if controller.addFolderToOpenPanel() { return }
         _ = chooseProjectFolders()
     }
 

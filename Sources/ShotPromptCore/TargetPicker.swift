@@ -352,6 +352,18 @@ public func targetHint(hasPicker: Bool, app: Target = .command, target: SendTarg
     return "↩ \(name) · ⇥ change"
 }
 
+// The line under the prompt in a reply panel's header: where the reply comes from.
+public func replySubtitle(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry]) -> String {
+    switch target {
+    case .thread(let id):
+        guard let t = threads.first(where: { $0.id == id }) else { return "in an open T3 thread" }
+        return "in \(cutTitle(t.title)) \u{00B7} \(t.project)"
+    case .newThread(let root):
+        let name = entries.first { $0.root == root }?.name ?? (root as NSString).lastPathComponent
+        return "new T3 thread in \(name)"
+    }
+}
+
 // How long "✓ Added to" shows before the panel closes.
 public let addedNoticeSeconds: TimeInterval = 2
 
@@ -376,8 +388,8 @@ public func t3Unreachable(output: String) -> Bool {
 // in the tooltip.
 public func sendFailureMessage(output: String) -> String {
     t3Unreachable(output: output)
-        ? "T3 isn\u{2019}t running. Open it, then \u{21A9} to retry"
-        : "Couldn\u{2019}t send. \u{21A9} to retry \u{00B7} hover for details"
+        ? "T3 isn\u{2019}t running. Click to open \u{00B7} \u{21A9} retry"
+        : "Couldn\u{2019}t send. \u{21A9} retry \u{00B7} click to copy error"
 }
 
 public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread]) -> SendOutcome {

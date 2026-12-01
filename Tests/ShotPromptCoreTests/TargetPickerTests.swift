@@ -374,10 +374,10 @@ final class TargetPickerTests: XCTestCase {
     func testSendOutcome() {
         let threads = [OpenThread(id: "1", title: "Fix the picker", project: "app")]
         XCTAssertEqual(sendOutcome(ok: false, output: "boom", target: .thread(id: "1"), threads: threads),
-                       .failure("Couldn\u{2019}t send. \u{21A9} to retry \u{00B7} hover for details"))
+                       .failure("Couldn\u{2019}t send. \u{21A9} retry \u{00B7} click to copy error"))
         XCTAssertEqual(sendOutcome(ok: false, output: "t3-dispatch: T3 is not running (connection refused)",
                                    target: .newThread(root: "/w/a"), threads: threads),
-                       .failure("T3 isn\u{2019}t running. Open it, then \u{21A9} to retry"))
+                       .failure("T3 isn\u{2019}t running. Click to open \u{00B7} \u{21A9} retry"))
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .newThread(root: "/w/a"), threads: threads), .close)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "1"), threads: threads),
                        .notice("✓ Added to Fix the picker"))
@@ -388,5 +388,14 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "9"), threads: threads),
                        .notice("✓ Added to thread"))
         XCTAssertEqual(addedNoticeSeconds, 2)
+    }
+
+    func testReplySubtitle() {
+        let threads = [OpenThread(id: "1", title: "Fix the picker", project: "app")]
+        let entries = pickerEntries(projects: [Project(title: "A", root: "/w/a")], defaultRoot: "/w/a")
+        XCTAssertEqual(replySubtitle(.thread(id: "1"), threads: threads, entries: entries), "in Fix the picker \u{00B7} app")
+        XCTAssertEqual(replySubtitle(.thread(id: "9"), threads: threads, entries: entries), "in an open T3 thread")
+        XCTAssertEqual(replySubtitle(.newThread(root: "/w/a"), threads: threads, entries: entries), "new T3 thread in A")
+        XCTAssertEqual(replySubtitle(.newThread(root: "/w/zz"), threads: threads, entries: entries), "new T3 thread in zz")
     }
 }
