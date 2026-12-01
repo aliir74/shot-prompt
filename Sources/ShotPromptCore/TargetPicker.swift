@@ -323,6 +323,15 @@ public struct TargetChip: Equatable {
     public let toolTip: String
 }
 
+// A thread's title on the chip, before its project.
+public let threadChipTitleChars = 22
+
+// The project read from the window arrives a moment after the panel opens.
+// Before you type it may set the target; after, the target you see stays.
+public func lateMatchKeepsTarget(hasText: Bool, picked: Bool) -> Bool {
+    hasText && !picked
+}
+
 public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry],
                        app: Target = .command) -> TargetChip {
     switch target {
@@ -330,7 +339,8 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
         guard let t = threads.first(where: { $0.id == id }) else {
             return TargetChip(label: "→ thread", toThread: true, toolTip: "Adds to an open thread (Tab to change)")
         }
-        return TargetChip(label: "→ \(cutTitle(t.title))", toThread: true,
+        // The project too, so the chip alone says where it goes.
+        return TargetChip(label: "→ \(cutTitle(t.title, to: threadChipTitleChars)) \u{00B7} \(t.project)", toThread: true,
                           toolTip: "Adds to: \(t.title) · \(t.project) (Tab to change)")
     case .newThread(let root):
         let entry = entries.first { $0.root == root }
@@ -348,7 +358,8 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
 public func targetHint(hasPicker: Bool, app: Target = .command, target: SendTarget? = nil) -> String {
     let name = app == .command ? "new thread" : app.title
     guard hasPicker else { return "↩ \(name) · esc dismiss" }
-    if case .thread = target { return "↩ add to thread · ⇥ change" }
+    // Short, so the blue chip has room for the thread and its project.
+    if case .thread = target { return "↩ add · ⇥ change" }
     return "↩ \(name) · ⇥ change"
 }
 
@@ -373,7 +384,7 @@ public enum SendOutcome: Equatable {
     // Added to an existing thread: show this, then close.
     case notice(String)
     // Show this in red and keep the panel.
-    case failure(String)
+    case failure(SendFailure)
 }
 
 // Whether a failed send's output says T3 is not running or not reachable.
@@ -383,18 +394,48 @@ public func t3Unreachable(output: String) -> Bool {
         .contains { o.contains($0) }
 }
 
-// The status line after a failed send: what went wrong in plain words, and
-// that Enter tries again (the prompt and captures stay). The raw output goes
-// in the tooltip.
-public func sendFailureMessage(output: String, t3Installed: Bool = true) -> String {
-    t3Unreachable(output: output) && t3Installed
-        ? "T3 isn\u{2019}t running. Click to open \u{00B7} \u{21A9} retry"
-        : "Couldn\u{2019}t send. \u{21A9} retry \u{00B7} click to copy error"
+// What the button next to a failed send's status does.
+public enum FailureAction: Equatable {
+    case openT3, openAccessibility, copyError
+
+    public var title: String {
+        switch self {
+        case .openT3: return "Open T3"
+        case .openAccessibility: return "Open Settings"
+        case .copyError: return "Copy error"
+        }
+    }
+}
+
+public struct SendFailure: Equatable {
+    // The status line, in red: what went wrong and that Enter tries again.
+    public let message: String
+    public let action: FailureAction
+}
+
+// This app's own failure sentences (deliver), already written for people.
+let ownFailures = ["is not installed", "cannot read the screenshot", "could not open a terminal"]
+public let accessibilityFailure = "allow ShotPrompt in Privacy & Security > Accessibility, then press Enter again"
+
+// A failed send in plain words, with the one action that helps. The raw
+// output goes in the tooltip and behind Copy error; the prompt and captures stay.
+public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure {
+    let retry = " \u{00B7} \u{21A9} retry"
+    if output == accessibilityFailure {
+        return SendFailure(message: "Allow ShotPrompt in Accessibility, then \u{21A9}", action: .openAccessibility)
+    }
+    if t3Unreachable(output: output) && t3Installed {
+        return SendFailure(message: "T3 isn\u{2019}t running" + retry, action: .openT3)
+    }
+    if ownFailures.contains(where: { output.hasSuffix($0) }), let first = output.first {
+        return SendFailure(message: first.uppercased() + output.dropFirst() + retry, action: .copyError)
+    }
+    return SendFailure(message: "Couldn\u{2019}t send" + retry, action: .copyError)
 }
 
 public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
                         t3Installed: Bool = true) -> SendOutcome {
-    guard ok else { return .failure(sendFailureMessage(output: output, t3Installed: t3Installed)) }
+    guard ok else { return .failure(sendFailure(output: output, t3Installed: t3Installed)) }
     guard case .thread(let id) = target else { return .close }
     let title = threads.first { $0.id == id }.map { cutTitle($0.title) } ?? "thread"
     return .notice("✓ Added to \(title)")

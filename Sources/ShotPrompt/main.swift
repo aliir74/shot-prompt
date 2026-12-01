@@ -1046,6 +1046,9 @@ final class Controller: NSObject, NSTextViewDelegate {
         layoutChips()
         detectedRoot = autoProject
             ? window.flatMap { matchProject($0, serverFolder: serverFolder, projects: projects) } : nil
+        // Once you are typing, a match that lands late does not move the target
+        // under you; it still leads the popup's project list.
+        if lateMatchKeepsTarget(hasText: hasText, picked: picked != nil) { picked = target }
         retarget()
     }
 
@@ -1100,14 +1103,14 @@ final class Controller: NSObject, NSTextViewDelegate {
             }
             title.append(NSAttributedString(string: chip.label, attributes: [.font: NSFont.systemFont(ofSize: 10)]))
             b.attributedTitle = title
-            b.setAccessibilityLabel("\(chip.kind.noun): \(chip.label). Remove")
+            b.setAccessibilityLabel("\(chip.noun): \(chip.label). Remove")
             b.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")
             b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 7, weight: .bold)
             b.imagePosition = .imageTrailing
             b.lineBreakMode = .byTruncatingTail
             b.refusesFirstResponder = true
             b.identifier = NSUserInterfaceItemIdentifier(chip.kinds.map(\.rawValue).joined(separator: "+"))
-            b.toolTip = "\(chip.kind.noun): \(chip.detail)\nSent with the prompt. Click (or Shift+Tab, then Delete) to leave it out."
+            b.toolTip = "\(chip.noun): \(chip.detail)\nSent with the prompt. Click (or Shift+Tab, then Delete) to leave it out."
             return b
         }
         for (i, url) in extraImages.enumerated() {
@@ -1180,6 +1183,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     private func focusChips() {
+        if let fb = failButton { panel?.makeFirstResponder(fb); return }
         guard let first = chipViews.first(where: { $0.isEnabled }) else { return }
         panel?.makeFirstResponder(first)
     }
@@ -1704,7 +1708,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func pick(_ choice: SendTarget) {
         picked = choice
         if let s = status, s.textColor == .systemRed {
-            offerOpenT3(false)
+            showFailureAction(nil)
             s.stringValue = targetHint(hasPicker: true, app: app ?? .command, target: choice)
             s.textColor = .secondaryLabelColor
             s.toolTip = nil
@@ -1782,15 +1786,29 @@ final class Controller: NSObject, NSTextViewDelegate {
     // first; a long message takes the room and the chip shrinks to its minimum.
     private func layoutStatus() {
         guard mirror == nil else { return }
-        guard let b = chip, let s = status, let cell = s.cell else { return }
+        guard let s = status, let cell = s.cell else { return }
+        guard let b = chip else {
+            // No target chip (a chat app or the clipboard): the hint, then the failure button.
+            let extra = failButton.map { $0.frame.width + 6 } ?? 0
+            let room = (s.superview?.bounds.width ?? 0) - 12 - s.frame.minX - extra
+            s.frame.size.width = max(min(cell.cellSize.width, room), 0)
+            if let fb = failButton {
+                fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2)
+            }
+            return
+        }
         // The cell's size includes the label's inner padding; the bare text
         // width is a few points short and would cut the hint off.
+        let extra = failButton.map { $0.frame.width + 6 } ?? 0
         let l = targetLayout(containerWidth: s.superview?.bounds.width ?? 0,
                              labelWidth: b.attributedTitle.size().width,
                              hintMinX: s.frame.minX,
-                             hintWidth: cell.cellSize.width)
+                             hintWidth: cell.cellSize.width + extra)
         b.frame = l.chipFrame
-        s.frame.size.width = l.hintWidth
+        s.frame.size.width = max(min(l.hintWidth - extra, cell.cellSize.width), 0)
+        if let fb = failButton {
+            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2)
+        }
     }
 
     private func armIdle(_ seconds: TimeInterval = idleSeconds) {
@@ -1943,7 +1961,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         f.isEditable = false
         chip?.isEnabled = false
         chipViews.forEach { $0.isEnabled = false }
-        offerOpenT3(false)
+        showFailureAction(nil)
         status?.stringValue = thread == nil ? "launching…" : "sending…"
         if mirror != nil { status?.textColor = .secondaryLabelColor }
         layoutStatus()
@@ -1965,7 +1983,7 @@ final class Controller: NSObject, NSTextViewDelegate {
                 if let m = mirrorStart(ok: ok, output: out, target: sentTo, mirrors: mirrors) {
                     var toThread = false
                     if case .thread = sentTo { toThread = true }
-                    self.startMirror(m, typed: typed, prompt: prompt, started: started, toThread: toThread)
+                    self.startMirror(m, typed: typed, prompt: prompt, started: started, toThread: toThread, sentTo: sentTo)
                     return
                 }
                 switch outcome {
@@ -1977,7 +1995,7 @@ final class Controller: NSObject, NSTextViewDelegate {
                     // A late poll of the reply must not write over the notice.
                     if self.mirror != nil { self.mirrorGen += 1 }
                     self.showNotice(text)
-                case .failure(let message):
+                case .failure(let failure):
                     self.followUpSending = false
                     self.statusNoted = self.mirror != nil
                     self.actedSinceNote = false
@@ -1985,9 +2003,9 @@ final class Controller: NSObject, NSTextViewDelegate {
                     self.chip?.isEnabled = true
                     self.chipViews.forEach { $0.isEnabled = true }
                     self.status?.toolTip = out
-                    self.status?.stringValue = message
+                    self.status?.stringValue = failure.message
                     self.status?.textColor = .systemRed
-                    self.offerOpenT3(t3Unreachable(output: out), output: out)
+                    self.showFailureAction(failure, output: out)
                     self.layoutStatus()
                     // Settle comes back with the reply's own buttons.
                     if let v = self.mirrorView { self.applyStatus(v) }
@@ -1999,7 +2017,8 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     // The send went to T3 and its reply shows here: the panel stays and
     // keeps the keys, and the prompt box takes a follow-up.
-    private func startMirror(_ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool) {
+    private func startMirror(_ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool,
+                             sentTo: SendTarget) {
         guard let p = panel, let f = field, let content = p.contentView else { return }
         if var m0 = mirror {
             // A follow-up: the turn on screen joins the earlier ones, and its
@@ -2045,7 +2064,8 @@ final class Controller: NSObject, NSTextViewDelegate {
         mirrorGen += 1
         mirrorView = nil
         idleTimer?.invalidate()
-        let subtitle = replySubtitle(target, threads: threads, entries: entries)
+        // Where this send went, not where the chip points now.
+        let subtitle = replySubtitle(sentTo, threads: threads, entries: entries)
         picked = .thread(id: m.threadID)
         target = picked!
         chip?.isHidden = true
@@ -2337,7 +2357,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         if !statusHeld(sending: followUpSending || settling, noted: statusNoted, actedSinceNote: actedSinceNote) {
             s.stringValue = view.status
             s.toolTip = nil
-            offerOpenT3(false)
+            showFailureAction(nil)
             switch chrome.tone {
             case .attention: s.textColor = .systemOrange
             case .error: s.textColor = .systemRed
@@ -2533,39 +2553,65 @@ final class Controller: NSObject, NSTextViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in sender?.title = "Copy" }
     }
 
-    // After a failed send, a click on the status line opens T3 when T3 is
-    // down, else copies the dispatcher's whole output. Nil clears it.
+    // After a failed send, a link button right after the status names the
+    // one action that helps (Open T3, Open Settings, Copy error). Shift+Tab
+    // reaches it from the prompt. Nil hides it.
     private var failureOutput: String?
-    private func offerOpenT3(_ on: Bool, output: String? = nil) {
-        guard let s = status else { return }
-        s.gestureRecognizers.forEach { s.removeGestureRecognizer($0) }
+    private var failureAction: FailureAction?
+    private var failButton: ChipButton?
+    private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
         failureOutput = output
-        guard output != nil else { return }
-        if on, NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil {
-            s.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(openT3App)))
-            s.toolTip = "Click to open T3.\n" + (s.toolTip ?? "")
-        } else {
-            s.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(copyFailure)))
-            s.toolTip = "Click to copy.\n" + (s.toolTip ?? "")
+        failureAction = failure?.action
+        guard let failure, mirror == nil, let s = status, let content = s.superview else {
+            failButton?.removeFromSuperview()
+            failButton = nil
+            layoutStatus()
+            return
         }
-        s.setAccessibilityRole(.button)
+        let b = failButton ?? ChipButton(title: "", target: self, action: #selector(runFailureAction))
+        b.isBordered = false
+        b.refusesFirstResponder = false
+        b.focusRingType = .exterior
+        b.attributedTitle = NSAttributedString(string: failure.action.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.linkColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue])
+        b.sizeToFit()
+        b.toolTip = output
+        b.onKey = { [weak self] key, _ in
+            switch key {
+            case .remove: self?.runFailureAction()
+            case .next: if let first = self?.chipViews.first { self?.panel?.makeFirstResponder(first) }
+            default: self?.refocus()
+            }
+        }
+        if b.superview == nil { content.addSubview(b) }
+        failButton = b
+        layoutStatus()
     }
 
-    @objc private func copyFailure() {
-        guard let out = failureOutput else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(out, forType: .string)
-        status?.stringValue = "Details copied. \u{21A9} to retry"
-        refocus()
-    }
-
-    @objc private func openT3App() {
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) else { return }
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = false
-        NSWorkspace.shared.openApplication(at: app, configuration: config)
-        status?.stringValue = "Opening T3\u{2026} \u{21A9} to retry"
+    @objc private func runFailureAction() {
+        switch failureAction {
+        case .openT3?:
+            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) else { return }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            NSWorkspace.shared.openApplication(at: app, configuration: config)
+            status?.stringValue = "Opening T3\u{2026} \u{00B7} \u{21A9} retry"
+        case .openAccessibility?:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+            status?.stringValue = "Allow ShotPrompt, then \u{21A9}"
+        case .copyError?:
+            guard let out = failureOutput else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(out, forType: .string)
+            status?.stringValue = "Error copied \u{00B7} \u{21A9} retry"
+        case nil:
+            return
+        }
         status?.textColor = .secondaryLabelColor
+        showFailureAction(nil)
         refocus()
     }
 
@@ -2626,7 +2672,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             // Without Accessibility the keys cannot reach the app: say so and keep what you typed.
             let ask = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             guard AXIsProcessTrustedWithOptions(ask) else {
-                return (false, "allow ShotPrompt in Privacy & Security > Accessibility, then press Enter again")
+                return (false, accessibilityFailure)
             }
         case .claudeCode, .codex, .cursorAgent:
             break

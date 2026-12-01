@@ -288,14 +288,25 @@ public struct ContextChip: Equatable {
     }
 
     public var kinds: [ContextKind] { [kind] + (also.map { [$0] } ?? []) }
+
+    // What it is, for its tooltip and VoiceOver: "File", or "File and window title".
+    public var noun: String { also == nil ? kind.noun : "\(kind.noun) and window title" }
 }
 
-// Whether a window title says nothing beyond this label ("draft.txt" for the
-// file draft.txt, or "draft.txt — Edited").
+// Whether a window title says nothing beyond this label: the same text, or
+// it plus a document state macOS adds ("draft.txt — Edited"). Any other
+// suffix ("Notes — Private draft") is more text that goes out, so it keeps
+// a chip of its own.
+public let windowTitleStates: Set<String> = ["edited", "locked", "modified", "unsaved", "saved", "read-only"]
+
 func titleRepeats(_ title: String, _ label: String) -> Bool {
     let t = title.trimmingCharacters(in: .whitespaces).lowercased(), l = label.lowercased()
     guard !l.isEmpty else { return false }
-    return t == l || t.hasPrefix(l + " \u{2014} ") || t.hasPrefix(l + " - ")
+    if t == l { return true }
+    for dash in [" \u{2014} ", " - ", " \u{2013} "] where t.hasPrefix(l + dash) {
+        return windowTitleStates.contains(String(t.dropFirst(l.count + dash.count)))
+    }
+    return false
 }
 
 // The element chip's label in plain words: the element itself, without the

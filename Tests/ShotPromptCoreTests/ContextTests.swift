@@ -185,6 +185,12 @@ final class ContextTests: XCTestCase {
         XCTAssertEqual(contextChips(CaptureContext(windowTitle: "github.com", url: "https://github.com/a")).map(\.kinds),
                        [[.url, .title]])
         XCTAssertEqual(contextChips(CaptureContext(appName: "Notes", windowTitle: "Notes")).map(\.kinds), [[.app, .title]])
+        // Only a document state folds; any other suffix is more text and keeps its chip.
+        XCTAssertEqual(contextChips(CaptureContext(appName: "Notes", windowTitle: "Notes \u{2014} Private draft")).map(\.kinds),
+                       [[.app], [.title]])
+        XCTAssertEqual(contextChips(CaptureContext(windowTitle: "a.txt - Locked", file: "/p/a.txt")).map(\.kinds), [[.file, .title]])
+        XCTAssertEqual(contextChips(c)[1].noun, "File and window title")
+        XCTAssertEqual(contextChips(c)[0].noun, "App")
         // A title with more to say keeps its chip.
         XCTAssertEqual(contextChips(CaptureContext(windowTitle: "Checkout bug", file: "/p/draft.txt")).map(\.kinds),
                        [[.title], [.file]])

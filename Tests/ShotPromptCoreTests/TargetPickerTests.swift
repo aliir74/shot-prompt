@@ -344,7 +344,7 @@ final class TargetPickerTests: XCTestCase {
         let entries = pickerEntries(projects: [Project(title: "A", root: "/w/a"), Project(title: "B", root: "/w/b")],
                                     defaultRoot: "/w/a")
         XCTAssertEqual(targetChip(.thread(id: "1"), threads: threads, entries: entries),
-                       TargetChip(label: "→ Fix the picker", toThread: true,
+                       TargetChip(label: "→ Fix the picker \u{00B7} app", toThread: true,
                                   toolTip: "Adds to: Fix the picker · app (Tab to change)"))
         XCTAssertEqual(targetChip(.thread(id: "9"), threads: threads, entries: entries).label, "→ thread")
         XCTAssertTrue(targetChip(.thread(id: "9"), threads: threads, entries: entries).toThread)
@@ -358,13 +358,13 @@ final class TargetPickerTests: XCTestCase {
                        "Starts Codex in /w/a (Tab to change)")
         let long = String(repeating: "y", count: threadTitleChars + 5)
         XCTAssertEqual(targetChip(.thread(id: "2"), threads: [OpenThread(id: "2", title: long, project: "app")],
-                                  entries: entries).label, "→ " + cutTitle(long))
+                                  entries: entries).label, "→ " + cutTitle(long, to: threadChipTitleChars) + " \u{00B7} app")
     }
 
     func testTargetHint() {
         XCTAssertEqual(targetHint(hasPicker: true), "↩ new thread · ⇥ change")
         XCTAssertEqual(targetHint(hasPicker: true, target: .newThread(root: "/w/a")), "↩ new thread · ⇥ change")
-        XCTAssertEqual(targetHint(hasPicker: true, target: .thread(id: "1")), "↩ add to thread · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true, target: .thread(id: "1")), "↩ add · ⇥ change")
         XCTAssertEqual(targetHint(hasPicker: false), "↩ new thread · esc dismiss")
         XCTAssertEqual(targetHint(hasPicker: true, app: .codex), "↩ Codex · ⇥ change")
         XCTAssertEqual(targetHint(hasPicker: false, app: .claudeApp), "↩ Claude app · esc dismiss")
@@ -374,10 +374,10 @@ final class TargetPickerTests: XCTestCase {
     func testSendOutcome() {
         let threads = [OpenThread(id: "1", title: "Fix the picker", project: "app")]
         XCTAssertEqual(sendOutcome(ok: false, output: "boom", target: .thread(id: "1"), threads: threads),
-                       .failure("Couldn\u{2019}t send. \u{21A9} retry \u{00B7} click to copy error"))
+                       .failure(SendFailure(message: "Couldn\u{2019}t send \u{00B7} \u{21A9} retry", action: .copyError)))
         XCTAssertEqual(sendOutcome(ok: false, output: "t3-dispatch: T3 is not running (connection refused)",
                                    target: .newThread(root: "/w/a"), threads: threads),
-                       .failure("T3 isn\u{2019}t running. Click to open \u{00B7} \u{21A9} retry"))
+                       .failure(SendFailure(message: "T3 isn\u{2019}t running \u{00B7} \u{21A9} retry", action: .openT3)))
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .newThread(root: "/w/a"), threads: threads), .close)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "1"), threads: threads),
                        .notice("✓ Added to Fix the picker"))
@@ -390,9 +390,22 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(addedNoticeSeconds, 2)
     }
 
-    func testFailureWithoutT3Installed() {
-        XCTAssertEqual(sendFailureMessage(output: "T3 is not running", t3Installed: false),
-                       "Couldn\u{2019}t send. \u{21A9} retry \u{00B7} click to copy error")
+    func testSendFailure() {
+        XCTAssertEqual(sendFailure(output: "T3 is not running", t3Installed: false),
+                       SendFailure(message: "Couldn\u{2019}t send \u{00B7} \u{21A9} retry", action: .copyError))
+        XCTAssertEqual(sendFailure(output: accessibilityFailure),
+                       SendFailure(message: "Allow ShotPrompt in Accessibility, then \u{21A9}", action: .openAccessibility))
+        XCTAssertEqual(sendFailure(output: "Codex is not installed"),
+                       SendFailure(message: "Codex is not installed \u{00B7} \u{21A9} retry", action: .copyError))
+        XCTAssertEqual(sendFailure(output: "could not open a terminal").message,
+                       "Could not open a terminal \u{00B7} \u{21A9} retry")
+        XCTAssertEqual(FailureAction.openT3.title, "Open T3")
+    }
+
+    func testLateMatchKeepsTarget() {
+        XCTAssertTrue(lateMatchKeepsTarget(hasText: true, picked: false))
+        XCTAssertFalse(lateMatchKeepsTarget(hasText: false, picked: false))
+        XCTAssertFalse(lateMatchKeepsTarget(hasText: true, picked: true))
     }
 
     func testReplySubtitle() {
