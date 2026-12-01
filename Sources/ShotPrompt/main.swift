@@ -1291,6 +1291,15 @@ final class Controller: NSObject, NSTextViewDelegate {
     }
 
     // A key press (Shift+Enter, Cmd+V), posted to T3 itself so it cannot land in another app.
+    // Posts a key the icon took to the app in front. Needs Accessibility;
+    // without it the shortcut only removes the icon, as before.
+    private static func forward(_ event: NSEvent) {
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        let flags = event.cgEvent?.flags ?? []
+        key(Int(event.keyCode), flags: flags, to: app)
+    }
+
     private static func key(_ code: Int, flags: CGEventFlags, to app: NSRunningApplication) {
         let source = CGEventSource(stateID: .combinedSessionState)
         for down in [true, false] {
@@ -1375,7 +1384,11 @@ final class Controller: NSObject, NSTextViewDelegate {
             case .pass:
                 return event
             case .dismiss:
+                let onIcon = w === self.icon
                 self.dismiss()
+                // A Cmd or Ctrl shortcut on the icon was meant for the app in
+                // front (Cmd+V after Shottr copied the capture): pass it on.
+                if onIcon, event.keyCode != 53 { Self.forward(event) }
                 return nil
             case .expandAndType:
                 self.expand()
