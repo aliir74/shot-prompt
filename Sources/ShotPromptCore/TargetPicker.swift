@@ -52,7 +52,7 @@ func editDistance(_ a: [Character], _ b: [Character]) -> Int {
 // Whether `term` is `word`'s first letter followed by more of its letters in order: "rvw" in "review".
 func isWordSubsequence(_ term: [Character], of word: [Character]) -> Bool {
     guard let first = term.first, word.first == first else { return false }
-    var rest = term.dropFirst()[...]
+    var rest = term.dropFirst()
     for c in word.dropFirst() where c == rest.first { rest = rest.dropFirst() }
     return rest.isEmpty
 }

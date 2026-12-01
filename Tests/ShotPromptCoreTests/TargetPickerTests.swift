@@ -60,6 +60,13 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertFalse(matchesQuery("fxi", fields: ["Fix the bug"]), "a typo needs 4 letters")
     }
 
+    func testEditDistance() {
+        XCTAssertEqual(editDistance([], Array("abc")), 3)
+        XCTAssertEqual(editDistance(Array("ab"), []), 2)
+        XCTAssertEqual(editDistance(Array("urgnet"), Array("urgent")), 1, "a swap is one edit")
+        XCTAssertEqual(editDistance(Array("kitten"), Array("sitting")), 3)
+    }
+
     func testFuzzyRanking() {
         let items = ["Fix urgent bug", "Agent docs", "Urgent review", "Ux regression note"]
         XCTAssertEqual(rankedMatches(items, query: "urg") { [$0] }, ["Fix urgent bug", "Urgent review"])
