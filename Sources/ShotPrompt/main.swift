@@ -1137,7 +1137,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             b.refusesFirstResponder = true
             b.tag = i
             b.toolTip = "Capture \(n), sent with the prompt. Click to see it (and remove it)."
-            b.setAccessibilityLabel("Capture \(n). Show")
+            b.setAccessibilityLabel("Capture \(n). Space to show, Delete to remove")
             b.image = NSImage(systemSymbolName: "eye", accessibilityDescription: "Show")
             chipViews.append(b)
         }
@@ -1871,7 +1871,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let room = (s.superview?.bounds.width ?? 0) - 12 - s.frame.minX - extra
             s.frame.size.width = max(min(cell.cellSize.width, room), 0)
             if let fb = failButton {
-                fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2)
+                fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
             }
             return
         }
@@ -1885,7 +1885,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         b.frame = l.chipFrame
         s.frame.size.width = max(min(l.hintWidth - extra, cell.cellSize.width), 0)
         if let fb = failButton {
-            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2)
+            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
         }
     }
 
@@ -2651,8 +2651,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         b.refusesFirstResponder = false
         b.focusRingType = .exterior
         b.attributedTitle = NSAttributedString(string: failure.action.title, attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.linkColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue])
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.linkColor])
         b.sizeToFit()
         b.toolTip = output
         b.onKey = { [weak self] key, _ in
