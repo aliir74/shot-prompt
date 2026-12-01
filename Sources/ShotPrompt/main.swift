@@ -187,6 +187,25 @@ class FirstMouseButton: NSButton {
 }
 
 // A copy button on a code block or quote: it carries the text it copies.
+// A context chip. A click removes it, as before; with Shift+Tab from the
+// prompt it also takes the keyboard, so chips can be removed without a mouse.
+final class ChipButton: FirstMouseButton {
+    var onKey: ((ChipKey, NSEvent) -> Void)?
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { isEnabled }
+    override func keyDown(with event: NSEvent) {
+        guard let onKey, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        onKey(chipKey(keyCode: event.keyCode), event)
+    }
+    // A click removes the chip; it must not leave the keys on a chip about to go.
+    override func becomeFirstResponder() -> Bool {
+        NSApp.currentEvent?.type == .leftMouseDown ? false : super.becomeFirstResponder()
+    }
+}
+
 final class CopyButton: FirstMouseButton {
     var text = ""
 }
@@ -693,7 +712,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private var serverFolder: String?
     private var context = CaptureContext()
     private var autoProject = false
-    private var chipViews: [NSButton] = []
+    private var chipViews: [ChipButton] = []
     private var chipsHeight: CGFloat = 0
     // The height the panel is animating to. Its frame mid-animation is not
     // the target, and two fits in a row (the chips clearing, then coming
@@ -1045,7 +1064,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         guard let content = panel?.contentView, scroll != nil else { return }
         chipViews.forEach { $0.removeFromSuperview() }
         chipViews = contextChips(context).map { chip in
-            let b = FirstMouseButton(title: "", target: self, action: #selector(removeChip(_:)))
+            let b = ChipButton(title: "", target: self, action: #selector(removeChip(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
@@ -1068,7 +1087,7 @@ final class Controller: NSObject, NSTextViewDelegate {
             b.lineBreakMode = .byTruncatingTail
             b.refusesFirstResponder = true
             b.identifier = NSUserInterfaceItemIdentifier(chip.kinds.map(\.rawValue).joined(separator: "+"))
-            b.toolTip = "\(chip.kind.noun): \(chip.detail)\nSent with the prompt. Click to leave it out."
+            b.toolTip = "\(chip.kind.noun): \(chip.detail)\nSent with the prompt. Click (or Shift+Tab, then Delete) to leave it out."
             return b
         }
         for (i, url) in extraImages.enumerated() {
@@ -1077,7 +1096,7 @@ final class Controller: NSObject, NSTextViewDelegate {
                 return true
             }
             let n = captureNumber(index: i, hasFirst: mirror == nil)
-            let b = FirstMouseButton(title: "", target: self, action: #selector(removeImage(_:)))
+            let b = ChipButton(title: "", target: self, action: #selector(removeImage(_:)))
             b.bezelStyle = .inline
             b.controlSize = .small
             b.font = .systemFont(ofSize: 10)
@@ -1097,6 +1116,14 @@ final class Controller: NSObject, NSTextViewDelegate {
             b.toolTip = "Capture \(n), sent with the prompt. Click to remove it."
             chipViews.append(b)
         }
+        for b in chipViews {
+            b.refusesFirstResponder = false
+            b.focusRingType = .exterior
+            b.onKey = { [weak self, weak b] key, event in
+                guard let self, let b else { return }
+                self.chipKeyed(b, key, event)
+            }
+        }
         let layout = chipLayout(widths: chipViews.map { $0.fittingSize.width },
                                 x: PanelMetrics.inputX(mirroring: mirror != nil), maxX: PanelMetrics.width - 12)
         for (b, f) in zip(chipViews, layout.frames) {
@@ -1110,20 +1137,56 @@ final class Controller: NSObject, NSTextViewDelegate {
 
     @objc private func removeImage(_ sender: NSButton) {
         guard extraImages.indices.contains(sender.tag) else { return }
+        let focused = focusedChipIndex(sender)
         extraImages.remove(at: sender.tag)
         layoutChips()
         releaseNote()
-        refocus()
+        refocusAfterRemoving(focused)
+    }
+
+    // The chip's place when it had the keys (a keyboard removal), else nil.
+    private func focusedChipIndex(_ sender: NSButton) -> Int? {
+        guard panel?.firstResponder === sender else { return nil }
+        return chipViews.firstIndex { $0 === sender }
+    }
+
+    // After a keyboard removal the next chip takes the keys; else the prompt.
+    private func refocusAfterRemoving(_ index: Int?) {
+        if let i = index, !chipViews.isEmpty {
+            panel?.makeFirstResponder(chipViews[min(i, chipViews.count - 1)])
+        } else {
+            refocus()
+        }
+    }
+
+    private func focusChips() {
+        guard let first = chipViews.first(where: { $0.isEnabled }) else { return }
+        panel?.makeFirstResponder(first)
+    }
+
+    private func chipKeyed(_ b: ChipButton, _ key: ChipKey, _ event: NSEvent) {
+        guard let i = chipViews.firstIndex(where: { $0 === b }) else { return }
+        if mirror == nil { armIdle() }
+        switch key {
+        case .remove: b.performClick(nil)
+        case .previous: panel?.makeFirstResponder(chipViews[max(i - 1, 0)])
+        case .next: panel?.makeFirstResponder(chipViews[min(i + 1, chipViews.count - 1)])
+        case .back: refocus()
+        case .backAndType:
+            refocus()
+            field?.keyDown(with: event)
+        }
     }
 
     @objc private func removeChip(_ sender: NSButton) {
         guard let raw = sender.identifier?.rawValue else { return }
+        let focused = focusedChipIndex(sender)
         for kind in raw.split(separator: "+").compactMap({ ContextKind(rawValue: String($0)) }) {
             removedKinds.insert(kind)
             context = context.removing(kind)
         }
         layoutChips()
-        refocus()
+        refocusAfterRemoving(focused)
     }
 
     // The settings menu from the gear in the panel: the same menu as the menu
@@ -1808,6 +1871,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         case .send: send(shift: NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false)
         case .dismiss: dismiss()
         case .openPicker: togglePopup()
+        case .focusChips: focusChips()
         case .none: return false
         }
         return true

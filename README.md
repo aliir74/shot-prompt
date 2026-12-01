@@ -53,7 +53,7 @@ Pick where Enter sends in the menu bar menu (the viewfinder icon), under **Send 
 
 ## Context and privacy
 
-When a capture comes in, ShotPrompt reads the window it was taken in. The panel shows what it read as chips under the prompt, each with a symbol for its kind (hover for the full value); click a chip to leave that item out. A window title that only repeats the file, page or app name shares that chip, and removing it leaves out both. If a send fails, the status line says why and Enter tries again; when T3 is not running, a click on it opens T3. On Enter, what is left goes after your prompt:
+When a capture comes in, ShotPrompt reads the window it was taken in. The panel shows what it read as chips under the prompt, each with a symbol for its kind (hover for the full value); click a chip to leave that item out. From the keyboard, Shift+Tab moves from the prompt to the chips; the arrow keys move between them, Delete or Space removes one, and Tab, Return or typing goes back to the prompt. A window title that only repeats the file, page or app name shares that chip, and removing it leaves out both. If a send fails, the status line says why and Enter tries again; when T3 is not running, a click on it opens T3. On Enter, what is left goes after your prompt:
 
 ```
 why is this failing?

@@ -174,16 +174,35 @@ public func appToReturnTo(frontmostPID: Int32?, ownPID: Int32) -> Int32? {
 }
 
 public enum TextCommand: Equatable {
-    case send, dismiss, openPicker, none
+    case send, dismiss, openPicker, focusChips, none
 }
 
-// Enter sends, Esc closes, Tab opens the target popup when there is one.
+// What a key does on a focused context chip: Delete, Forward Delete or Space
+// removes it, the arrows move along the chips, and Tab, Shift+Tab or Return
+// go back to the prompt. Other keys go back too and type there.
+public enum ChipKey: Equatable {
+    case remove, previous, next, back, backAndType
+}
+
+public func chipKey(keyCode: UInt16) -> ChipKey {
+    switch keyCode {
+    case 51, 117, 49: return .remove
+    case 123, 126: return .previous
+    case 124, 125: return .next
+    case 48, 36, 76: return .back
+    default: return .backAndType
+    }
+}
+
+// Enter sends, Esc closes, Tab opens the target popup when there is one,
+// Shift+Tab moves to the context chips so they can be removed from the keyboard.
 // While a reply shows, the target is fixed to its thread, so Tab does nothing.
 public func textCommand(_ selector: String, hasPicker: Bool, mirroring: Bool = false) -> TextCommand {
     switch selector {
     case "insertNewline:": return .send
     case "cancelOperation:": return .dismiss
     case "insertTab:": return hasPicker && !mirroring ? .openPicker : .none
+    case "insertBacktab:": return .focusChips
     default: return .none
     }
 }
