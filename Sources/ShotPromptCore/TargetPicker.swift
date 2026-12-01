@@ -26,11 +26,81 @@ public func threadDetail(_ thread: OpenThread, now: Date) -> String {
     return "\(thread.project) · \(relativeTime(from: d, now: now))"
 }
 
-// Every typed word must appear somewhere in the fields, in any order and in
-// any field, ignoring case. An empty query matches everything.
+// Lower case with accents dropped, so "Annelie’s" and "annelie" compare equal.
+func normalized(_ text: String) -> String {
+    text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+}
+
+// Edits (insert, delete, change, swap two neighbours) between two short strings.
+func editDistance(_ a: [Character], _ b: [Character]) -> Int {
+    if a.isEmpty || b.isEmpty { return max(a.count, b.count) }
+    var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
+    for i in 0...a.count { d[i][0] = i }
+    for j in 0...b.count { d[0][j] = j }
+    for i in 1...a.count {
+        for j in 1...b.count {
+            let cost = a[i - 1] == b[j - 1] ? 0 : 1
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+            }
+        }
+    }
+    return d[a.count][b.count]
+}
+
+// Whether `term` is `word`'s first letter followed by more of its letters in order: "rvw" in "review".
+func isWordSubsequence(_ term: [Character], of word: [Character]) -> Bool {
+    guard let first = term.first, word.first == first else { return false }
+    var rest = term.dropFirst()
+    for c in word.dropFirst() where c == rest.first { rest = rest.dropFirst() }
+    return rest.isEmpty
+}
+
+// How well one typed word matches, best first: the start of a word (100),
+// anywhere (70), one typo in a word's start (40, for 4+ letters), a word's
+// letters in order or the first letters of words in a row (30). nil: no match.
+func termScore(_ term: String, text: String, words: [[Character]]) -> Int? {
+    let t = Array(term)
+    if words.contains(where: { $0.starts(with: t) }) { return 100 }
+    if text.contains(term) { return 70 }
+    if t.count >= 4, words.contains(where: { w in
+        (t.count - 1...t.count + 1).contains { n in n <= w.count && editDistance(t, Array(w.prefix(n))) <= 1 }
+    }) { return 40 }
+    if t.count >= 2 {
+        if words.contains(where: { isWordSubsequence(t, of: $0) }) { return 30 }
+        let initials = words.compactMap(\.first)
+        if initials.count >= t.count, (0...initials.count - t.count).contains(where: {
+            Array(initials[$0..<$0 + t.count]) == t
+        }) { return 30 }
+    }
+    return nil
+}
+
+// How well the query matches the fields, higher is better, or nil when a typed
+// word matches nothing. Words match in any order and in any field, ignoring
+// case and accents. An empty query matches everything with 0.
+public func fuzzyScore(_ query: String, fields: [String]) -> Int? {
+    let text = normalized(fields.joined(separator: "\n"))
+    let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(Array.init)
+    var total = 0
+    for term in normalized(query).split(whereSeparator: \.isWhitespace) {
+        guard let s = termScore(String(term), text: text, words: words) else { return nil }
+        total += s
+    }
+    return total
+}
+
 public func matchesQuery(_ query: String, fields: [String]) -> Bool {
-    let text = fields.joined(separator: "\n").lowercased()
-    return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { text.contains($0) }
+    fuzzyScore(query, fields: fields) != nil
+}
+
+// The items that match the query, best match first; equal scores keep their order.
+public func rankedMatches<T>(_ items: [T], query: String, fields: (T) -> [String]) -> [T] {
+    items.enumerated()
+        .compactMap { i, item in fuzzyScore(query, fields: fields(item)).map { (i, $0, item) } }
+        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+        .map(\.2)
 }
 
 // A row you can pick in the target popup.
@@ -80,13 +150,16 @@ public func popupPlaceholder(app: Target) -> String {
 public let maxPopupProjects = 5
 
 // The popup: open threads first, then projects for a new thread, then the
-// row that adds a folder. Before you type, the projects are the detected one,
-// the default, the current target's and then the rest, cut to
-// maxPopupProjects; typing searches all projects in that same order. A
-// section with no rows has no header.
+// row that adds a folder. Before you type, the threads are the maxThreads
+// most recent and the projects are the detected one, the default, the current
+// target's and then the rest, cut to maxPopupProjects. Typing searches all
+// threads and projects fuzzily, best match first, then in that same order; it
+// shows at most maxThreads threads. A section with no rows has no header.
 public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoot: String?,
                       current: SendTarget, query: String, now: Date, app: Target = .command) -> [PopupRow] {
-    let threadRows = threads.filter { matchesQuery(query, fields: [$0.title, $0.project]) }.map {
+    let blank = query.allSatisfy(\.isWhitespace)
+    let shownThreads = blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] }
+    let threadRows = shownThreads.prefix(maxThreads).map {
         PopupRow.item(PopupItem(target: .thread(id: $0.id), title: $0.title, detail: threadDetail($0, now: now),
                                 toolTip: "\($0.title) · \($0.project)"))
     }
@@ -97,12 +170,10 @@ public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoo
     }
     var seen = Set<String>()
     var ordered = (first + entries).filter { seen.insert($0.root).inserted }
-    if query.allSatisfy(\.isWhitespace) {
+    if blank {
         ordered = Array(ordered.prefix(maxPopupProjects))
     } else {
-        ordered = ordered.filter {
-            matchesQuery(query, fields: [$0.name, ($0.root as NSString).lastPathComponent])
-        }
+        ordered = rankedMatches(ordered, query: query) { [$0.name, ($0.root as NSString).lastPathComponent] }
     }
     let projectRows = ordered.map {
         PopupRow.item(PopupItem(target: .newThread(root: $0.root), title: $0.name, detail: "", toolTip: $0.toolTip))

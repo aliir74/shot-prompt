@@ -45,6 +45,47 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertFalse(matchesQuery("shot zzz", fields: fields))
     }
 
+    func testFuzzyMatch() {
+        let fields = ["Urgent: Review and challenge Reza’s proposal", "Vault26"]
+        XCTAssertTrue(matchesQuery("urgnet", fields: fields), "two letters swapped")
+        XCTAssertTrue(matchesQuery("urgen", fields: fields), "a word's start")
+        XCTAssertTrue(matchesQuery("chalenge", fields: fields), "a letter missing")
+        XCTAssertTrue(matchesQuery("rvw", fields: fields), "a word's letters in order")
+        XCTAssertTrue(matchesQuery("rac", fields: fields), "first letters of words in a row")
+        XCTAssertTrue(matchesQuery("rezas", fields: fields), "punctuation inside a word is skipped")
+        XCTAssertTrue(matchesQuery("RÉZA", fields: fields), "accents and case are ignored")
+        XCTAssertFalse(matchesQuery("vw", fields: fields), "letters in order must start at a word's start")
+        XCTAssertFalse(matchesQuery("urxyzt", fields: fields), "two typos is too many")
+        XCTAssertFalse(matchesQuery("ugt", fields: ["Fix the bug"]), "letters spread across words do not match")
+        XCTAssertFalse(matchesQuery("fxi", fields: ["Fix the bug"]), "a typo needs 4 letters")
+    }
+
+    func testEditDistance() {
+        XCTAssertEqual(editDistance([], Array("abc")), 3)
+        XCTAssertEqual(editDistance(Array("ab"), []), 2)
+        XCTAssertEqual(editDistance(Array("urgnet"), Array("urgent")), 1, "a swap is one edit")
+        XCTAssertEqual(editDistance(Array("kitten"), Array("sitting")), 3)
+    }
+
+    func testFuzzyRanking() {
+        let items = ["Fix urgent bug", "Agent docs", "Urgent review", "Ux regression note"]
+        XCTAssertEqual(rankedMatches(items, query: "urg") { [$0] }, ["Fix urgent bug", "Urgent review"])
+        XCTAssertEqual(rankedMatches(["Preview page", "Old review", "Review docs"], query: "review") { [$0] },
+                       ["Old review", "Review docs", "Preview page"],
+                       "a word's start beats inside a word; ties keep their order")
+        XCTAssertEqual(rankedMatches(items, query: "urgnet") { [$0] }, ["Fix urgent bug", "Urgent review"])
+        XCTAssertEqual(rankedMatches(items, query: "") { [$0] }, items)
+    }
+
+    func testPopupSearchesBeyondTheShownThreads() {
+        let many = (1...15).map { OpenThread(id: "\($0)", title: "Thread \($0)", project: "app") }
+            + [OpenThread(id: "old", title: "Urgent: Review the proposal", project: "Vault26")]
+        XCTAssertEqual(rows(threads: many).filter { if case .item(let i) = $0, case .thread = i.target { true } else { false } }.count,
+                       maxThreads, "before typing, only the most recent")
+        XCTAssertEqual(rows(threads: many, query: "urgnet").prefix(2),
+                       [.header("Add to an open thread"), threadItem(many.last!)])
+    }
+
     // 8 projects; the default folder is gamma's, so it comes first.
     let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
     var entries: [PickerEntry] {
