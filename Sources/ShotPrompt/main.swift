@@ -1704,6 +1704,7 @@ final class Controller: NSObject, NSTextViewDelegate {
     private func pick(_ choice: SendTarget) {
         picked = choice
         if let s = status, s.textColor == .systemRed {
+            offerOpenT3(false)
             s.stringValue = targetHint(hasPicker: true, app: app ?? .command, target: choice)
             s.textColor = .secondaryLabelColor
             s.toolTip = nil
@@ -2336,6 +2337,7 @@ final class Controller: NSObject, NSTextViewDelegate {
         if !statusHeld(sending: followUpSending || settling, noted: statusNoted, actedSinceNote: actedSinceNote) {
             s.stringValue = view.status
             s.toolTip = nil
+            offerOpenT3(false)
             switch chrome.tone {
             case .attention: s.textColor = .systemOrange
             case .error: s.textColor = .systemRed
