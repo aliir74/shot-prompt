@@ -517,13 +517,13 @@ func keycap(_ glyph: String, beside font: NSFont) -> NSAttributedString {
     let size = NSSize(width: max(16, width + 8), height: 14)
     let image = NSImage(size: size, flipped: false) { r in
         let box = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 4, yRadius: 4)
-        NSColor.labelColor.withAlphaComponent(0.08).setFill()
+        NSColor.labelColor.withAlphaComponent(0.1).setFill()
         box.fill()
-        NSColor.labelColor.withAlphaComponent(0.2).setStroke()
+        NSColor.labelColor.withAlphaComponent(0.28).setStroke()
         box.lineWidth = 0.5
         box.stroke()
         let text = NSAttributedString(string: glyph, attributes: [
-            .font: glyphFont, .foregroundColor: NSColor.secondaryLabelColor])
+            .font: glyphFont, .foregroundColor: NSColor.labelColor.withAlphaComponent(0.8)])
         let t = text.size()
         text.draw(at: NSPoint(x: (r.width - t.width) / 2, y: (r.height - t.height) / 2 + 0.5))
         return true
@@ -579,7 +579,9 @@ func styledStatus(_ text: String, tone: StatusTone, font: NSFont) -> NSAttribute
                 capitalizeNext = j == 0
                 continue
             }
-            let shown = capitalizeNext ? w.prefix(1).uppercased() + w.dropFirst() : w
+            // An action after its key, and the line's first word, start with a capital.
+            let first = i == 0 && j == 0
+            let shown = capitalizeNext || first ? w.prefix(1).uppercased() + w.dropFirst() : w
             capitalizeNext = false
             out.append(NSAttributedString(string: shown, attributes: plain))
         }
@@ -661,6 +663,13 @@ final class PopupRowView: NSTableRowView {
         get { true }
         set {}
     }
+
+    // A rounded selection inset from the edges, as in Spotlight and menus.
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        NSColor.selectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
 }
 
 // One row: a thread's title with its project and time ago on the right, a
@@ -727,7 +736,7 @@ final class PopupCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let h = bounds.height, inset: CGFloat = 6
+        let h = bounds.height, inset: CGFloat = 14
         var right = bounds.width - inset
         if let d = detail {
             let w = ceil(d.fittingSize.width)
@@ -813,8 +822,9 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.headerView = nil
-        // Rounded selection inset from the edges, as in Spotlight and menus.
-        table.style = .inset
+        // Plain, so its rows are exactly their heights; PopupRowView draws
+        // the rounded, inset selection.
+        table.style = .plain
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
@@ -2255,7 +2265,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                                                  font: chipFont)
             // Without a failure the hint keeps its whole width; a chip that
             // would crowd it out takes its own row instead (below).
-            let keepHint = failButton == nil ? ceil(cell.cellSize.width) + TargetChipMetrics.gap : extra + 40
+            // A failure keeps its words and its button whole too: then the
+            // destination takes its own row rather than cut the error.
+            let keepHint = ceil(cell.cellSize.width) + (failButton == nil ? 0 : extra) + TargetChipMetrics.gap
             let need = min(ceil(bc.cellSize.width) + 6, b.frame.maxX - s.frame.minX - keepHint)
             b.attributedTitle = keep
             if b.frame.width < need {
