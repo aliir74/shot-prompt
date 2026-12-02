@@ -218,7 +218,9 @@ final class ThumbView: NSImageView {
     override func becomeFirstResponder() -> Bool {
         guard NSApp.currentEvent?.type != .leftMouseDown, super.becomeFirstResponder() else { return false }
         layer?.borderWidth = 2
-        layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+        }
         return true
     }
     override func resignFirstResponder() -> Bool {
@@ -1340,7 +1342,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if mirror == nil { armIdle() }
         switch key {
         case .remove where event.keyCode == 49: previewMain()
-        case .remove: break
+        case .remove: NSSound.beep()
         case .previous: moveFocus(from: v, by: -1)
         case .next: moveFocus(from: v, by: 1)
         case .back: refocus()
@@ -1689,7 +1691,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         iv.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(previewMain)))
         iv.setAccessibilityElement(true)
         iv.setAccessibilityRole(.button)
-        iv.setAccessibilityLabel("Capture 1. Space to show")
+        iv.setAccessibilityLabel("Capture 1, always sent. Space to show")
         iv.onPress = { [weak self] in self?.previewMain() }
         iv.onKey = { [weak self, weak iv] key, event in
             guard let self, let iv else { return }
@@ -1997,6 +1999,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                              hintWidth: cell.cellSize.width + extra)
         b.frame = l.chipFrame
         fitThreadChip(b)
+        // A thread chip down to its project: "· ↩ retry" goes first (the
+        // button and Enter still retry), so the thread's title comes back.
+        let retry = " \u{00B7} \u{21A9} retry"
+        if case .thread = target, !b.attributedTitle.string.contains("\u{00B7}"), s.stringValue.hasSuffix(retry) {
+            s.stringValue = String(s.stringValue.dropLast(retry.count))
+            return layoutStatus()
+        }
         s.frame.size.width = max(min(l.hintWidth - extra, cell.cellSize.width), 0)
         if let fb = failButton {
             fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
@@ -2773,7 +2782,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var failButton: ChipButton?
     private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
         // Under a reply, "Open in T3" already opens T3; a second "Open T3" beside it is noise.
-        let failure = mirror != nil && failure?.action == .openT3 ? nil : failure
+        let opensT3 = mirror != nil && openButton?.isHidden == false
+        let failure = opensT3 && failure?.action == .openT3 ? nil : failure
         failureOutput = output
         failureAction = failure?.action
         guard let failure, let s = status, let content = s.superview else {
