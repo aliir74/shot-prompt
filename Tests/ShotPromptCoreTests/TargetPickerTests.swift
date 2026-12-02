@@ -497,4 +497,21 @@ final class TargetPickerTests: XCTestCase {
         }
         XCTAssertEqual(Set(roomy).count, roomy.count)
     }
+
+    func testNamesDifferingInTwoPlacesKeepBothParts() {
+        let names = ["storefront-checkout-service-staging-us-east-1-cluster-a",
+                     "storefront-checkout-service-staging-us-east-1-cluster-b",
+                     "storefront-checkout-service-production-us-east-1-cluster-a",
+                     "storefront-checkout-service-production-us-east-1-cluster-b"]
+        let cuts = names.map { n in distinctCut(n, to: 24, siblings: names) }
+        XCTAssertEqual(Set(cuts).count, 4, "\(cuts)")
+        XCTAssertEqual(cuts[3], "storefront…production…cluster-b")
+        // In a reply header's room (about 55 characters) all four names fit, distinct.
+        let all = names.map { ChipName(title: "Deploy", project: $0) }
+        let fitted = all.map { n in
+            distinctThreadChipLabel(title: n.title, project: n.project, others: all.filter { $0 != n }) { $0.count <= 55 }
+        }
+        XCTAssertFalse(fitted.contains(nil), "\(fitted)")
+        XCTAssertEqual(Set(fitted.compactMap { $0 }).count, 4)
+    }
 }

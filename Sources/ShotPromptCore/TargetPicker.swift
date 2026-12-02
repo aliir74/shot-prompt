@@ -345,6 +345,9 @@ public func distinctCut(_ title: String, to chars: Int, siblings: [String] = [])
     let plain = cutTitle(title, to: chars)
     let clashing = siblings.filter { $0 != title && cutTitle($0, to: chars) == plain }
     guard !clashing.isEmpty, title.count > chars else { return plain }
+    // Names made of parts ("service-production-us-east-1-cluster-b") that
+    // differ in more than one place keep every differing part.
+    if let parts = differingParts(title, clashing: clashing), parts.count <= chars + 8 { return parts }
     let t = Array(title)
     // Where the title first differs from every clashing sibling.
     let split = min(clashing.map { s in zip(t, Array(s)).prefix { $0 == $1 }.count }.max() ?? 0, t.count - 1)
@@ -358,6 +361,44 @@ public func distinctCut(_ title: String, to chars: Int, siblings: [String] = [])
     let window = rest.count > room
         ? String(rest.prefix(room)).trimmingCharacters(in: .whitespaces) + "…" : rest
     return String(t.prefix(3)) + "…" + window
+}
+
+// The first part of a name, then each part that differs from a clashing
+// name at the same place (with the part before it when it is short), joined
+// by "…". Nil when the name has fewer than three parts or only one differs.
+func differingParts(_ name: String, clashing: [String]) -> String? {
+    let seps = CharacterSet(charactersIn: "-_./ ")
+    func split(_ s: String) -> [String] { s.components(separatedBy: seps) }
+    let mine = split(name)
+    guard mine.count >= 3 else { return nil }
+    let theirs = clashing.map(split)
+    var keep = Set<Int>([0])
+    var differing = 0
+    for (i, part) in mine.enumerated() where i > 0 && theirs.contains(where: { i >= $0.count || $0[i] != part }) {
+        differing += 1
+        keep.insert(i)
+        if part.count < 3 { keep.insert(i - 1) }
+    }
+    guard differing >= 2 else { return nil }
+    // Rebuild with the name's own separators between kept neighbours.
+    let chars = Array(name)
+    var pieces: [String] = [], current = "", index = 0, lastKept = -2, sepBefore = ""
+    var i = 0
+    while i <= chars.count {
+        if i == chars.count || seps.contains(chars[i].unicodeScalars.first!) {
+            if keep.contains(index) {
+                if lastKept == index - 1, !pieces.isEmpty { pieces[pieces.count - 1] += sepBefore + current }
+                else { pieces.append(current) }
+                lastKept = index
+            }
+            if i < chars.count { sepBefore = String(chars[i]) }
+            current = ""; index += 1
+        } else {
+            current.append(chars[i])
+        }
+        i += 1
+    }
+    return pieces.joined(separator: "…")
 }
 
 // Project sizes the chip tries, longest first; nil is the whole name.
