@@ -312,7 +312,7 @@ public func resolveTarget(picked: SendTarget?, remembered: SendTarget?, detected
 
 // A long thread title, cut with an ellipsis to `chars` characters.
 public func cutTitle(_ title: String, to chars: Int = threadTitleChars) -> String {
-    title.count > chars ? String(title.prefix(chars - 1)) + "…" : title
+    title.count > chars ? String(title.prefix(chars - 1)).trimmingCharacters(in: .whitespaces) + "…" : title
 }
 
 // The chip at the bottom right of the panel that names where Enter sends.
