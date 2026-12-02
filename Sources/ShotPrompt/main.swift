@@ -1199,6 +1199,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             content.addSubview(b)
         }
         chipsHeight = layout.height + destRow
+        // Rebuilt while a send is in flight (the prompt is locked): what is
+        // being sent can't be removed, whatever path rebuilt the chips.
+        if field?.isEditable == false { chipViews.forEach { $0.isEnabled = false } }
         fitPrompt()
     }
 
@@ -2067,15 +2070,22 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let fb = failButton {
             fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
         }
-        if row != destRow {
-            destRow = row
-            layoutChips()
-        }
+        if row != destRow { setDestRow(row) }
     }
 
     // The height of the destination's own row, when it has one (0 when the
     // chip fits beside the status).
     private var destRow: CGFloat = 0
+
+    // Moves the context chips and the prompt for a new destination row. The
+    // chip views stay as they are, so chips disabled during a send stay so.
+    private func setDestRow(_ row: CGFloat) {
+        let delta = row - destRow
+        destRow = row
+        chipViews.forEach { $0.frame.origin.y += delta }
+        chipsHeight += delta
+        fitPrompt()
+    }
 
     private func otherNames(of t: OpenThread) -> [ChipName] {
         threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
@@ -2942,10 +2952,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         sent = true
         chip?.isHidden = true
         gear?.isHidden = true
-        if destRow > 0 {
-            destRow = 0
-            layoutChips()
-        }
+        if destRow > 0 { setDestRow(0) }
         if let s = status, let content = s.superview {
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
             // Readable body text; only the check mark is green.
