@@ -2834,6 +2834,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             case .remove where event.keyCode == 49: self?.runFailureAction()
             case .remove: break
             case .next: if let b = self?.failButton { self?.moveFocus(from: b, by: 1) }
+            case .backAndType:
+                self?.refocus()
+                self?.field?.keyDown(with: event)
             default: self?.refocus()
             }
         }
@@ -2959,8 +2962,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func dismiss() {
         mirrorGen += 1
-        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []; lastShowsOpen = false
-        mirror = nil; mirrorView = nil; shownBlocks = []; activity = nil; lastShowsOpen = false
+        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []; activity = nil; lastShowsOpen = false
         followUpSending = false; statusNoted = false; actedSinceNote = false
         panel?.onMouseDown = nil; panel?.onSettleKey = nil
         settling = false
