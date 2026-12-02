@@ -497,7 +497,7 @@ public func replySubtitle(_ target: SendTarget, threads: [OpenThread], entries: 
     switch target {
     case .thread(let id):
         guard let t = threads.first(where: { $0.id == id }) else { return "in an open T3 thread" }
-        return "in \(cutTitle(t.title)) \u{00B7} \(t.project)"
+        return "in \(t.title) \u{00B7} \(t.project)"
     case .newThread(let root):
         let name = entries.first { $0.root == root }?.name ?? (root as NSString).lastPathComponent
         return "new T3 thread in \(name)"
@@ -568,10 +568,20 @@ public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure
     return SendFailure(message: "Couldn\u{2019}t send" + retry, action: .copyError)
 }
 
+// A thread named for a one-line status: "title · project" whole when short,
+// else shortened so it still names only this thread among the open ones.
+public func threadName(_ t: OpenThread, threads: [OpenThread], maxChars: Int = 48) -> String {
+    let full = "\(t.title) \u{00B7} \(t.project)"
+    guard full.count > maxChars else { return full }
+    let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+    let label = fitThreadChipLabel(title: t.title, project: t.project, others: others) { $0.count - 2 <= maxChars }
+    return String(label.dropFirst(2))
+}
+
 public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
                         t3Installed: Bool = true) -> SendOutcome {
     guard ok else { return .failure(sendFailure(output: output, t3Installed: t3Installed)) }
     guard case .thread(let id) = target else { return .close }
-    let title = threads.first { $0.id == id }.map { cutTitle($0.title) } ?? "thread"
-    return .notice("✓ Added to \(title)")
+    guard let t = threads.first(where: { $0.id == id }) else { return .notice("✓ Added to thread") }
+    return .notice("✓ Added to " + threadName(t, threads: threads))
 }

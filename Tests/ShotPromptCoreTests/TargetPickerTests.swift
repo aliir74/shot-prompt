@@ -380,11 +380,17 @@ final class TargetPickerTests: XCTestCase {
                        .failure(SendFailure(message: "T3 isn\u{2019}t running \u{00B7} \u{21A9} retry", action: .openT3)))
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .newThread(root: "/w/a"), threads: threads), .close)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "1"), threads: threads),
-                       .notice("✓ Added to Fix the picker"))
+                       .notice("✓ Added to Fix the picker \u{00B7} app"))
         let long = String(repeating: "z", count: threadTitleChars + 5)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "2"),
                                    threads: [OpenThread(id: "2", title: long, project: "app")]),
-                       .notice("✓ Added to \(cutTitle(long))"))
+                       .notice("✓ Added to \(long) \u{00B7} app"))
+        // Two long titles that part near the end get different notices.
+        let pair = [OpenThread(id: "w", title: "Fix checkout total calculation for wholesale orders", project: "shop"),
+                    OpenThread(id: "r", title: "Fix checkout total calculation for retail orders", project: "shop")]
+        let nw = sendOutcome(ok: true, output: "", target: .thread(id: "w"), threads: pair)
+        let nr = sendOutcome(ok: true, output: "", target: .thread(id: "r"), threads: pair)
+        XCTAssertNotEqual(nw, nr)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "9"), threads: threads),
                        .notice("✓ Added to thread"))
         XCTAssertEqual(addedNoticeSeconds, 2)
