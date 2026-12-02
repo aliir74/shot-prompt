@@ -329,9 +329,6 @@ public let threadChipTitleChars = 22
 // The fewest title characters a thread chip shows: two threads in one
 // project stay apart. The hint beside it gives way first.
 public let threadChipMinTitleChars = 8
-// A project name longer than this is cut too, so the chip's minimum always
-// fits beside the status; the tooltip and the picker show it whole.
-public let threadChipProjectChars = 24
 
 // A thread as the chip names it.
 public struct ChipName: Equatable {
@@ -363,39 +360,49 @@ public func distinctCut(_ title: String, to chars: Int, siblings: [String] = [])
     return String(t.prefix(3)) + "…" + window
 }
 
-// A project name, cut only when no other project's name cuts the same way.
-func chipProject(_ project: String, others: [String]) -> String {
-    let cut = cutTitle(project, to: threadChipProjectChars)
-    return others.contains { $0 != project && cutTitle($0, to: threadChipProjectChars) == cut } ? project : cut
-}
+// Project sizes the chip tries, longest first; nil is the whole name.
+public let threadChipProjectSteps: [Int?] = [nil, 24, 16, 12]
 
-func shortChipLabel(_ n: ChipName, chars: Int, all: [ChipName]) -> String {
+func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipName]) -> String {
     let siblings = all.filter { $0.project == n.project && $0 != n }.map(\.title)
-    let projects = all.map(\.project)
-    return "→ \(distinctCut(n.title, to: chars, siblings: siblings)) \u{00B7} \(chipProject(n.project, others: projects))"
+    let projects = Array(Set(all.map(\.project)))
+    let project = projectChars.map { distinctCut(n.project, to: $0, siblings: projects) } ?? n.project
+    return "→ \(distinctCut(n.title, to: chars, siblings: siblings)) \u{00B7} \(project)"
 }
 
-// The thread chip's label with the title cut to `chars`. `others` are the
-// other open threads: when the short label still reads like one of theirs,
-// the whole title and project show instead, so a label names one thread.
+// The thread chip's label with the title cut to `chars` and the project to
+// `projectChars` (nil: whole), each keeping the part that tells it apart.
+// `others` are the other open threads: when the label still reads like one
+// of theirs at the same sizes, the whole title and project show instead.
 public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars,
-                            others: [ChipName] = []) -> String {
+                            projectChars: Int? = nil, others: [ChipName] = []) -> String {
     let me = ChipName(title: title, project: project)
     let all = others + [me]
-    let label = shortChipLabel(me, chars: chars, all: all)
-    let clash = others.contains { $0 != me && shortChipLabel($0, chars: chars, all: all) == label }
+    let label = shortChipLabel(me, chars: chars, projectChars: projectChars, all: all)
+    let clash = others.contains {
+        $0 != me && shortChipLabel($0, chars: chars, projectChars: projectChars, all: all) == label
+    }
     return clash ? "→ \(title) \u{00B7} \(project)" : label
 }
 
+// The smallest label the chip shows; the footer makes room for it.
+public func minThreadChipLabel(title: String, project: String, others: [ChipName] = []) -> String {
+    threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars,
+                    projectChars: threadChipProjectSteps.last ?? nil, others: others)
+}
+
 // A thread chip with less room than its label: the title gives up characters
-// first, down to `threadChipMinTitleChars`, so "· project" stays whole.
+// first, down to `threadChipMinTitleChars`, then the project; every step keeps
+// the characters that tell this thread from the others.
 public func fitThreadChipLabel(title: String, project: String, others: [ChipName] = [],
                                fits: (String) -> Bool) -> String {
-    for chars in stride(from: threadChipTitleChars, to: threadChipMinTitleChars, by: -1) {
-        let label = threadChipLabel(title: title, project: project, chars: chars, others: others)
-        if fits(label) { return label }
+    for pc in threadChipProjectSteps {
+        for chars in stride(from: threadChipTitleChars, through: threadChipMinTitleChars, by: -1) {
+            let label = threadChipLabel(title: title, project: project, chars: chars, projectChars: pc, others: others)
+            if fits(label) { return label }
+        }
     }
-    return threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars, others: others)
+    return minThreadChipLabel(title: title, project: project, others: others)
 }
 
 // The project read from the window arrives a moment after the panel opens.

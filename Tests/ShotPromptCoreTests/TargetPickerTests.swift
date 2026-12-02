@@ -464,5 +464,17 @@ final class TargetPickerTests: XCTestCase {
             }
             XCTAssertEqual(Set(labels).count, labels.count, "chars \(chars): \(labels)")
         }
+        // At the failure footer's width (about 30 characters), every fitted label
+        // still fits and still differs: prod and stage stay apart.
+        for width in [22, 26, 30, 40] {
+            let fitted = names.map { n in
+                fitThreadChipLabel(title: n.title, project: n.project, others: names.filter { $0 != n }) { $0.count <= width }
+            }
+            XCTAssertEqual(Set(fitted).count, fitted.count, "width \(width): \(fitted)")
+            if width >= 26 { XCTAssertTrue(fitted.allSatisfy { $0.count <= width }, "width \(width): \(fitted)") }
+        }
+        let prod = fitThreadChipLabel(title: "Deploy", project: "storefront-checkout-service-prod",
+                                      others: [ChipName(title: "Deploy", project: "storefront-checkout-service-stage")]) { $0.count <= 30 }
+        XCTAssertTrue(prod.contains("prod"), prod)
     }
 }

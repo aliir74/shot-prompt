@@ -2019,9 +2019,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if case .thread(let id) = target, let t = threads.first(where: { $0.id == id }), let bc = b.cell {
             let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
             let keep = b.attributedTitle
-            b.attributedTitle = NSAttributedString(string: threadChipLabel(title: t.title, project: t.project,
-                                                                          chars: threadChipMinTitleChars,
-                                                                          others: otherNames(of: t)), attributes: attrs)
+            b.attributedTitle = NSAttributedString(string: minThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)), attributes: attrs)
             let need = min(ceil(bc.cellSize.width), b.frame.maxX - s.frame.minX - extra - 40)
             b.attributedTitle = keep
             if b.frame.width < need {
