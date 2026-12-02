@@ -2362,7 +2362,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         mirrorView = nil
         idleTimer?.invalidate()
         // Where this send went, not where the chip points now.
-        let subtitle = replySubtitle(sentTo, threads: threads, entries: entries)
+        var subtitle = replySubtitle(sentTo, threads: threads, entries: entries)
         picked = .thread(id: m.threadID)
         target = picked!
         chip?.isHidden = true
@@ -2394,6 +2394,17 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.addSubview(close)
         // The prompt as sent on one line, and under it where the reply comes from.
         let label = NSTextField(labelWithString: "")
+        let labelWidth = close.frame.minX - 8 - x
+        // The thread too long for the line: shortened like the chip, keeping
+        // what tells it from the other open threads, never tail-cut.
+        let subFont = NSFont.systemFont(ofSize: 10)
+        if case .thread(let id) = sentTo, let t = threads.first(where: { $0.id == id }),
+           NSAttributedString(string: subtitle, attributes: [.font: subFont]).size().width > labelWidth - 4,
+           let short = distinctThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t), fits: {
+               NSAttributedString(string: "in " + $0.dropFirst(2), attributes: [.font: subFont]).size().width <= labelWidth - 4
+           }) {
+            subtitle = "in " + short.dropFirst(2)
+        }
         let oneLine = typed.replacingOccurrences(of: "\n", with: " ")
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
@@ -2409,9 +2420,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         label.cell?.wraps = false
         label.cell?.truncatesLastVisibleLine = true
         label.isSelectable = false
-        label.toolTip = typed + "\n" + subtitle
+        label.toolTip = typed + "\n" + replySubtitle(sentTo, threads: threads, entries: entries)
         label.alignment = .left
-        label.frame = NSRect(x: x, y: top - MirrorMetrics.thumbHeight - 2, width: close.frame.minX - 8 - x,
+        label.frame = NSRect(x: x, y: top - MirrorMetrics.thumbHeight - 2, width: labelWidth,
                              height: MirrorMetrics.thumbHeight + 2)
         label.autoresizingMask = [.minYMargin]
         content.addSubview(label)
