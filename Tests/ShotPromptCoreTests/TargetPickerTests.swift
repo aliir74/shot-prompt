@@ -416,4 +416,14 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(replySubtitle(.newThread(root: "/w/a"), threads: threads, entries: entries), "new T3 thread in A")
         XCTAssertEqual(replySubtitle(.newThread(root: "/w/zz"), threads: threads, entries: entries), "new T3 thread in zz")
     }
+
+    func testShrunkThreadChipKeepsProject() {
+        let full = fitThreadChipLabel(title: "Fix checkout total rounding", project: "storefront") { _ in true }
+        XCTAssertEqual(full, "→ " + cutTitle("Fix checkout total rounding", to: threadChipTitleChars) + " \u{00B7} storefront")
+        let short = fitThreadChipLabel(title: "Fix checkout total rounding", project: "storefront") { $0.count <= 22 }
+        XCTAssertTrue(short.hasSuffix("\u{00B7} storefront"))
+        XCTAssertTrue(short.hasPrefix("→ Fix"))
+        XCTAssertLessThanOrEqual(short.count, 22)
+        XCTAssertEqual(fitThreadChipLabel(title: "Fix checkout", project: "storefront") { _ in false }, "→ storefront")
+    }
 }

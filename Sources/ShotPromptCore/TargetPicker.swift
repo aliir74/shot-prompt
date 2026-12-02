@@ -326,6 +326,16 @@ public struct TargetChip: Equatable {
 // A thread's title on the chip, before its project.
 public let threadChipTitleChars = 22
 
+// A thread chip with less room than its label: the title gives up characters
+// first, so "· project" stays whole; at the end only the project is left.
+public func fitThreadChipLabel(title: String, project: String, fits: (String) -> Bool) -> String {
+    for chars in stride(from: threadChipTitleChars, through: 4, by: -1) {
+        let label = "→ \(cutTitle(title, to: chars)) \u{00B7} \(project)"
+        if fits(label) { return label }
+    }
+    return "→ \(project)"
+}
+
 // The project read from the window arrives a moment after the panel opens.
 // Before you type it may set the target; after, the target you see stays.
 public func lateMatchKeepsTarget(hasText: Bool, picked: Bool) -> Bool {

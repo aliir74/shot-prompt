@@ -1097,12 +1097,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                                        : NSColor.labelColor.withAlphaComponent(0.1)
         let para = NSMutableParagraphStyle()
         para.alignment = .center
-        // A thread chip that has to shrink cuts its title in the middle, so
-        // the project at the end stays in view.
-        para.lineBreakMode = c.toThread ? .byTruncatingMiddle : .byTruncatingTail
+        para.lineBreakMode = .byTruncatingTail
         b.attributedTitle = NSAttributedString(string: c.label, attributes: [
             .font: b.font ?? .systemFont(ofSize: 11, weight: .medium), .foregroundColor: text, .paragraphStyle: para,
         ])
+        chipFullTitle = b.attributedTitle
         b.toolTip = c.toolTip
         b.setAccessibilityLabel(c.toolTip)
         b.effectiveAppearance.performAsCurrentDrawingAppearance { b.layer?.backgroundColor = fill.cgColor }
@@ -1223,6 +1222,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private var previewRemove: (() -> Void)?
+    // The chip or thumbnail that had the keys when its preview opened gets
+    // them back when it closes; a preview opened by a click returns to the prompt.
+    private weak var previewOrigin: NSView?
     private func showPreview(_ url: URL, from view: NSView, onRemove: (() -> Void)?) {
         preview?.close()
         guard let img = NSImage(contentsOf: url) else { return }
@@ -1253,6 +1255,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         pop.delegate = self
         menuOpen = true
         idleTimer?.invalidate()
+        previewOrigin = panel?.firstResponder === view ? view : nil
         preview = pop
         pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
     }
@@ -1260,6 +1263,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     @objc private func removeFromPreview(_ sender: NSButton) {
         let remove = previewRemove
         previewRemove = nil
+        previewOrigin = nil
         preview?.close()
         remove?()
         refocus()
@@ -1277,7 +1281,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         guard (notification.object as? NSPopover) === preview else { return }
         preview = nil
         menuOpen = false
-        refocus()
+        if let o = previewOrigin, o.window != nil {
+            panel?.makeFirstResponder(o)
+        } else {
+            refocus()
+        }
+        previewOrigin = nil
         if !hasText { armIdle() }
     }
 
@@ -1981,15 +1990,32 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // The cell's size includes the label's inner padding; the bare text
         // width is a few points short and would cut the hint off.
         let extra = failButton.map { $0.frame.width + 6 } ?? 0
+        if let full = chipFullTitle { b.attributedTitle = full }
         let l = targetLayout(containerWidth: s.superview?.bounds.width ?? 0,
                              labelWidth: b.attributedTitle.size().width,
                              hintMinX: s.frame.minX,
                              hintWidth: cell.cellSize.width + extra)
         b.frame = l.chipFrame
+        fitThreadChip(b)
         s.frame.size.width = max(min(l.hintWidth - extra, cell.cellSize.width), 0)
         if let fb = failButton {
             fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
         }
+    }
+
+    // The chip's whole label; a shrunk thread chip shows a shorter one.
+    private var chipFullTitle: NSAttributedString?
+    // A shrunk thread chip keeps its project: the title is cut, not the end.
+    private func fitThreadChip(_ b: NSButton) {
+        guard case .thread(let id) = target, let t = threads.first(where: { $0.id == id }),
+              b.attributedTitle.length > 0 else { return }
+        let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
+        // The button's own cell says what fits, insets included.
+        let label = fitThreadChipLabel(title: t.title, project: t.project) {
+            b.attributedTitle = NSAttributedString(string: $0, attributes: attrs)
+            return (b.cell?.cellSize.width ?? .infinity) <= b.frame.width
+        }
+        b.attributedTitle = NSAttributedString(string: label, attributes: attrs)
     }
 
     private func armIdle(_ seconds: TimeInterval = idleSeconds) {
@@ -2746,6 +2772,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var failureAction: FailureAction?
     private var failButton: ChipButton?
     private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
+        // Under a reply, "Open in T3" already opens T3; a second "Open T3" beside it is noise.
+        let failure = mirror != nil && failure?.action == .openT3 ? nil : failure
         failureOutput = output
         failureAction = failure?.action
         guard let failure, let s = status, let content = s.superview else {
