@@ -31,6 +31,20 @@ public enum PanelMetrics {
     public static func inputX(mirroring: Bool) -> CGFloat { mirroring ? 12 : thumb + 20 }
 }
 
+// A capture's thumbnail fills its box only as far as its shape allows, so
+// the frame and hairline drawn around it hug the image instead of a square
+// with empty bands. It keeps to the box's top edge (the prompt beside it
+// starts there), or its middle, and is never thinner than `minSide`.
+public func thumbFrame(image: CGSize, in box: CGRect, alignTop: Bool, minSide: CGFloat = 12) -> CGRect {
+    guard image.width > 0, image.height > 0 else { return box }
+    let scale = min(box.width / image.width, box.height / image.height)
+    let w = min(max(round(image.width * scale), minSide), box.width)
+    let h = min(max(round(image.height * scale), minSide), box.height)
+    let x = box.minX + round((box.width - w) / 2)
+    let y = alignTop ? box.maxY - h : box.minY + round((box.height - h) / 2)
+    return CGRect(x: x, y: y, width: w, height: h)
+}
+
 // The panel opens with its top edge where the icon's top edge was.
 public func panelOrigin(iconFrame: CGRect, panelHeight: CGFloat, visible: CGRect) -> CGPoint {
     clamp(origin: CGPoint(x: iconFrame.minX, y: iconFrame.maxY - panelHeight),

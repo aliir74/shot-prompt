@@ -213,18 +213,72 @@ final class ChipButton: FirstMouseButton {
 final class ThumbView: NSImageView {
     var onKey: ((ChipKey, NSEvent) -> Void)?
     var onPress: (() -> Void)?
+    // A soft shadow under the capture, in a view of its own behind it: the
+    // image view clips to its rounded corners, which would clip a shadow too.
+    let shadowView = NSView()
+    private var focused = false
+
+    // Rounded, with a hairline edge and a shadow, so the capture reads as a
+    // picture on any background. `radius` is smaller in the reply header.
+    func frameCapture(radius: CGFloat) {
+        wantsLayer = true
+        layer?.cornerRadius = radius
+        layer?.masksToBounds = true
+        shadowView.wantsLayer = true
+        shadowView.layer?.cornerRadius = radius
+        shadowView.layer?.shadowOpacity = 0.22
+        shadowView.layer?.shadowRadius = 2
+        shadowView.layer?.shadowOffset = CGSize(width: 0, height: -1)
+        shadowView.autoresizingMask = autoresizingMask
+        if let sup = superview, shadowView.superview !== sup {
+            sup.addSubview(shadowView, positioned: .below, relativeTo: self)
+        }
+        shadowView.frame = frame
+        paintEdge()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        shadowView.frame = frame
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        shadowView.frame = frame
+    }
+
+    override func removeFromSuperview() {
+        shadowView.removeFromSuperview()
+        super.removeFromSuperview()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paintEdge()
+    }
+
+    private func paintEdge() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderWidth = focused ? 2 : 0.5
+            layer?.borderColor = (focused ? NSColor.keyboardFocusIndicatorColor
+                                          : NSColor.labelColor.withAlphaComponent(0.22)).cgColor
+            // The shadow needs a filled shape to fall from; the image covers it.
+            shadowView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            shadowView.layer?.shadowColor = NSColor.black.cgColor
+        }
+    }
+
     override var acceptsFirstResponder: Bool { onKey != nil }
     override var canBecomeKeyView: Bool { onKey != nil }
     override func becomeFirstResponder() -> Bool {
         guard NSApp.currentEvent?.type != .leftMouseDown, super.becomeFirstResponder() else { return false }
-        layer?.borderWidth = 2
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
-        }
+        focused = true
+        paintEdge()
         return true
     }
     override func resignFirstResponder() -> Bool {
-        layer?.borderWidth = 0
+        focused = false
+        paintEdge()
         return super.resignFirstResponder()
     }
     override func keyDown(with event: NSEvent) {
@@ -1529,19 +1583,31 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.maskImage = roundedMask(size: content.bounds.size, radius: 12)
         p.contentView = content
 
-        let iv = NSImageView(frame: content.bounds.insetBy(dx: 6, dy: 6))
-        iv.image = NSImage(contentsOf: url)
-        iv.imageScaling = .scaleProportionallyUpOrDown
+        // The capture fills the icon edge to edge (the window's mask rounds
+        // it), so the icon is the capture, not a tile with a picture on it.
+        // A wide or tall one is cropped to the square, its middle kept.
+        let iv = NSView(frame: content.bounds)
         iv.wantsLayer = true
-        iv.layer?.cornerRadius = 6
+        iv.layer?.contents = NSImage(contentsOf: url)
+        iv.layer?.contentsGravity = .resizeAspectFill
         iv.layer?.masksToBounds = true
         content.addSubview(iv)
-        // A speech bubble on the corner says "ask about this".
-        let badge = NSImageView(frame: NSRect(x: size - 22, y: 2, width: 20, height: 20))
-        badge.image = NSImage(systemSymbolName: "bubble.left.circle.fill", accessibilityDescription: nil)
-        badge.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
-            .applying(.init(paletteColors: [.white, .controlAccentColor]))
-        content.addSubview(badge)
+        // A small speech bubble on a light disc at the corner says "ask about this".
+        let disc = NSView(frame: NSRect(x: size - 22, y: 4, width: 18, height: 18))
+        disc.wantsLayer = true
+        disc.layer?.cornerRadius = 9
+        disc.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
+        disc.layer?.borderWidth = 0.5
+        disc.layer?.borderColor = NSColor.black.withAlphaComponent(0.2).cgColor
+        disc.layer?.shadowOpacity = 0.2
+        disc.layer?.shadowRadius = 1.5
+        disc.layer?.shadowOffset = CGSize(width: 0, height: -0.5)
+        let badge = NSImageView(frame: disc.bounds.insetBy(dx: 3, dy: 3))
+        badge.image = NSImage(systemSymbolName: "bubble.left.fill", accessibilityDescription: nil)
+        badge.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+            .applying(.init(paletteColors: [.controlAccentColor]))
+        disc.addSubview(badge)
+        content.addSubview(disc)
         let click = ClickView(frame: content.bounds)
         click.toolTip = "Type or click to ask about this capture"
         click.setAccessibilityElement(true)
@@ -1685,12 +1751,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.autoresizingMask = [.width, .height]
         p.contentView = content
 
-        let iv = ThumbView(frame: NSRect(x: 10, y: 10, width: thumb, height: thumb))
-        iv.image = NSImage(contentsOf: url)
+        let picture = NSImage(contentsOf: url)
+        let iv = ThumbView(frame: thumbFrame(image: picture?.size ?? .zero,
+                                             in: NSRect(x: 10, y: 10, width: thumb, height: thumb), alignTop: true))
+        iv.image = picture
         iv.imageScaling = .scaleProportionallyUpOrDown
-        iv.wantsLayer = true
-        iv.layer?.cornerRadius = 6
-        iv.layer?.masksToBounds = true
         iv.autoresizingMask = [.minYMargin]
         iv.toolTip = "Click to see the capture"
         iv.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(previewMain)))
@@ -1703,6 +1768,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             self.stopKeyed(iv, key, event)
         }
         content.addSubview(iv)
+        iv.frameCapture(radius: 6)
 
         let x = thumb + 20, w = width - x - 12
         let sv = NSScrollView(frame: NSRect(x: x, y: 42, width: w, height: 18))
@@ -2394,10 +2460,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         layoutChips()
 
         // One header row: a small thumbnail, the prompt as sent, then ✕.
+        // The compose thumbnail keeps to its box's top edge, so its top is the header's.
         let top = thumbnail?.frame.maxY ?? content.bounds.height - 10
-        thumbnail?.frame = NSRect(x: 12, y: top - MirrorMetrics.thumbHeight,
-                                  width: MirrorMetrics.thumbWidth, height: MirrorMetrics.thumbHeight)
-        thumbnail?.layer?.cornerRadius = 4
+        thumbnail?.frame = thumbFrame(image: thumbnail?.image?.size ?? .zero,
+                                      in: NSRect(x: 12, y: top - MirrorMetrics.thumbHeight,
+                                                 width: MirrorMetrics.thumbWidth, height: MirrorMetrics.thumbHeight),
+                                      alignTop: false)
+        thumbnail?.frameCapture(radius: 4)
         let x = 12 + MirrorMetrics.thumbWidth + 10
         let close = FirstMouseButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")!,
                                      target: self, action: #selector(closeMirror))

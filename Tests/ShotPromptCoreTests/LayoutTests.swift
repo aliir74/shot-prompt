@@ -155,4 +155,21 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(none.xs, [nil])
         XCTAssertEqual(none.statusRight, 300)
     }
+
+    func testThumbFrameHugsTheImage() {
+        let box = CGRect(x: 10, y: 10, width: 64, height: 64)
+        // A wide capture: full width, top edge kept, no empty band above it.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 1600, height: 400), in: box, alignTop: true),
+                       CGRect(x: 10, y: 58, width: 64, height: 16))
+        // A tall one: full height, centred across.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 300, height: 600), in: box, alignTop: true),
+                       CGRect(x: 26, y: 10, width: 32, height: 64))
+        // A panorama is never a hairline.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 5000, height: 100), in: box, alignTop: true).height, 12)
+        // In the reply header it sits in the row's middle.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 400, height: 400), in: CGRect(x: 12, y: 100, width: 44, height: 30),
+                                  alignTop: false), CGRect(x: 19, y: 100, width: 30, height: 30))
+        // No size known: the whole box.
+        XCTAssertEqual(thumbFrame(image: .zero, in: box, alignTop: true), box)
+    }
 }
