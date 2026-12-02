@@ -1217,6 +1217,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // An older preview closing after a newer one opened changes nothing.
+        guard (notification.object as? NSPopover) === preview else { return }
         preview = nil
         menuOpen = false
         refocus()
@@ -1677,7 +1679,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         ) { [weak self] _ in
             // A reply panel gives the keys back for good: a later click on a
             // button must not take them from your app.
-            if self?.mirror != nil { self?.panel?.keyable = false }
+            // A capture preview open on a reply panel keeps the keys coming back.
+            if self?.mirror != nil, self?.menuOpen != true { self?.panel?.keyable = false }
             self?.dismissIfEmpty()
         }
         armIdle()
@@ -2654,9 +2657,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.linkColor])
         b.sizeToFit()
         b.toolTip = output
-        b.onKey = { [weak self] key, _ in
+        b.onKey = { [weak self] key, event in
             switch key {
-            case .remove: self?.runFailureAction()
+            // Space presses it; Delete does nothing here.
+            case .remove where event.keyCode == 49: self?.runFailureAction()
+            case .remove: break
             case .next: if let first = self?.chipViews.first { self?.panel?.makeFirstResponder(first) }
             default: self?.refocus()
             }

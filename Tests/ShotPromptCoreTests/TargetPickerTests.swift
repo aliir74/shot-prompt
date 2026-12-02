@@ -396,9 +396,9 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(sendFailure(output: accessibilityFailure),
                        SendFailure(message: "Allow ShotPrompt in Accessibility, then \u{21A9}", action: .openAccessibility))
         XCTAssertEqual(sendFailure(output: "Codex is not installed"),
-                       SendFailure(message: "Codex is not installed \u{00B7} \u{21A9} retry", action: .copyError))
+                       SendFailure(message: "Codex isn\u{2019}t installed", action: .copyError))
         XCTAssertEqual(sendFailure(output: "could not open a terminal").message,
-                       "Could not open a terminal \u{00B7} \u{21A9} retry")
+                       "No terminal opened \u{00B7} \u{21A9} retry")
         XCTAssertEqual(FailureAction.openT3.title, "Open T3")
     }
 

@@ -413,8 +413,6 @@ public struct SendFailure: Equatable {
     public let action: FailureAction
 }
 
-// This app's own failure sentences (deliver), already written for people.
-let ownFailures = ["is not installed", "cannot read the screenshot", "could not open a terminal"]
 public let accessibilityFailure = "allow ShotPrompt in Privacy & Security > Accessibility, then press Enter again"
 
 // A failed send in plain words, with the one action that helps. The raw
@@ -427,8 +425,16 @@ public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure
     if t3Unreachable(output: output) && t3Installed {
         return SendFailure(message: "T3 isn\u{2019}t running" + retry, action: .openT3)
     }
-    if ownFailures.contains(where: { output.hasSuffix($0) }), let first = output.first {
-        return SendFailure(message: first.uppercased() + output.dropFirst() + retry, action: .copyError)
+    // Short, so "↩ retry" and the button fit beside the target chip.
+    if output.hasSuffix(" is not installed") {
+        return SendFailure(message: output.replacingOccurrences(of: " is not installed", with: " isn\u{2019}t installed"),
+                           action: .copyError)
+    }
+    if output == "cannot read the screenshot" {
+        return SendFailure(message: "Can\u{2019}t read the capture" + retry, action: .copyError)
+    }
+    if output == "could not open a terminal" {
+        return SendFailure(message: "No terminal opened" + retry, action: .copyError)
     }
     return SendFailure(message: "Couldn\u{2019}t send" + retry, action: .copyError)
 }
