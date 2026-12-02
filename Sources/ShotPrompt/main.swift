@@ -2021,7 +2021,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let keep = b.attributedTitle
             b.attributedTitle = NSAttributedString(string: threadChipLabel(title: t.title, project: t.project,
                                                                           chars: threadChipMinTitleChars,
-                                                                          siblings: siblingTitles(of: t)), attributes: attrs)
+                                                                          others: otherNames(of: t)), attributes: attrs)
             let need = min(ceil(bc.cellSize.width), b.frame.maxX - s.frame.minX - extra - 40)
             b.attributedTitle = keep
             if b.frame.width < need {
@@ -2036,8 +2036,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    private func siblingTitles(of t: OpenThread) -> [String] {
-        threads.filter { $0.project == t.project && $0.id != t.id }.map(\.title)
+    private func otherNames(of t: OpenThread) -> [ChipName] {
+        threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
     }
 
     // The chip's whole label; a shrunk thread chip shows a shorter one.
@@ -2048,7 +2048,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
               b.attributedTitle.length > 0 else { return }
         let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
         // The button's own cell says what fits, insets included.
-        let label = fitThreadChipLabel(title: t.title, project: t.project, siblings: siblingTitles(of: t)) {
+        let label = fitThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)) {
             b.attributedTitle = NSAttributedString(string: $0, attributes: attrs)
             return (b.cell?.cellSize.width ?? .infinity) <= b.frame.width
         }

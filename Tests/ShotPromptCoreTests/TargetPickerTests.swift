@@ -440,10 +440,29 @@ final class TargetPickerTests: XCTestCase {
         // No clash: the plain cut.
         XCTAssertEqual(distinctCut(a, to: 8, siblings: ["Draft post"]), cutTitle(a, to: 8))
         XCTAssertEqual(distinctCut(a, to: 40, siblings: [b]), a)
-        let la = fitThreadChipLabel(title: a, project: "storefront", siblings: [b]) { _ in false }
-        let lb = fitThreadChipLabel(title: b, project: "storefront", siblings: [a]) { _ in false }
+        let la = fitThreadChipLabel(title: a, project: "storefront", others: [ChipName(title: b, project: "storefront")]) { _ in false }
+        let lb = fitThreadChipLabel(title: b, project: "storefront", others: [ChipName(title: a, project: "storefront")]) { _ in false }
         XCTAssertNotEqual(la, lb)
         XCTAssertTrue(la.hasSuffix("\u{00B7} storefront"))
         XCTAssertEqual(lb, "→ Fix…tax… \u{00B7} storefront")
+    }
+
+    // Every open thread's chip label differs from every other's, at every width.
+    func testChipLabelsNeverCollide() {
+        let names = [
+            ChipName(title: "Fix checkout storefront.example.com", project: "web"),
+            ChipName(title: "Fix checkout storefront.example.org", project: "web"),
+            ChipName(title: "Fix checkout total rounding", project: "storefront"),
+            ChipName(title: "Fix checkout tax calculation", project: "storefront"),
+            ChipName(title: "Deploy", project: "storefront-checkout-service-prod"),
+            ChipName(title: "Deploy", project: "storefront-checkout-service-stage"),
+            ChipName(title: "Rate limiter returns 500 on burst", project: "api-server"),
+        ]
+        for chars in [threadChipMinTitleChars, 12, threadChipTitleChars] {
+            let labels = names.map { n in
+                threadChipLabel(title: n.title, project: n.project, chars: chars, others: names.filter { $0 != n })
+            }
+            XCTAssertEqual(Set(labels).count, labels.count, "chars \(chars): \(labels)")
+        }
     }
 }
