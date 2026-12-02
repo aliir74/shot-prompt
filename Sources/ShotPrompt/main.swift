@@ -2010,7 +2010,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A thread chip down to its project: "· ↩ retry" goes first (the
         // button and Enter still retry), so the thread's title comes back.
         let retry = " \u{00B7} \u{21A9} retry"
-        if case .thread = target, b.cell.map({ $0.cellSize.width > b.frame.width + 0.5 }) == true,
+        if case .thread = target, b.cell.map({ $0.cellSize.width + 6 > b.frame.width }) == true,
            s.stringValue.hasSuffix(retry) {
             s.stringValue = String(s.stringValue.dropLast(retry.count))
             return layoutStatus(trimmed: true)
@@ -2022,7 +2022,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
             let keep = b.attributedTitle
             b.attributedTitle = NSAttributedString(string: minThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)), attributes: attrs)
-            let need = min(ceil(bc.cellSize.width), b.frame.maxX - s.frame.minX - extra - 40)
+            let need = min(ceil(bc.cellSize.width) + 6, b.frame.maxX - s.frame.minX - extra - 40)
             b.attributedTitle = keep
             if b.frame.width < need {
                 b.frame = NSRect(x: b.frame.maxX - need, y: b.frame.minY, width: need, height: b.frame.height)
@@ -2035,23 +2035,28 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // and the status keeps the full width for the error and its button.
         var row: CGFloat = 0
         if case .thread(let id) = target, let t = threads.first(where: { $0.id == id }), let bc = b.cell,
-           bc.cellSize.width > b.frame.width + 0.5, let content = s.superview {
-            let x = s.frame.minX
+           bc.cellSize.width + 6 > b.frame.width, let content = s.superview {
+            // Lined up with the prompt and the context chips above it.
+            let x = PanelMetrics.inputX(mirroring: false)
             let w = content.bounds.width - 12 - x
             let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
             let para = NSMutableParagraphStyle()
             para.alignment = .left
             para.lineBreakMode = .byWordWrapping
+            // The pill's own padding on both sides of the wrapped text.
+            para.firstLineHeadIndent = TargetChipMetrics.padding / 2
+            para.headIndent = TargetChipMetrics.padding / 2
+            para.tailIndent = -TargetChipMetrics.padding / 2
             var wrapped = attrs
             wrapped[.paragraphStyle] = para
             b.attributedTitle = NSAttributedString(string: "\u{2192} \(t.title) \u{00B7} \(t.project)", attributes: wrapped)
             bc.wraps = true
             bc.lineBreakMode = .byWordWrapping
-            let h = max(ceil(bc.cellSize(forBounds: NSRect(x: 0, y: 0, width: w - TargetChipMetrics.padding, height: 400)).height) + 4,
+            let h = max(ceil(bc.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 400)).height) + 4,
                         TargetChipMetrics.height)
             b.frame = NSRect(x: x, y: PanelMetrics.bottom - 10, width: w, height: h)
             row = h + 4
-            hintWidth = content.bounds.width - 12 - x
+            hintWidth = content.bounds.width - 12 - s.frame.minX
             // The status has the row to itself now: the failure's whole text comes back.
             if let full = failureText, failButton != nil { s.stringValue = full }
         } else if let bc = b.cell {
@@ -2086,7 +2091,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // The button's own cell says what fits, insets included.
         let label = fitThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)) {
             b.attributedTitle = NSAttributedString(string: $0, attributes: attrs)
-            return (b.cell?.cellSize.width ?? .infinity) <= b.frame.width
+            // A label fits only with the pill's padding left around it.
+            return (b.cell?.cellSize.width ?? .infinity) + 6 <= b.frame.width
         }
         b.attributedTitle = NSAttributedString(string: label, attributes: attrs)
     }
