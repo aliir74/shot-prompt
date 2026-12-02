@@ -2411,6 +2411,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             if fits(fullSubtitle) {
                 subtitle = fullSubtitle
             } else if let short = distinctThreadChipLabel(title: t.title, project: t.project, others: others,
+                                                          maxTitleChars: t.title.count,
                                                           fits: { fits("in " + $0.dropFirst(2)) }) {
                 subtitle = "in " + short.dropFirst(2)
             } else {

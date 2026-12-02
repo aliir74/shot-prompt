@@ -436,17 +436,18 @@ public func minThreadChipLabel(title: String, project: String, others: [ChipName
 // first, down to `threadChipMinTitleChars`, then the project; every step keeps
 // the characters that tell this thread from the others.
 public func fitThreadChipLabel(title: String, project: String, others: [ChipName] = [],
-                               fits: (String) -> Bool) -> String {
-    distinctThreadChipLabel(title: title, project: project, others: others, fits: fits)
+                               maxTitleChars: Int = threadChipTitleChars, fits: (String) -> Bool) -> String {
+    distinctThreadChipLabel(title: title, project: project, others: others, maxTitleChars: maxTitleChars, fits: fits)
         ?? minThreadChipLabel(title: title, project: project, others: others)
 }
 
 // The longest label that fits and names only this thread, or nil when none
 // does: then the destination needs its own row.
 public func distinctThreadChipLabel(title: String, project: String, others: [ChipName] = [],
+                                    maxTitleChars: Int = threadChipTitleChars,
                                     fits: (String) -> Bool) -> String? {
     for pc in threadChipProjectSteps {
-        for chars in stride(from: threadChipTitleChars, through: threadChipMinTitleChars, by: -1) {
+        for chars in stride(from: max(maxTitleChars, threadChipMinTitleChars), through: threadChipMinTitleChars, by: -1) {
             let label = threadChipLabel(title: title, project: project, chars: chars, projectChars: pc, others: others)
             if fits(label) { return label }
         }
@@ -574,7 +575,8 @@ public func threadName(_ t: OpenThread, threads: [OpenThread], maxChars: Int = 4
     let full = "\(t.title) \u{00B7} \(t.project)"
     guard full.count > maxChars else { return full }
     let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
-    let label = fitThreadChipLabel(title: t.title, project: t.project, others: others) { $0.count - 2 <= maxChars }
+    let label = fitThreadChipLabel(title: t.title, project: t.project, others: others,
+                                   maxTitleChars: t.title.count) { $0.count - 2 <= maxChars }
     return String(label.dropFirst(2))
 }
 
