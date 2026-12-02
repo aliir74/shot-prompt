@@ -2399,9 +2399,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // what tells it from the other open threads, never tail-cut.
         let subFont = NSFont.systemFont(ofSize: 10)
         if case .thread(let id) = sentTo, let t = threads.first(where: { $0.id == id }),
-           NSAttributedString(string: subtitle, attributes: [.font: subFont]).size().width > labelWidth - 4,
+           NSAttributedString(string: subtitle, attributes: [.font: subFont]).size().width > labelWidth - 12,
            let short = distinctThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t), fits: {
-               NSAttributedString(string: "in " + $0.dropFirst(2), attributes: [.font: subFont]).size().width <= labelWidth - 4
+               NSAttributedString(string: "in " + $0.dropFirst(2), attributes: [.font: subFont]).size().width <= labelWidth - 12
            }) {
             subtitle = "in " + short.dropFirst(2)
         }
