@@ -237,4 +237,11 @@ extension DecisionTests {
         XCTAssertFalse(typeToOpenSetting("NO"))
         XCTAssertTrue(typeToOpenSetting(true))
     }
+
+    func testClickOnlyIgnoresDictation() {
+        XCTAssertFalse(expandsForDictation(micLive: true, onIcon: true, typeToOpen: false))
+        XCTAssertTrue(expandsForDictation(micLive: true, onIcon: true))
+        XCTAssertEqual(fnAction(keyCode: fnKeyCode, fnDown: true, onIcon: true, typeToOpen: false), .hold)
+        XCTAssertEqual(fnAction(keyCode: fnKeyCode, fnDown: true, onIcon: true), .expandAndHold)
+    }
 }

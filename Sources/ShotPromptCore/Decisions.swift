@@ -111,10 +111,10 @@ public enum FnAction: Equatable {
     case release
 }
 
-public func fnAction(keyCode: UInt16, fnDown: Bool, onIcon: Bool) -> FnAction {
+public func fnAction(keyCode: UInt16, fnDown: Bool, onIcon: Bool, typeToOpen: Bool = true) -> FnAction {
     guard keyCode == fnKeyCode else { return .none }
     guard fnDown else { return .release }
-    return onIcon ? .expandAndHold : .hold
+    return onIcon && typeToOpen ? .expandAndHold : .hold
 }
 
 // Dictation apps whose microphone use means you are talking to the prompt.
@@ -128,8 +128,9 @@ public func isDictationApp(bundleID: String?) -> Bool {
 
 // A dictation app took the microphone while only the icon is up: open the
 // prompt, so the words land in it instead of dismissing the icon.
-public func expandsForDictation(micLive: Bool, onIcon: Bool) -> Bool {
-    micLive && onIcon
+// With "Type on the icon" off, nothing but a click opens the prompt, dictation included.
+public func expandsForDictation(micLive: Bool, onIcon: Bool, typeToOpen: Bool = true) -> Bool {
+    micLive && onIcon && typeToOpen
 }
 
 // While dictation is active (Fn held, or a dictation app has the microphone),

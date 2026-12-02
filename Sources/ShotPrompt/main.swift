@@ -208,6 +208,36 @@ final class ChipButton: FirstMouseButton {
     }
 }
 
+// The panel's capture thumbnail. Shift+Tab can reach it, Space shows the
+// capture; a click shows it too (by its gesture) without taking the keys.
+final class ThumbView: NSImageView {
+    var onKey: ((ChipKey, NSEvent) -> Void)?
+    var onPress: (() -> Void)?
+    override var acceptsFirstResponder: Bool { onKey != nil }
+    override var canBecomeKeyView: Bool { onKey != nil }
+    override func becomeFirstResponder() -> Bool {
+        guard NSApp.currentEvent?.type != .leftMouseDown, super.becomeFirstResponder() else { return false }
+        layer?.borderWidth = 2
+        layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+        return true
+    }
+    override func resignFirstResponder() -> Bool {
+        layer?.borderWidth = 0
+        return super.resignFirstResponder()
+    }
+    override func keyDown(with event: NSEvent) {
+        guard let onKey, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        onKey(chipKey(keyCode: event.keyCode), event)
+    }
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return onPress != nil
+    }
+}
+
 final class CopyButton: FirstMouseButton {
     var text = ""
 }
@@ -674,7 +704,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var field: PromptTextView?
     private var scroll: NSScrollView?
     private var clipObservers: [NSObjectProtocol] = []
-    private var thumbnail: NSImageView?
+    private var thumbnail: ThumbView?
     private var status: NSTextField?
     private var gear: NSButton?
     // The chip at the bottom right that names where Enter sends.
@@ -1067,7 +1097,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                                        : NSColor.labelColor.withAlphaComponent(0.1)
         let para = NSMutableParagraphStyle()
         para.alignment = .center
-        para.lineBreakMode = .byTruncatingTail
+        // A thread chip that has to shrink cuts its title in the middle, so
+        // the project at the end stays in view.
+        para.lineBreakMode = c.toThread ? .byTruncatingMiddle : .byTruncatingTail
         b.attributedTitle = NSAttributedString(string: c.label, attributes: [
             .font: b.font ?? .systemFont(ofSize: 11, weight: .medium), .foregroundColor: text, .paragraphStyle: para,
         ])
@@ -1111,6 +1143,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             b.refusesFirstResponder = true
             b.identifier = NSUserInterfaceItemIdentifier(chip.kinds.map(\.rawValue).joined(separator: "+"))
             b.toolTip = "\(chip.noun): \(chip.detail)\nSent with the prompt. Click (or Shift+Tab, then Delete) to leave it out."
+            if chip.kinds == [.windowShot] {
+                // Its image is sent too: a click (or Space) shows it, with Remove.
+                b.action = #selector(previewWindowShot(_:))
+                b.image = NSImage(systemSymbolName: "eye", accessibilityDescription: "Show")
+                b.toolTip = "\(chip.noun): \(chip.detail)\nSent with the prompt. Click to see it (and remove it)."
+                b.setAccessibilityLabel("\(chip.noun): \(chip.label). Space to show, Delete to remove")
+            }
             return b
         }
         for (i, url) in extraImages.enumerated() {
@@ -1165,32 +1204,43 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var preview: NSPopover?
     @objc private func previewImage(_ sender: NSButton) {
         guard extraImages.indices.contains(sender.tag) else { return }
-        showPreview(extraImages[sender.tag], from: sender, removeTag: sender.tag)
+        let tag = sender.tag
+        showPreview(extraImages[tag], from: sender) { [weak self] in self?.removeExtra(at: tag) }
+    }
+
+    // The "Whole window" chip shows its image; Remove there leaves it out.
+    @objc private func previewWindowShot(_ sender: NSButton) {
+        guard let url = context.windowShot else { return }
+        showPreview(url, from: sender) { [weak self, weak sender] in
+            guard let self, let sender else { return }
+            self.removeChip(sender)
+        }
     }
 
     @objc private func previewMain() {
         guard let url = image, let t = thumbnail else { return }
-        showPreview(url, from: t, removeTag: nil)
+        showPreview(url, from: t, onRemove: nil)
     }
 
-    private func showPreview(_ url: URL, from view: NSView, removeTag: Int?) {
+    private var previewRemove: (() -> Void)?
+    private func showPreview(_ url: URL, from view: NSView, onRemove: (() -> Void)?) {
         preview?.close()
         guard let img = NSImage(contentsOf: url) else { return }
         let maxW: CGFloat = 360, maxH: CGFloat = 240
         let scale = min(maxW / max(img.size.width, 1), maxH / max(img.size.height, 1), 1)
         let size = NSSize(width: max(img.size.width * scale, 120), height: max(img.size.height * scale, 40))
-        let bar: CGFloat = removeTag == nil ? 0 : 32
+        let bar: CGFloat = onRemove == nil ? 0 : 32
         let box = NSView(frame: NSRect(x: 0, y: 0, width: size.width + 16, height: size.height + 16 + bar))
         let iv = NSImageView(frame: NSRect(x: 8, y: 8 + bar, width: size.width, height: size.height))
         iv.image = img
         iv.imageScaling = .scaleProportionallyUpOrDown
         iv.setAccessibilityLabel("Capture preview")
         box.addSubview(iv)
-        if let tag = removeTag {
+        previewRemove = onRemove
+        if onRemove != nil {
             let remove = FirstMouseButton(title: "Remove", target: self, action: #selector(removeFromPreview(_:)))
             remove.bezelStyle = .rounded
             remove.controlSize = .small
-            remove.tag = tag
             remove.sizeToFit()
             remove.frame.origin = NSPoint(x: box.frame.width - 8 - remove.frame.width, y: 6)
             box.addSubview(remove)
@@ -1208,12 +1258,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     @objc private func removeFromPreview(_ sender: NSButton) {
+        let remove = previewRemove
+        previewRemove = nil
         preview?.close()
-        guard extraImages.indices.contains(sender.tag) else { return }
-        extraImages.remove(at: sender.tag)
+        remove?()
+        refocus()
+    }
+
+    private func removeExtra(at index: Int) {
+        guard extraImages.indices.contains(index) else { return }
+        extraImages.remove(at: index)
         layoutChips()
         releaseNote()
-        refocus()
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -1249,22 +1305,54 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
+    // What Shift+Tab reaches, in order: the failure button, the capture
+    // thumbnail, then the chips. The arrows move along it.
+    private var keyStops: [NSView] {
+        var stops: [NSView] = []
+        if let fb = failButton { stops.append(fb) }
+        if let t = thumbnail, image != nil { stops.append(t) }
+        return stops + chipViews.filter { $0.isEnabled }
+    }
+
     private func focusChips() {
-        if let fb = failButton { panel?.makeFirstResponder(fb); return }
-        guard let first = chipViews.first(where: { $0.isEnabled }) else { return }
+        guard let first = keyStops.first else { return }
         panel?.makeFirstResponder(first)
     }
 
+    private func moveFocus(from view: NSView, by step: Int) {
+        let stops = keyStops
+        guard let i = stops.firstIndex(where: { $0 === view }) else { return refocus() }
+        panel?.makeFirstResponder(stops[min(max(i + step, 0), stops.count - 1)])
+    }
+
+    // Keys on the thumbnail: Space shows the capture; the first capture
+    // can't be removed (Esc drops the whole panel).
+    private func stopKeyed(_ v: NSView, _ key: ChipKey, _ event: NSEvent) {
+        if mirror == nil { armIdle() }
+        switch key {
+        case .remove where event.keyCode == 49: previewMain()
+        case .remove: break
+        case .previous: moveFocus(from: v, by: -1)
+        case .next: moveFocus(from: v, by: 1)
+        case .back: refocus()
+        case .backAndType:
+            refocus()
+            field?.keyDown(with: event)
+        }
+    }
+
     private func chipKeyed(_ b: ChipButton, _ key: ChipKey, _ event: NSEvent) {
-        guard let i = chipViews.firstIndex(where: { $0 === b }) else { return }
         if mirror == nil { armIdle() }
         let isCapture = b.action == #selector(previewImage(_:))
+        let isWindow = b.action == #selector(previewWindowShot(_:))
         switch key {
         case .remove where isCapture && event.keyCode == 49: previewImage(b)
         case .remove where isCapture: removeImage(b)
+        case .remove where isWindow && event.keyCode == 49: previewWindowShot(b)
+        case .remove where isWindow: removeChip(b)
         case .remove: b.performClick(nil)
-        case .previous: panel?.makeFirstResponder(chipViews[max(i - 1, 0)])
-        case .next: panel?.makeFirstResponder(chipViews[min(i + 1, chipViews.count - 1)])
+        case .previous: moveFocus(from: b, by: -1)
+        case .next: moveFocus(from: b, by: 1)
         case .back: refocus()
         case .backAndType:
             refocus()
@@ -1507,7 +1595,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         fnMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self, !self.menuOpen else { return event }
             switch fnAction(keyCode: event.keyCode, fnDown: event.modifierFlags.contains(.function),
-                            onIcon: self.icon != nil) {
+                            onIcon: self.icon != nil,
+                            typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))) {
             case .none: break
             case .expandAndHold:
                 self.expand()
@@ -1525,7 +1614,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             self.micLive = Self.dictationMicLive()
             guard self.micLive else { return }
             self.dictationEndedAt = Date()
-            if expandsForDictation(micLive: true, onIcon: self.icon != nil) { self.expand() }
+            if expandsForDictation(micLive: true, onIcon: self.icon != nil,
+                                   typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))) {
+                self.expand()
+            }
         }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
@@ -1577,7 +1669,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.autoresizingMask = [.width, .height]
         p.contentView = content
 
-        let iv = NSImageView(frame: NSRect(x: 10, y: 10, width: thumb, height: thumb))
+        let iv = ThumbView(frame: NSRect(x: 10, y: 10, width: thumb, height: thumb))
         iv.image = NSImage(contentsOf: url)
         iv.imageScaling = .scaleProportionallyUpOrDown
         iv.wantsLayer = true
@@ -1586,6 +1678,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         iv.autoresizingMask = [.minYMargin]
         iv.toolTip = "Click to see the capture"
         iv.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(previewMain)))
+        iv.setAccessibilityElement(true)
+        iv.setAccessibilityRole(.button)
+        iv.setAccessibilityLabel("Capture 1. Space to show")
+        iv.onPress = { [weak self] in self?.previewMain() }
+        iv.onKey = { [weak self, weak iv] key, event in
+            guard let self, let iv else { return }
+            self.stopKeyed(iv, key, event)
+        }
         content.addSubview(iv)
 
         let x = thumb + 20, w = width - x - 12
@@ -2458,6 +2558,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                                  right: content.bounds.width - 12)
         for (b, x) in zip(buttons, laid.xs) { if let x { b.frame.origin.x = x } }
         s.frame.size.width = max(laid.statusRight - s.frame.minX, 0)
+        // A failed follow-up's action sits right after its message.
+        if let fb = failButton, let cell = s.cell {
+            s.frame.size.width = max(min(cell.cellSize.width, laid.statusRight - s.frame.minX - fb.frame.width - 6), 0)
+            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
+        }
     }
 
     // Typing or removing a capture brings the reply's own status back.
@@ -2643,10 +2748,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
         failureOutput = output
         failureAction = failure?.action
-        guard let failure, mirror == nil, let s = status, let content = s.superview else {
+        guard let failure, let s = status, let content = s.superview else {
             failButton?.removeFromSuperview()
             failButton = nil
             layoutStatus()
+            fitMirrorStatus()
             return
         }
         let b = failButton ?? ChipButton(title: "", target: self, action: #selector(runFailureAction))
@@ -2662,13 +2768,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // Space presses it; Delete does nothing here.
             case .remove where event.keyCode == 49: self?.runFailureAction()
             case .remove: break
-            case .next: if let first = self?.chipViews.first { self?.panel?.makeFirstResponder(first) }
+            case .next: if let b = self?.failButton { self?.moveFocus(from: b, by: 1) }
             default: self?.refocus()
             }
         }
         if b.superview == nil { content.addSubview(b) }
         failButton = b
         layoutStatus()
+        fitMirrorStatus()
     }
 
     @objc private func runFailureAction() {
@@ -2817,6 +2924,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         icon = nil
         preview?.close()
         preview = nil
+        failButton = nil; failureAction = nil; failureOutput = nil
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []
