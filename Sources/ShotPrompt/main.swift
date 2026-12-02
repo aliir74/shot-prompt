@@ -2290,10 +2290,22 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     // The thread or terminal is already open; vanish at once, no fade.
                     self.panel?.animationBehavior = .none
                     self.dismiss()
-                case .notice(let text):
+                case .notice(var text):
                     // A late poll of the reply must not write over the notice.
                     if self.mirror != nil { self.mirrorGen += 1 }
-                    self.showNotice(text)
+                    var whole: String?
+                    // The thread's name measured in the status line, not counted.
+                    if case .thread(let id) = sentTo, let t = self.threads.first(where: { $0.id == id }),
+                       let s = self.status, let content = s.superview {
+                        let font = s.font ?? NSFont.systemFont(ofSize: 11)
+                        let room = content.bounds.width - s.frame.minX - 12 - 8
+                        let name = threadName(t, threads: self.threads) {
+                            NSAttributedString(string: "✓ Added to " + $0, attributes: [.font: font]).size().width <= room
+                        }
+                        text = "✓ Added to " + name
+                        whole = "Added to \(t.title) \u{00B7} \(t.project)"
+                    }
+                    self.showNotice(text, toolTip: whole)
                 case .failure(let failure):
                     self.followUpSending = false
                     self.statusNoted = self.mirror != nil
@@ -2408,16 +2420,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 NSAttributedString(string: text, attributes: [.font: subFont]).size().width <= labelWidth - 12
             }
             let others = otherNames(of: t)
-            if fits(fullSubtitle) {
-                subtitle = fullSubtitle
-            } else if let short = distinctThreadChipLabel(title: t.title, project: t.project, others: others,
-                                                          maxTitleChars: t.title.count,
-                                                          fits: { fits("in " + $0.dropFirst(2)) }) {
-                subtitle = "in " + short.dropFirst(2)
-            } else {
-                // Nothing distinct fits: the smallest distinct form, still one thread's name.
-                subtitle = "in " + minThreadChipLabel(title: t.title, project: t.project, others: others).dropFirst(2)
-            }
+            subtitle = fits(fullSubtitle) ? fullSubtitle
+                : "in " + fitThreadChipLabel(title: t.title, project: t.project, others: others,
+                                             maxTitleChars: t.title.count, fits: { fits("in " + $0.dropFirst(2)) }).dropFirst(2)
         }
         let oneLine = typed.replacingOccurrences(of: "\n", with: " ")
         let para = NSMutableParagraphStyle()
@@ -2973,7 +2978,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // "✓ Added to <thread>" across the status row for a moment, while the
     // keyboard goes back to the app in front; then the panel closes.
-    private func showNotice(_ text: String) {
+    private func showNotice(_ text: String, toolTip: String? = nil) {
         sent = true
         chip?.isHidden = true
         gear?.isHidden = true
@@ -2987,7 +2992,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 notice.addAttribute(.foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: 1))
             }
             s.attributedStringValue = notice
-            s.toolTip = nil
+            s.toolTip = toolTip
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }

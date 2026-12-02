@@ -571,12 +571,14 @@ public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure
 
 // A thread named for a one-line status: "title · project" whole when short,
 // else shortened so it still names only this thread among the open ones.
-public func threadName(_ t: OpenThread, threads: [OpenThread], maxChars: Int = 48) -> String {
+// `fits` gets the name alone; the caller measures it in place (default: 48 characters).
+public func threadName(_ t: OpenThread, threads: [OpenThread],
+                       fits: (String) -> Bool = { $0.count <= 48 }) -> String {
     let full = "\(t.title) \u{00B7} \(t.project)"
-    guard full.count > maxChars else { return full }
+    if fits(full) { return full }
     let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
     let label = fitThreadChipLabel(title: t.title, project: t.project, others: others,
-                                   maxTitleChars: t.title.count) { $0.count - 2 <= maxChars }
+                                   maxTitleChars: t.title.count) { fits(String($0.dropFirst(2))) }
     return String(label.dropFirst(2))
 }
 

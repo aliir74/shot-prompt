@@ -524,7 +524,7 @@ final class TargetPickerTests: XCTestCase {
     // A name that just overflows keeps most of its title, not 22 characters.
     func testSlightOverflowKeepsMostOfTheTitle() {
         let t = OpenThread(id: "a", title: "Fix checkout total calculation for wholesale orders", project: "shop")
-        let name = threadName(t, threads: [t], maxChars: 50)
+        let name = threadName(t, threads: [t]) { $0.count <= 50 }
         XCTAssertTrue(name.hasSuffix("\u{00B7} shop"), name)
         XCTAssertGreaterThan(name.count, 40, name)
         XCTAssertLessThanOrEqual(name.count, 50, name)
