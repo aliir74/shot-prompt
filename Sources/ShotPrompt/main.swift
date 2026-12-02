@@ -2025,7 +2025,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
             let keep = b.attributedTitle
             b.attributedTitle = NSAttributedString(string: minThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)), attributes: attrs)
-            let need = min(ceil(bc.cellSize.width) + 6, b.frame.maxX - s.frame.minX - extra - 40)
+            // Without a failure the hint keeps its whole width; a chip that
+            // would crowd it out takes its own row instead (below).
+            let keepHint = failButton == nil ? ceil(cell.cellSize.width) + TargetChipMetrics.gap : extra + 40
+            let need = min(ceil(bc.cellSize.width) + 6, b.frame.maxX - s.frame.minX - keepHint)
             b.attributedTitle = keep
             if b.frame.width < need {
                 b.frame = NSRect(x: b.frame.maxX - need, y: b.frame.minY, width: need, height: b.frame.height)
