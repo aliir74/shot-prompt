@@ -893,6 +893,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             layoutChips()
         case .full:
             showFailureAction(nil)
+            status?.toolTip = nil
             status?.stringValue = "\(maxCaptures) captures at most; remove one to add another"
             layoutStatus()
             // In a reply panel the next poll must not write over it.
@@ -2019,7 +2020,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
             let keep = b.attributedTitle
             b.attributedTitle = NSAttributedString(string: threadChipLabel(title: t.title, project: t.project,
-                                                                          chars: threadChipMinTitleChars), attributes: attrs)
+                                                                          chars: threadChipMinTitleChars,
+                                                                          siblings: siblingTitles(of: t)), attributes: attrs)
             let need = min(ceil(bc.cellSize.width), b.frame.maxX - s.frame.minX - extra - 40)
             b.attributedTitle = keep
             if b.frame.width < need {
@@ -2034,6 +2036,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
+    private func siblingTitles(of t: OpenThread) -> [String] {
+        threads.filter { $0.project == t.project && $0.id != t.id }.map(\.title)
+    }
+
     // The chip's whole label; a shrunk thread chip shows a shorter one.
     private var chipFullTitle: NSAttributedString?
     // A shrunk thread chip keeps its project: the title is cut, not the end.
@@ -2042,7 +2048,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
               b.attributedTitle.length > 0 else { return }
         let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
         // The button's own cell says what fits, insets included.
-        let label = fitThreadChipLabel(title: t.title, project: t.project) {
+        let label = fitThreadChipLabel(title: t.title, project: t.project, siblings: siblingTitles(of: t)) {
             b.attributedTitle = NSAttributedString(string: $0, attributes: attrs)
             return (b.cell?.cellSize.width ?? .infinity) <= b.frame.width
         }

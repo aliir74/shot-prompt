@@ -329,20 +329,46 @@ public let threadChipTitleChars = 22
 // The fewest title characters a thread chip shows: two threads in one
 // project stay apart. The hint beside it gives way first.
 public let threadChipMinTitleChars = 8
+// A project name longer than this is cut too, so the chip's minimum always
+// fits beside the status; the tooltip and the picker show it whole.
+public let threadChipProjectChars = 24
+
+// A title cut to about `chars` that still tells it apart from the other
+// threads in its project: when a plain cut matches theirs, the start stays
+// and the cut jumps to the word where the titles part ("Fix…total…").
+public func distinctCut(_ title: String, to chars: Int, siblings: [String] = []) -> String {
+    let plain = cutTitle(title, to: chars)
+    let clashing = siblings.filter { $0 != title && cutTitle($0, to: chars) == plain }
+    guard !clashing.isEmpty, title.count > chars else { return plain }
+    let t = Array(title)
+    // Where the title first differs from every clashing sibling.
+    let split = clashing.map { s in zip(t, Array(s)).prefix { $0 == $1 }.count }.max() ?? 0
+    var start = min(split, t.count - 1)
+    while start > 0 && t[start - 1] != " " { start -= 1 }
+    let head = String(t.prefix(3))
+    if start <= 3 { return plain }
+    let room = max(chars - 4, 4)
+    let rest = String(t[start...])
+    let window = rest.count > room
+        ? String(rest.prefix(room)).trimmingCharacters(in: .whitespaces) + "…" : rest
+    return head + "…" + window
+}
 
 // The thread chip's label with the title cut to `chars`; "· project" stays whole.
-public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars) -> String {
-    "→ \(cutTitle(title, to: chars)) \u{00B7} \(project)"
+public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars,
+                            siblings: [String] = []) -> String {
+    "→ \(distinctCut(title, to: chars, siblings: siblings)) \u{00B7} \(cutTitle(project, to: threadChipProjectChars))"
 }
 
 // A thread chip with less room than its label: the title gives up characters
 // first, down to `threadChipMinTitleChars`, so "· project" stays whole.
-public func fitThreadChipLabel(title: String, project: String, fits: (String) -> Bool) -> String {
+public func fitThreadChipLabel(title: String, project: String, siblings: [String] = [],
+                               fits: (String) -> Bool) -> String {
     for chars in stride(from: threadChipTitleChars, to: threadChipMinTitleChars, by: -1) {
-        let label = threadChipLabel(title: title, project: project, chars: chars)
+        let label = threadChipLabel(title: title, project: project, chars: chars, siblings: siblings)
         if fits(label) { return label }
     }
-    return threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars)
+    return threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars, siblings: siblings)
 }
 
 // The project read from the window arrives a moment after the panel opens.
@@ -359,7 +385,8 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
             return TargetChip(label: "→ thread", toThread: true, toolTip: "Adds to an open thread (Tab to change)")
         }
         // The project too, so the chip alone says where it goes.
-        return TargetChip(label: threadChipLabel(title: t.title, project: t.project), toThread: true,
+        let siblings = threads.filter { $0.project == t.project && $0.id != t.id }.map(\.title)
+        return TargetChip(label: threadChipLabel(title: t.title, project: t.project, siblings: siblings), toThread: true,
                           toolTip: "Adds to: \(t.title) · \(t.project) (Tab to change)")
     case .newThread(let root):
         let entry = entries.first { $0.root == root }

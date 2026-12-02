@@ -428,4 +428,22 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(fitThreadChipLabel(title: "Fix checkout total rounding", project: "storefront") { _ in false },
                        "→ " + cutTitle("Fix checkout total rounding", to: threadChipMinTitleChars) + " \u{00B7} storefront")
     }
+
+    func testShortTitleTellsSiblingThreadsApart() {
+        let a = "Fix checkout total rounding", b = "Fix checkout tax calculation"
+        let ca = distinctCut(a, to: threadChipMinTitleChars, siblings: [b])
+        let cb = distinctCut(b, to: threadChipMinTitleChars, siblings: [a])
+        XCTAssertNotEqual(ca, cb)
+        XCTAssertTrue(ca.hasPrefix("Fix…"))
+        XCTAssertTrue(ca.contains("tota"))
+        XCTAssertTrue(cb.contains("tax"))
+        // No clash: the plain cut.
+        XCTAssertEqual(distinctCut(a, to: 8, siblings: ["Draft post"]), cutTitle(a, to: 8))
+        XCTAssertEqual(distinctCut(a, to: 40, siblings: [b]), a)
+        let la = fitThreadChipLabel(title: a, project: "storefront", siblings: [b]) { _ in false }
+        let lb = fitThreadChipLabel(title: b, project: "storefront", siblings: [a]) { _ in false }
+        XCTAssertNotEqual(la, lb)
+        XCTAssertTrue(la.hasSuffix("\u{00B7} storefront"))
+        XCTAssertEqual(lb, "→ Fix…tax… \u{00B7} storefront")
+    }
 }
