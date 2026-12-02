@@ -2357,6 +2357,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         target = picked!
         chip?.isHidden = true
         gear?.isHidden = true
+        // The destination's own row goes with the chip.
+        destRow = 0
         // What was sent is gone; the thumbnail stays.
         contextReads += 1
         Self.discard(window?.windowShot)
@@ -2940,6 +2942,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         sent = true
         chip?.isHidden = true
         gear?.isHidden = true
+        if destRow > 0 {
+            destRow = 0
+            layoutChips()
+        }
         if let s = status, let content = s.superview {
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
             // Readable body text; only the check mark is green.
