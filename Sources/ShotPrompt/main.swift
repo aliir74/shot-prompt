@@ -892,6 +892,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             extraImages.append(url)
             layoutChips()
         case .full:
+            showFailureAction(nil)
             status?.stringValue = "\(maxCaptures) captures at most; remove one to add another"
             layoutStatus()
             // In a reply panel the next poll must not write over it.
@@ -2002,11 +2003,28 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A thread chip down to its project: "· ↩ retry" goes first (the
         // button and Enter still retry), so the thread's title comes back.
         let retry = " \u{00B7} \u{21A9} retry"
-        if case .thread = target, !b.attributedTitle.string.contains("\u{00B7}"), s.stringValue.hasSuffix(retry) {
+        if case .thread = target, b.cell.map({ $0.cellSize.width > b.frame.width + 0.5 }) == true,
+           s.stringValue.hasSuffix(retry) {
             s.stringValue = String(s.stringValue.dropLast(retry.count))
             return layoutStatus()
         }
-        s.frame.size.width = max(min(l.hintWidth - extra, cell.cellSize.width), 0)
+        // The destination outranks the hint: a thread chip keeps a short title
+        // and its whole project, and the hint (or failure text) is cut instead.
+        var hintWidth = l.hintWidth
+        if case .thread(let id) = target, let t = threads.first(where: { $0.id == id }), let bc = b.cell {
+            let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
+            let keep = b.attributedTitle
+            b.attributedTitle = NSAttributedString(string: threadChipLabel(title: t.title, project: t.project,
+                                                                          chars: threadChipMinTitleChars), attributes: attrs)
+            let need = min(ceil(bc.cellSize.width), b.frame.maxX - s.frame.minX - extra - 40)
+            b.attributedTitle = keep
+            if b.frame.width < need {
+                b.frame = NSRect(x: b.frame.maxX - need, y: b.frame.minY, width: need, height: b.frame.height)
+                hintWidth = max(b.frame.minX - TargetChipMetrics.gap - s.frame.minX, 0)
+                fitThreadChip(b)
+            }
+        }
+        s.frame.size.width = max(min(hintWidth - extra, cell.cellSize.width), 0)
         if let fb = failButton {
             fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
         }
@@ -2263,6 +2281,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             chipViews.forEach { $0.isEnabled = true }
             extraImages = []
             layoutChips()
+            showFailureAction(nil)
             status?.stringValue = replyView(nil, waited: 0, toThread: true).status
             status?.textColor = .secondaryLabelColor
             status?.toolTip = nil
@@ -2393,6 +2412,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         f.isEditable = true
         f.needsDisplay = true
         chipViews.forEach { $0.isEnabled = true }
+        showFailureAction(nil)
         if let s = status {
             s.stringValue = replyView(nil, waited: 0, toThread: toThread).status
             s.textColor = .secondaryLabelColor
@@ -2430,6 +2450,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         settling = true
         statusNoted = false
         settleButton?.isHidden = true
+        showFailureAction(nil)
         status?.stringValue = settlingStatus
         status?.textColor = .secondaryLabelColor
         status?.toolTip = nil
@@ -2567,7 +2588,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func applyStatus(_ view: ReplyView) {
         guard let m = mirror, let s = status else { return }
         let chrome = replyChrome(view: view, hasURL: m.url != nil, sending: followUpSending || settling)
-        openButton?.isHidden = !chrome.showsOpen
         copyButton?.isHidden = !chrome.showsCopy
         settleButton?.isHidden = !chrome.showsSettle
         if !statusHeld(sending: followUpSending || settling, noted: statusNoted, actedSinceNote: actedSinceNote) {
@@ -2580,14 +2600,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             case .normal: s.textColor = .secondaryLabelColor
             }
         }
+        lastShowsOpen = chrome.showsOpen
         fitMirrorStatus()
     }
 
     // The buttons under a reply sit right to left (Settle, Copy, Open in T3),
     // and the status line runs up to the ones that show. They come and go, so
     // both are placed each time.
+    private var lastShowsOpen = false
     private func fitMirrorStatus() {
         guard mirror != nil, let s = status, let content = s.superview else { return }
+        // While "Open T3" offers the way back, "Open in T3" steps aside: one control.
+        openButton?.isHidden = !lastShowsOpen || failureAction == .openT3
         let buttons = [settleButton, copyButton, openButton].compactMap { $0 }
         let laid = replyButtonsX(widths: buttons.map(\.frame.width), shown: buttons.map { !$0.isHidden },
                                  right: content.bounds.width - 12)
@@ -2781,9 +2805,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var failureAction: FailureAction?
     private var failButton: ChipButton?
     private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
-        // Under a reply, "Open in T3" already opens T3; a second "Open T3" beside it is noise.
-        let opensT3 = mirror != nil && openButton?.isHidden == false
-        let failure = opensT3 && failure?.action == .openT3 ? nil : failure
         failureOutput = output
         failureAction = failure?.action
         guard let failure, let s = status, let content = s.superview else {
@@ -2818,6 +2839,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     @objc private func runFailureAction() {
         switch failureAction {
+        case .openT3? where mirror?.url != nil:
+            // Under a reply: the thread itself, which opens T3 too.
+            openInT3()
+            status?.stringValue = "Opening T3\u{2026} \u{00B7} \u{21A9} retry"
         case .openT3?:
             guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) else { return }
             let config = NSWorkspace.OpenConfiguration()
@@ -2928,8 +2953,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func dismiss() {
         mirrorGen += 1
-        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []
-        mirror = nil; mirrorView = nil; shownBlocks = []; activity = nil
+        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []; lastShowsOpen = false
+        mirror = nil; mirrorView = nil; shownBlocks = []; activity = nil; lastShowsOpen = false
         followUpSending = false; statusNoted = false; actedSinceNote = false
         panel?.onMouseDown = nil; panel?.onSettleKey = nil
         settling = false

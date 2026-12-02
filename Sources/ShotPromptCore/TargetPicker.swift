@@ -326,14 +326,23 @@ public struct TargetChip: Equatable {
 // A thread's title on the chip, before its project.
 public let threadChipTitleChars = 22
 
+// The fewest title characters a thread chip shows: two threads in one
+// project stay apart. The hint beside it gives way first.
+public let threadChipMinTitleChars = 8
+
+// The thread chip's label with the title cut to `chars`; "· project" stays whole.
+public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars) -> String {
+    "→ \(cutTitle(title, to: chars)) \u{00B7} \(project)"
+}
+
 // A thread chip with less room than its label: the title gives up characters
-// first, so "· project" stays whole; at the end only the project is left.
+// first, down to `threadChipMinTitleChars`, so "· project" stays whole.
 public func fitThreadChipLabel(title: String, project: String, fits: (String) -> Bool) -> String {
-    for chars in stride(from: threadChipTitleChars, through: 4, by: -1) {
-        let label = "→ \(cutTitle(title, to: chars)) \u{00B7} \(project)"
+    for chars in stride(from: threadChipTitleChars, to: threadChipMinTitleChars, by: -1) {
+        let label = threadChipLabel(title: title, project: project, chars: chars)
         if fits(label) { return label }
     }
-    return "→ \(project)"
+    return threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars)
 }
 
 // The project read from the window arrives a moment after the panel opens.
@@ -350,7 +359,7 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
             return TargetChip(label: "→ thread", toThread: true, toolTip: "Adds to an open thread (Tab to change)")
         }
         // The project too, so the chip alone says where it goes.
-        return TargetChip(label: "→ \(cutTitle(t.title, to: threadChipTitleChars)) \u{00B7} \(t.project)", toThread: true,
+        return TargetChip(label: threadChipLabel(title: t.title, project: t.project), toThread: true,
                           toolTip: "Adds to: \(t.title) · \(t.project) (Tab to change)")
     case .newThread(let root):
         let entry = entries.first { $0.root == root }
