@@ -1977,9 +1977,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The chip at the right edge as wide as its label, the hint at full width
     // first; a long message takes the room and the chip shrinks to its minimum.
-    private func layoutStatus() {
+    private func layoutStatus(trimmed: Bool = false) {
         guard mirror == nil else { return }
         guard let s = status, let cell = s.cell else { return }
+        // A failure's text starts whole each time; it is cut again only if the row is still short.
+        if !trimmed, let full = failureText, failButton != nil, s.stringValue != full, full.hasPrefix(s.stringValue) {
+            s.stringValue = full
+        }
         guard let b = chip else {
             // No target chip (a chat app or the clipboard): the hint, then the failure button.
             let extra = failButton.map { $0.frame.width + 6 } ?? 0
@@ -2006,7 +2010,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if case .thread = target, b.cell.map({ $0.cellSize.width > b.frame.width + 0.5 }) == true,
            s.stringValue.hasSuffix(retry) {
             s.stringValue = String(s.stringValue.dropLast(retry.count))
-            return layoutStatus()
+            return layoutStatus(trimmed: true)
         }
         // The destination outranks the hint: a thread chip keeps a short title
         // and its whole project, and the hint (or failure text) is cut instead.
@@ -2804,9 +2808,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var failureOutput: String?
     private var failureAction: FailureAction?
     private var failButton: ChipButton?
+    private var failureText: String?
     private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
         failureOutput = output
         failureAction = failure?.action
+        failureText = failure?.message
         guard let failure, let s = status, let content = s.superview else {
             failButton?.removeFromSuperview()
             failButton = nil
@@ -2987,7 +2993,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         icon = nil
         preview?.close()
         preview = nil
-        failButton = nil; failureAction = nil; failureOutput = nil
+        failButton = nil; failureAction = nil; failureOutput = nil; failureText = nil
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []
