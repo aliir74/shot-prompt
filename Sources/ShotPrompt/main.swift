@@ -2298,7 +2298,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     if case .thread(let id) = sentTo, let t = self.threads.first(where: { $0.id == id }),
                        let s = self.status, let content = s.superview {
                         let font = s.font ?? NSFont.systemFont(ofSize: 11)
-                        let room = content.bounds.width - s.frame.minX - 12 - 8
+                        let room = self.noticeRoom(s, in: content)
                         let name = threadName(t, threads: self.threads) {
                             NSAttributedString(string: "✓ Added to " + $0, attributes: [.font: font]).size().width <= room
                         }
@@ -2702,8 +2702,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // and the status line runs up to the ones that show. They come and go, so
     // both are placed each time.
     private var lastShowsOpen = false
+    // An "Added to" notice owns the footer until the panel closes.
+    private var noticeShown = false
     private func fitMirrorStatus() {
-        guard mirror != nil, let s = status, let content = s.superview else { return }
+        guard mirror != nil, !noticeShown, let s = status, let content = s.superview else { return }
         // While "Open T3" offers the way back, "Open in T3" steps aside: one control.
         openButton?.isHidden = !lastShowsOpen || failureAction == .openT3
         let buttons = [settleButton, copyButton, openButton].compactMap { $0 }
@@ -2978,13 +2980,25 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // "✓ Added to <thread>" across the status row for a moment, while the
     // keyboard goes back to the app in front; then the panel closes.
+    // The notice starts where the prompt and chips start (the gear is gone),
+    // and both the name's measuring and the wrap test use this width.
+    private var noticeX: CGFloat { PanelMetrics.inputX(mirroring: mirror != nil) }
+    private func noticeRoom(_ s: NSTextField, in content: NSView) -> CGFloat {
+        max(content.bounds.width - noticeX - 20, 0)
+    }
+
     private func showNotice(_ text: String, toolTip: String? = nil) {
         sent = true
         chip?.isHidden = true
         gear?.isHidden = true
+        // After a reply, the notice takes the whole footer: the reply's
+        // buttons step aside so nothing sits over the thread's name.
+        [settleButton, copyButton, openButton].forEach { $0?.isHidden = true }
+        noticeShown = true
         if destRow > 0 { setDestRow(0) }
         if let s = status, let content = s.superview {
-            s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
+            s.frame.origin.x = noticeX
+            s.frame.size.width = noticeRoom(s, in: content)
             // Readable body text; only the check mark is green.
             let notice = NSMutableAttributedString(string: text, attributes: [
                 .foregroundColor: NSColor.labelColor, .font: s.font ?? NSFont.systemFont(ofSize: 11)])
@@ -2995,15 +3009,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             s.toolTip = toolTip
             // A name that still doesn't fit one line wraps to a second, over
             // the chips (what they named is already sent), never tail-cut.
-            if notice.size().width > s.frame.width - 4 {
+            if notice.size().width > s.frame.width {
                 chipViews.forEach { $0.isHidden = true }
                 s.cell?.wraps = true
                 s.cell?.lineBreakMode = .byWordWrapping
                 s.maximumNumberOfLines = 2
                 s.frame.size.height = 30
+                s.frame.origin.y = 8  // a gap under the prompt when no chips sit there
             }
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                 userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                                 userInfo: [.announcement: toolTip ?? text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
         if let p = panel {
             p.keyable = false
@@ -3062,7 +3077,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func dismiss() {
         mirrorGen += 1
-        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []; activity = nil; lastShowsOpen = false
+        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []; activity = nil; lastShowsOpen = false; noticeShown = false
         followUpSending = false; statusNoted = false; actedSinceNote = false
         panel?.onMouseDown = nil; panel?.onSettleKey = nil
         settling = false
