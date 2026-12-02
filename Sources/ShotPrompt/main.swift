@@ -2052,6 +2052,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             b.frame = NSRect(x: x, y: PanelMetrics.bottom - 10, width: w, height: h)
             row = h + 4
             hintWidth = content.bounds.width - 12 - x
+            // The status has the row to itself now: the failure's whole text comes back.
+            if let full = failureText, failButton != nil { s.stringValue = full }
         } else if let bc = b.cell {
             bc.wraps = false
             bc.lineBreakMode = .byTruncatingTail
