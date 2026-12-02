@@ -2304,6 +2304,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let fb = failButton {
             fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
         }
+        // Still short of room: "↩ Retry" goes before the error's words are
+        // cut (the button and Enter still retry).
+        if !trimmed, statusText.hasSuffix(retry), cell.cellSize.width > s.frame.width + 0.5 {
+            setStatus(String(statusText.dropLast(retry.count)), tone: statusTone)
+            return layoutStatus(trimmed: true)
+        }
         if row != destRow { setDestRow(row) }
     }
 
