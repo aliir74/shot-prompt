@@ -188,7 +188,10 @@ public enum MirrorMetrics {
     public static let thumbHeight: CGFloat = 30
     public static let header: CGFloat = 10 + thumbHeight + 8
     public static let gap: CGFloat = 8
-    public static let minReply: CGFloat = 44
+    // The follow-up box: room above and below the prompt inside its rounded field.
+    public static let fieldInset: CGFloat = 6
+    // Small, so a short reply (or the working spinner alone) leaves no empty band.
+    public static let minReply: CGFloat = 20
     public static let maxReply: CGFloat = 420
     // How close to the bottom counts as "at the bottom" for following new text.
     public static let followSlack: CGFloat = 24
@@ -204,10 +207,10 @@ public struct MirrorFit: Equatable {
 }
 
 // A reply panel, bottom to top: the status row, the chips, the follow-up
-// prompt, the reply, the thumbnail row. The reply grows to its content, from
+// prompt in its field, the reply, the thumbnail row. The reply grows to its content, from
 // minReply up to maxReply or what the screen has room for, then scrolls.
 public func fitMirror(replyContent: CGFloat, promptHeight: CGFloat, chips: CGFloat, visibleHeight: CGFloat) -> MirrorFit {
-    let replyY = PanelMetrics.bottom + chips + promptHeight + MirrorMetrics.gap
+    let replyY = PanelMetrics.bottom + chips + promptHeight + 2 * MirrorMetrics.fieldInset + MirrorMetrics.gap
     let room = visibleHeight - 16 - replyY - MirrorMetrics.gap - MirrorMetrics.header
     let cap = max(MirrorMetrics.minReply, min(MirrorMetrics.maxReply, room))
     let content = ceil(replyContent)
