@@ -2983,8 +2983,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // The notice starts where the prompt and chips start (the gear is gone),
     // and both the name's measuring and the wrap test use this width.
     private var noticeX: CGFloat { PanelMetrics.inputX(mirroring: mirror != nil) }
+    // The text's room: the label's frame less the cell's 2pt inset each side.
     private func noticeRoom(_ s: NSTextField, in content: NSView) -> CGFloat {
-        max(content.bounds.width - noticeX - 20, 0)
+        max(content.bounds.width - noticeX - 20 - 4, 0)
     }
 
     private func showNotice(_ text: String, toolTip: String? = nil) {
@@ -2998,7 +2999,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if destRow > 0 { setDestRow(0) }
         if let s = status, let content = s.superview {
             s.frame.origin.x = noticeX
-            s.frame.size.width = noticeRoom(s, in: content)
+            s.frame.size.width = noticeRoom(s, in: content) + 4
             // Readable body text; only the check mark is green.
             let notice = NSMutableAttributedString(string: text, attributes: [
                 .foregroundColor: NSColor.labelColor, .font: s.font ?? NSFont.systemFont(ofSize: 11)])
@@ -3009,7 +3010,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             s.toolTip = toolTip
             // A name that still doesn't fit one line wraps to a second, over
             // the chips (what they named is already sent), never tail-cut.
-            if notice.size().width > s.frame.width {
+            if notice.size().width > noticeRoom(s, in: content) {
                 chipViews.forEach { $0.isHidden = true }
                 s.cell?.wraps = true
                 s.cell?.lineBreakMode = .byWordWrapping
