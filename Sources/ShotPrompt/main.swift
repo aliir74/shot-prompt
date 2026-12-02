@@ -2993,6 +2993,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             }
             s.attributedStringValue = notice
             s.toolTip = toolTip
+            // A name that still doesn't fit one line wraps to a second, over
+            // the chips (what they named is already sent), never tail-cut.
+            if notice.size().width > s.frame.width - 4 {
+                chipViews.forEach { $0.isHidden = true }
+                s.cell?.wraps = true
+                s.cell?.lineBreakMode = .byWordWrapping
+                s.maximumNumberOfLines = 2
+                s.frame.size.height = 30
+            }
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
