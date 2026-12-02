@@ -552,6 +552,17 @@ final class PopupRowView: NSTableRowView {
 final class PopupCell: NSTableCellView {
     private let title: NSTextField
     private let detail: NSTextField?
+    private let icon: NSImageView?
+
+    // Every pickable row leads with what it is: a speech bubble for an open
+    // thread, a folder for a project, a plus for adding a folder.
+    private static func icon(_ name: String) -> NSImageView {
+        let v = NSImageView()
+        v.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        v.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        v.imageScaling = .scaleNone
+        return v
+    }
 
     init(_ row: PopupRow) {
         switch row {
@@ -560,6 +571,7 @@ final class PopupCell: NSTableCellView {
             title.font = .systemFont(ofSize: 11, weight: .semibold)
             title.textColor = .secondaryLabelColor
             detail = nil
+            icon = nil
         case .item(let item):
             title = NSTextField(labelWithString: item.title)
             title.font = .systemFont(ofSize: 13)
@@ -572,27 +584,23 @@ final class PopupCell: NSTableCellView {
                 d.alignment = .right
                 detail = d
             }
+            if case .thread = item.target { icon = Self.icon("bubble.left") } else { icon = Self.icon("folder") }
         case .addFolder:
-            title = NSTextField(labelWithString: "")
-            // A folder symbol marks it as an action, not a project.
-            let text = NSMutableAttributedString()
-            if let symbol = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .regular)) {
-                let pic = NSTextAttachment()
-                pic.image = symbol
-                pic.bounds = NSRect(x: 0, y: -2, width: symbol.size.width, height: symbol.size.height)
-                text.append(NSAttributedString(attachment: pic))
-                text.append(NSAttributedString(string: " "))
-            }
-            text.append(NSAttributedString(string: addFolderTitle))
-            text.addAttributes([.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor],
-                               range: NSRange(location: 0, length: text.length))
-            title.attributedStringValue = text
+            title = NSTextField(labelWithString: addFolderTitle)
+            title.font = .systemFont(ofSize: 13)
+            title.textColor = .secondaryLabelColor
             detail = nil
+            icon = Self.icon("plus")
         }
         title.lineBreakMode = .byTruncatingTail
         super.init(frame: .zero)
         addSubview(title)
+        textField = title
+        if let i = icon {
+            addSubview(i)
+            // As the cell's image view it turns white on the selected row, like the text.
+            imageView = i
+        }
         if let d = detail { addSubview(d) }
         if case .item(let item) = row { toolTip = item.toolTip }
         if case .addFolder = row { toolTip = addFolderToolTip }
@@ -602,15 +610,20 @@ final class PopupCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let h = bounds.height, inset: CGFloat = 10
+        let h = bounds.height, inset: CGFloat = 6
         var right = bounds.width - inset
         if let d = detail {
             let w = ceil(d.fittingSize.width)
             d.frame = NSRect(x: right - w, y: (h - d.fittingSize.height) / 2, width: w, height: d.fittingSize.height)
             right -= w + 8
         }
+        var x = inset
+        if let i = icon {
+            i.frame = NSRect(x: x, y: (h - 16) / 2, width: 16, height: 16)
+            x += 16 + 6
+        }
         let th = title.fittingSize.height
-        title.frame = NSRect(x: inset, y: (h - th) / 2, width: max(right - inset, 0), height: th)
+        title.frame = NSRect(x: x, y: (h - th) / 2, width: max(right - x, 0), height: th)
     }
 }
 
@@ -647,21 +660,28 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         window.contentView = content
 
         let sh = PopupMetrics.searchHeight
-        // The same left edge as the rows' text.
-        search = NSTextField(frame: NSRect(x: 10, y: height - sh + (sh - 20) / 2, width: width - 20, height: 20))
+        // A rounded field with a magnifier, like Spotlight's. It is a plain
+        // text field inside, so Esc and the arrows still reach the delegate.
+        let well = NSView(frame: NSRect(x: 8, y: height - 8 - 26, width: width - 16, height: 26))
+        well.wantsLayer = true
+        well.layer?.cornerRadius = 7
+        well.autoresizingMask = [.width, .minYMargin]
+        content.addSubview(well)
+        searchWell = well
+        let glass = NSImageView(frame: NSRect(x: 8, y: 5, width: 16, height: 16))
+        glass.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        glass.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        glass.contentTintColor = .secondaryLabelColor
+        well.addSubview(glass)
+        search = NSTextField(frame: NSRect(x: 28, y: 3, width: well.bounds.width - 36, height: 20))
         search.isBordered = false
         search.drawsBackground = false
         search.focusRingType = .none
         search.font = .systemFont(ofSize: 13)
         search.cell?.isScrollable = true
         search.cell?.wraps = false
-        search.autoresizingMask = [.width, .minYMargin]
-        content.addSubview(search)
-        // A hairline between the search field and the list.
-        let rule = NSBox(frame: NSRect(x: 10, y: height - sh, width: width - 20, height: 1))
-        rule.boxType = .separator
-        rule.autoresizingMask = [.width, .minYMargin]
-        content.addSubview(rule)
+        search.autoresizingMask = [.width]
+        well.addSubview(search)
 
         let pad = PopupMetrics.padding
         let sv = NSScrollView(frame: NSRect(x: 0, y: pad / 2, width: width, height: height - sh - pad))
@@ -676,7 +696,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.headerView = nil
-        table.style = .plain
+        // Rounded selection inset from the edges, as in Spotlight and menus.
+        table.style = .inset
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
@@ -690,6 +711,22 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         table.delegate = self
         table.target = self
         table.action = #selector(rowClicked)
+        paintWell()
+        appearanceObservation = content.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.paintWell() }
+        }
+    }
+
+    private var searchWell: NSView?
+    private var appearanceObservation: NSKeyValueObservation?
+
+    private func paintWell() {
+        guard let well = searchWell else { return }
+        well.effectiveAppearance.performAsCurrentDrawingAppearance {
+            well.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+            well.layer?.borderWidth = 0.5
+            well.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
+        }
     }
 
     // The first rows, with the current target selected.
