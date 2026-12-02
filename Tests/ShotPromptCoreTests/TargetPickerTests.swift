@@ -477,4 +477,24 @@ final class TargetPickerTests: XCTestCase {
                                       others: [ChipName(title: "Deploy", project: "storefront-checkout-service-stage")]) { $0.count <= 30 }
         XCTAssertTrue(prod.contains("prod"), prod)
     }
+
+    // Names that differ in two places can't all be told apart in a short
+    // label: the fitter says so (nil), and the panel gives the destination a row.
+    func testNoDistinctShortLabelMeansOwnRow() {
+        let projects = ["storefront-checkout-service-staging-us-east-1-cluster-a",
+                        "storefront-checkout-service-staging-us-east-1-cluster-b",
+                        "storefront-checkout-service-production-us-east-1-cluster-a",
+                        "storefront-checkout-service-production-us-east-1-cluster-b"]
+        let names = projects.map { ChipName(title: "Deploy", project: $0) }
+        for n in names {
+            let others = names.filter { $0 != n }
+            XCTAssertNil(distinctThreadChipLabel(title: n.title, project: n.project, others: others) { $0.count <= 30 })
+            let roomy = distinctThreadChipLabel(title: n.title, project: n.project, others: others) { $0.count <= 80 }
+            XCTAssertNotNil(roomy)
+        }
+        let roomy = names.map { n in
+            distinctThreadChipLabel(title: n.title, project: n.project, others: names.filter { $0 != n }) { $0.count <= 80 }!
+        }
+        XCTAssertEqual(Set(roomy).count, roomy.count)
+    }
 }

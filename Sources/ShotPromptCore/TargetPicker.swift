@@ -396,13 +396,21 @@ public func minThreadChipLabel(title: String, project: String, others: [ChipName
 // the characters that tell this thread from the others.
 public func fitThreadChipLabel(title: String, project: String, others: [ChipName] = [],
                                fits: (String) -> Bool) -> String {
+    distinctThreadChipLabel(title: title, project: project, others: others, fits: fits)
+        ?? minThreadChipLabel(title: title, project: project, others: others)
+}
+
+// The longest label that fits and names only this thread, or nil when none
+// does: then the destination needs its own row.
+public func distinctThreadChipLabel(title: String, project: String, others: [ChipName] = [],
+                                    fits: (String) -> Bool) -> String? {
     for pc in threadChipProjectSteps {
         for chars in stride(from: threadChipTitleChars, through: threadChipMinTitleChars, by: -1) {
             let label = threadChipLabel(title: title, project: project, chars: chars, projectChars: pc, others: others)
             if fits(label) { return label }
         }
     }
-    return minThreadChipLabel(title: title, project: project, others: others)
+    return nil
 }
 
 // The project read from the window arrives a moment after the panel opens.

@@ -1194,11 +1194,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let layout = chipLayout(widths: chipViews.map { $0.fittingSize.width },
                                 x: PanelMetrics.inputX(mirroring: mirror != nil), maxX: PanelMetrics.width - 12)
         for (b, f) in zip(chipViews, layout.frames) {
-            b.frame = NSRect(x: f.minX, y: PanelMetrics.bottom - 10 + layout.height - f.maxY,
+            b.frame = NSRect(x: f.minX, y: PanelMetrics.bottom - 10 + destRow + layout.height - f.maxY,
                              width: f.width, height: f.height)
             content.addSubview(b)
         }
-        chipsHeight = layout.height
+        chipsHeight = layout.height + destRow
         fitPrompt()
     }
 
@@ -1999,6 +1999,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // width is a few points short and would cut the hint off.
         let extra = failButton.map { $0.frame.width + 6 } ?? 0
         if let full = chipFullTitle { b.attributedTitle = full }
+        b.cell?.wraps = false
+        b.cell?.lineBreakMode = .byTruncatingTail
         let l = targetLayout(containerWidth: s.superview?.bounds.width ?? 0,
                              labelWidth: b.attributedTitle.size().width,
                              hintMinX: s.frame.minX,
@@ -2028,11 +2030,45 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 fitThreadChip(b)
             }
         }
+        // No short label tells this thread apart in the room left: the
+        // destination takes its own row above the status, whole and wrapped,
+        // and the status keeps the full width for the error and its button.
+        var row: CGFloat = 0
+        if case .thread(let id) = target, let t = threads.first(where: { $0.id == id }), let bc = b.cell,
+           bc.cellSize.width > b.frame.width + 0.5, let content = s.superview {
+            let x = s.frame.minX
+            let w = content.bounds.width - 12 - x
+            let attrs = b.attributedTitle.attributes(at: 0, effectiveRange: nil)
+            let para = NSMutableParagraphStyle()
+            para.alignment = .left
+            para.lineBreakMode = .byWordWrapping
+            var wrapped = attrs
+            wrapped[.paragraphStyle] = para
+            b.attributedTitle = NSAttributedString(string: "\u{2192} \(t.title) \u{00B7} \(t.project)", attributes: wrapped)
+            bc.wraps = true
+            bc.lineBreakMode = .byWordWrapping
+            let h = max(ceil(bc.cellSize(forBounds: NSRect(x: 0, y: 0, width: w - TargetChipMetrics.padding, height: 400)).height) + 4,
+                        TargetChipMetrics.height)
+            b.frame = NSRect(x: x, y: PanelMetrics.bottom - 10, width: w, height: h)
+            row = h + 4
+            hintWidth = content.bounds.width - 12 - x
+        } else if let bc = b.cell {
+            bc.wraps = false
+            bc.lineBreakMode = .byTruncatingTail
+        }
         s.frame.size.width = max(min(hintWidth - extra, cell.cellSize.width), 0)
         if let fb = failButton {
             fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
         }
+        if row != destRow {
+            destRow = row
+            layoutChips()
+        }
     }
+
+    // The height of the destination's own row, when it has one (0 when the
+    // chip fits beside the status).
+    private var destRow: CGFloat = 0
 
     private func otherNames(of t: OpenThread) -> [ChipName] {
         threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
@@ -3002,7 +3038,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         failButton = nil; failureAction = nil; failureOutput = nil; failureText = nil
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
-        chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []
+        chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
         threads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1
