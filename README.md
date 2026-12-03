@@ -125,11 +125,14 @@ To show the reply for a new thread, the command prints the thread's URL as its l
 
 **Download:** get `ShotPrompt-<version>.dmg` from the [latest release](https://github.com/aliir74/shot-prompt/releases/latest), open it, and drag ShotPrompt to Applications. Open it once: it starts at login from then on (turn that off in its menu), and the welcome note says where your screenshots will go. Until releases are notarized, macOS blocks the first open because Apple has not checked the app: click Done, then **System Settings > Privacy & Security > Open Anyway**. If macOS says the app is damaged instead, run `xattr -dr com.apple.quarantine /Applications/ShotPrompt.app` and open it again.
 
-**Homebrew** (once the tap is published):
+**Homebrew:**
 
 ```sh
+brew trust --cask aliir74/tap/shotprompt   # Homebrew 7 asks before loading a third-party cask
 brew install --cask aliir74/tap/shotprompt
 ```
+
+The same first-open step applies: Open Anyway, or the `xattr` command above.
 
 **From source** (macOS 13+, Swift 5.9+), as a LaunchAgent that restarts if it dies:
 
@@ -143,7 +146,7 @@ The app is ad-hoc signed with a designated requirement of just its bundle ID, so
 
 Uninstall: `launchctl bootout gui/$(id -u)/io.github.aliir74.shot-prompt`, then delete the plist in `~/Library/LaunchAgents` and the app.
 
-`scripts/package.sh <version>` builds the universal app and `.dmg` into `dist/`, signed and notarized when `DEVELOPER_ID` and the `NOTARY_*` variables are set. Pushing a `v*` tag runs it in CI (`.github/workflows/release.yml`) and attaches the `.dmg` to the release. `Casks/shotprompt.rb` is the Homebrew cask template; each release attaches it filled in (`shotprompt.rb`) to copy to the tap.
+`scripts/package.sh <version>` builds the universal app and `.dmg` into `dist/`, signed and notarized when `DEVELOPER_ID` and the `NOTARY_*` variables are set. Pushing a `v*` tag runs it in CI (`.github/workflows/release.yml`) and attaches the `.dmg` to the release. `Casks/shotprompt.rb` is the Homebrew cask template; each release fills it in, attaches it (`shotprompt.rb`) and pushes it to [aliir74/homebrew-tap](https://github.com/aliir74/homebrew-tap) with `scripts/publish-cask.sh` (needs the `HOMEBREW_TAP_DEPLOY_KEY` secret).
 
 ## Tests
 
