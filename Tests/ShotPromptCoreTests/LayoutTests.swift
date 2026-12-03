@@ -81,12 +81,12 @@ final class LayoutTests: XCTestCase {
 
     func testPopupHeight() {
         let item = PopupRow.item(PopupItem(target: .thread(id: "1"), title: "t", detail: "", toolTip: ""))
-        // 34 search + (2 headers × 22 + 3 rows × 24) + 8 padding. Plain literals: CI's
+        // 40 search + (2 headers × 22 + 3 rows × 26) + 8 padding. Plain literals: CI's
         // compiler times out type-checking the sum next to the enum array.
         let rows: [PopupRow] = [.header("a"), item, item, .header("b"), item]
-        XCTAssertEqual(popupHeight(rows), 158)
-        XCTAssertEqual(popupHeight([]), 42)
-        XCTAssertEqual(popupHeight(Array(repeating: item, count: 20)), 462, "34 + 420 cap + 8: the list caps and scrolls")
+        XCTAssertEqual(popupHeight(rows), 170)
+        XCTAssertEqual(popupHeight([]), 48)
+        XCTAssertEqual(popupHeight(Array(repeating: item, count: 20)), 488, "40 + 440 cap + 8: the list caps and scrolls")
         XCTAssertLessThanOrEqual(2 * PopupMetrics.headerHeight + 15 * PopupMetrics.rowHeight, PopupMetrics.maxListHeight)
         XCTAssertEqual(PopupMetrics.padding, 8)
         XCTAssertEqual(PopupMetrics.gap, 4)
@@ -123,19 +123,21 @@ final class LayoutTests: XCTestCase {
     }
 
     func testFitMirror() {
+        // replyY: 42 status row + 18 prompt + 2 × 6 field inset + 8 gap.
         XCTAssertEqual(fitMirror(replyContent: 100, promptHeight: 18, chips: 0, visibleHeight: 900),
-                       MirrorFit(replyY: 68, replyHeight: 100, scrolls: false, panelHeight: 260))
+                       MirrorFit(replyY: 80, replyHeight: 100, scrolls: false, panelHeight: 236))
         XCTAssertEqual(fitMirror(replyContent: 1000, promptHeight: 18, chips: 0, visibleHeight: 900),
-                       MirrorFit(replyY: 68, replyHeight: 420, scrolls: true, panelHeight: 580))
+                       MirrorFit(replyY: 80, replyHeight: 420, scrolls: true, panelHeight: 556))
         XCTAssertEqual(fitMirror(replyContent: 1000, promptHeight: 18, chips: 0, visibleHeight: 400),
-                       MirrorFit(replyY: 68, replyHeight: 224, scrolls: true, panelHeight: 384), "a short screen")
-        XCTAssertEqual(fitMirror(replyContent: 10, promptHeight: 18, chips: 0, visibleHeight: 900),
-                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: false, panelHeight: 204))
+                       MirrorFit(replyY: 80, replyHeight: 248, scrolls: true, panelHeight: 384), "a short screen")
+        // A short reply: the panel hugs it, no empty band under it.
+        XCTAssertEqual(fitMirror(replyContent: 16, promptHeight: 18, chips: 0, visibleHeight: 900),
+                       MirrorFit(replyY: 80, replyHeight: 20, scrolls: false, panelHeight: 156))
         XCTAssertEqual(fitMirror(replyContent: 500, promptHeight: 18, chips: 0, visibleHeight: 100),
-                       MirrorFit(replyY: 68, replyHeight: 44, scrolls: true, panelHeight: 204))
+                       MirrorFit(replyY: 80, replyHeight: 20, scrolls: true, panelHeight: 156))
         XCTAssertEqual(fitMirror(replyContent: 100, promptHeight: 36, chips: 24, visibleHeight: 900),
-                       MirrorFit(replyY: 110, replyHeight: 100, scrolls: false, panelHeight: 302))
-        XCTAssertEqual(MirrorMetrics.header, PanelMetrics.thumb + 20)
+                       MirrorFit(replyY: 122, replyHeight: 100, scrolls: false, panelHeight: 278))
+        XCTAssertEqual(MirrorMetrics.header, 48)
     }
 
     func testFollowsBottom() {
@@ -154,5 +156,22 @@ final class LayoutTests: XCTestCase {
         let none = replyButtonsX(widths: [40], shown: [false], right: 300)
         XCTAssertEqual(none.xs, [nil])
         XCTAssertEqual(none.statusRight, 300)
+    }
+
+    func testThumbFrameHugsTheImage() {
+        let box = CGRect(x: 10, y: 10, width: 64, height: 64)
+        // A wide capture: full width, top edge kept, no empty band above it.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 1600, height: 400), in: box, alignTop: true),
+                       CGRect(x: 10, y: 58, width: 64, height: 16))
+        // A tall one: full height, centred across.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 300, height: 600), in: box, alignTop: true),
+                       CGRect(x: 26, y: 10, width: 32, height: 64))
+        // A panorama is never a hairline.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 5000, height: 100), in: box, alignTop: true).height, 12)
+        // In the reply header it sits in the row's middle.
+        XCTAssertEqual(thumbFrame(image: CGSize(width: 400, height: 400), in: CGRect(x: 12, y: 100, width: 44, height: 30),
+                                  alignTop: false), CGRect(x: 19, y: 100, width: 30, height: 30))
+        // No size known: the whole box.
+        XCTAssertEqual(thumbFrame(image: .zero, in: box, alignTop: true), box)
     }
 }

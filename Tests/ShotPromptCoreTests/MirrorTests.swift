@@ -473,8 +473,10 @@ final class ReplyViewMirrorTests: XCTestCase {
         XCTAssertEqual(replyChrome(view: waiting, hasURL: false),
                        ReplyChrome(showsOpen: false, showsCopy: true, showsSettle: false, tone: .attention))
         let done = view(snap("completed", ("assistant_message", "completed", "A")))
+        // A finished reply keeps a way to the whole thread.
         XCTAssertEqual(replyChrome(view: done, hasURL: true),
-                       ReplyChrome(showsOpen: false, showsCopy: true, showsSettle: true, tone: .normal))
+                       ReplyChrome(showsOpen: true, showsCopy: true, showsSettle: true, tone: .normal))
+        XCTAssertFalse(replyChrome(view: done, hasURL: false).showsOpen)
         // A follow-up on its way: the run on screen is no longer the thread's last.
         XCTAssertFalse(replyChrome(view: done, hasURL: true, sending: true).showsSettle)
         let toolsOnly = view(snap("completed", tool))

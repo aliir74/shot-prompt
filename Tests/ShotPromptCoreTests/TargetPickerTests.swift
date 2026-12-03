@@ -344,9 +344,11 @@ final class TargetPickerTests: XCTestCase {
         let entries = pickerEntries(projects: [Project(title: "A", root: "/w/a"), Project(title: "B", root: "/w/b")],
                                     defaultRoot: "/w/a")
         XCTAssertEqual(targetChip(.thread(id: "1"), threads: threads, entries: entries),
-                       TargetChip(label: "→ Fix the picker", toThread: true,
+                       TargetChip(label: "→ Fix the picker \u{00B7} app", toThread: true,
                                   toolTip: "Adds to: Fix the picker · app (Tab to change)"))
         XCTAssertEqual(targetChip(.thread(id: "9"), threads: threads, entries: entries).label, "→ thread")
+        let two = threads + [OpenThread(id: "2", title: "Draft post", project: "blog")]
+        XCTAssertEqual(targetChip(.thread(id: "1"), threads: two, entries: entries).label, "→ Fix the picker \u{00B7} app")
         XCTAssertTrue(targetChip(.thread(id: "9"), threads: threads, entries: entries).toThread)
         XCTAssertEqual(targetChip(.newThread(root: "/w/a"), threads: threads, entries: entries),
                        TargetChip(label: "+ A", toThread: false, toolTip: "New thread in /w/a (Tab to change)"))
@@ -358,13 +360,15 @@ final class TargetPickerTests: XCTestCase {
                        "Starts Codex in /w/a (Tab to change)")
         let long = String(repeating: "y", count: threadTitleChars + 5)
         XCTAssertEqual(targetChip(.thread(id: "2"), threads: [OpenThread(id: "2", title: long, project: "app")],
-                                  entries: entries).label, "→ " + cutTitle(long))
+                                  entries: entries).label, "→ " + cutTitle(long, to: threadChipTitleChars) + " \u{00B7} app")
     }
 
     func testTargetHint() {
-        XCTAssertEqual(targetHint(hasPicker: true), "↩ send · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true), "↩ new thread · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true, target: .newThread(root: "/w/a")), "↩ new thread · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true, target: .thread(id: "1")), "↩ add · ⇥ change")
         XCTAssertEqual(targetHint(hasPicker: false), "↩ new thread · esc dismiss")
-        XCTAssertEqual(targetHint(hasPicker: true, app: .codex), "↩ send · ⇥ change")
+        XCTAssertEqual(targetHint(hasPicker: true, app: .codex), "↩ Codex · ⇥ change")
         XCTAssertEqual(targetHint(hasPicker: false, app: .claudeApp), "↩ Claude app · esc dismiss")
         XCTAssertEqual(targetHint(hasPicker: false, app: .clipboard), "↩ Clipboard · esc dismiss")
     }
@@ -372,16 +376,166 @@ final class TargetPickerTests: XCTestCase {
     func testSendOutcome() {
         let threads = [OpenThread(id: "1", title: "Fix the picker", project: "app")]
         XCTAssertEqual(sendOutcome(ok: false, output: "boom", target: .thread(id: "1"), threads: threads),
-                       .failure("failed: boom"))
+                       .failure(SendFailure(message: "Couldn\u{2019}t send \u{00B7} \u{21A9} retry", action: .copyError)))
+        XCTAssertEqual(sendOutcome(ok: false, output: "t3-dispatch: T3 is not running (connection refused)",
+                                   target: .newThread(root: "/w/a"), threads: threads),
+                       .failure(SendFailure(message: "T3 isn\u{2019}t running \u{00B7} \u{21A9} retry", action: .openT3)))
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .newThread(root: "/w/a"), threads: threads), .close)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "1"), threads: threads),
-                       .notice("✓ Added to Fix the picker"))
+                       .notice("✓ Added to Fix the picker \u{00B7} app"))
         let long = String(repeating: "z", count: threadTitleChars + 5)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "2"),
                                    threads: [OpenThread(id: "2", title: long, project: "app")]),
-                       .notice("✓ Added to \(cutTitle(long))"))
+                       .notice("✓ Added to \(long) \u{00B7} app"))
+        // Two long titles that part near the end get different notices.
+        let pair = [OpenThread(id: "w", title: "Fix checkout total calculation for wholesale orders", project: "shop"),
+                    OpenThread(id: "r", title: "Fix checkout total calculation for retail orders", project: "shop")]
+        let nw = sendOutcome(ok: true, output: "", target: .thread(id: "w"), threads: pair)
+        let nr = sendOutcome(ok: true, output: "", target: .thread(id: "r"), threads: pair)
+        XCTAssertNotEqual(nw, nr)
         XCTAssertEqual(sendOutcome(ok: true, output: "", target: .thread(id: "9"), threads: threads),
                        .notice("✓ Added to thread"))
-        XCTAssertEqual(addedNoticeSeconds, 1)
+        XCTAssertEqual(addedNoticeSeconds, 2)
+    }
+
+    func testSendFailure() {
+        XCTAssertEqual(sendFailure(output: "T3 is not running", t3Installed: false),
+                       SendFailure(message: "Couldn\u{2019}t send \u{00B7} \u{21A9} retry", action: .copyError))
+        XCTAssertEqual(sendFailure(output: accessibilityFailure),
+                       SendFailure(message: "Allow ShotPrompt in Accessibility, then \u{21A9}", action: .openAccessibility))
+        XCTAssertEqual(sendFailure(output: "Codex is not installed"),
+                       SendFailure(message: "Codex isn\u{2019}t installed", action: .copyError))
+        XCTAssertEqual(sendFailure(output: "could not open a terminal").message,
+                       "No terminal opened \u{00B7} \u{21A9} retry")
+        XCTAssertEqual(sendFailure(output: "cannot read the screenshot"),
+                       SendFailure(message: "Can\u{2019}t read the capture \u{00B7} \u{21A9} retry", action: .copyError))
+        XCTAssertEqual(FailureAction.openT3.title, "Open T3")
+        XCTAssertEqual(FailureAction.openAccessibility.title, "Open Settings")
+        XCTAssertEqual(FailureAction.copyError.title, "Copy error")
+    }
+
+    func testLateMatchKeepsTarget() {
+        XCTAssertTrue(lateMatchKeepsTarget(hasText: true, picked: false))
+        XCTAssertFalse(lateMatchKeepsTarget(hasText: false, picked: false))
+        XCTAssertFalse(lateMatchKeepsTarget(hasText: true, picked: true))
+    }
+
+    func testReplySubtitle() {
+        let threads = [OpenThread(id: "1", title: "Fix the picker", project: "app")]
+        let entries = pickerEntries(projects: [Project(title: "A", root: "/w/a")], defaultRoot: "/w/a")
+        XCTAssertEqual(replySubtitle(.thread(id: "1"), threads: threads, entries: entries), "in Fix the picker \u{00B7} app")
+        XCTAssertEqual(replySubtitle(.thread(id: "9"), threads: threads, entries: entries), "in an open T3 thread")
+        XCTAssertEqual(replySubtitle(.newThread(root: "/w/a"), threads: threads, entries: entries), "new T3 thread in A")
+        XCTAssertEqual(replySubtitle(.newThread(root: "/w/zz"), threads: threads, entries: entries), "new T3 thread in zz")
+    }
+
+    func testShrunkThreadChipKeepsProject() {
+        let full = fitThreadChipLabel(title: "Fix checkout total rounding", project: "storefront") { _ in true }
+        XCTAssertEqual(full, "→ " + cutTitle("Fix checkout total rounding", to: threadChipTitleChars) + " \u{00B7} storefront")
+        let short = fitThreadChipLabel(title: "Fix checkout total rounding", project: "storefront") { $0.count <= 26 }
+        XCTAssertTrue(short.hasSuffix("\u{00B7} storefront"))
+        XCTAssertTrue(short.hasPrefix("→ Fix"))
+        XCTAssertLessThanOrEqual(short.count, 26)
+        // Never below the minimum: the title stays recognisable, the project whole.
+        XCTAssertEqual(fitThreadChipLabel(title: "Fix checkout total rounding", project: "storefront") { _ in false },
+                       "→ " + cutTitle("Fix checkout total rounding", to: threadChipMinTitleChars) + " \u{00B7} storefront")
+    }
+
+    func testShortTitleTellsSiblingThreadsApart() {
+        let a = "Fix checkout total rounding", b = "Fix checkout tax calculation"
+        let ca = distinctCut(a, to: threadChipMinTitleChars, siblings: [b])
+        let cb = distinctCut(b, to: threadChipMinTitleChars, siblings: [a])
+        XCTAssertNotEqual(ca, cb)
+        XCTAssertTrue(ca.hasPrefix("Fix…"))
+        XCTAssertTrue(ca.contains("tota"))
+        XCTAssertTrue(cb.contains("tax"))
+        // No clash: the plain cut.
+        XCTAssertEqual(distinctCut(a, to: 8, siblings: ["Draft post"]), cutTitle(a, to: 8))
+        XCTAssertEqual(distinctCut(a, to: 40, siblings: [b]), a)
+        // Titles that part too close to the start keep the plain cut.
+        XCTAssertEqual(distinctCut("Abcdef", to: 4, siblings: ["Abcdeg"]), cutTitle("Abcdef", to: 4))
+        XCTAssertNil(differingParts("fix-total", clashing: ["fix-badge"]))
+        let la = fitThreadChipLabel(title: a, project: "storefront", others: [ChipName(title: b, project: "storefront")]) { _ in false }
+        let lb = fitThreadChipLabel(title: b, project: "storefront", others: [ChipName(title: a, project: "storefront")]) { _ in false }
+        XCTAssertNotEqual(la, lb)
+        XCTAssertTrue(la.hasSuffix("\u{00B7} storefront"))
+        XCTAssertEqual(lb, "→ Fix…tax… \u{00B7} storefront")
+    }
+
+    // Every open thread's chip label differs from every other's, at every width.
+    func testChipLabelsNeverCollide() {
+        let names = [
+            ChipName(title: "Fix checkout storefront.example.com", project: "web"),
+            ChipName(title: "Fix checkout storefront.example.org", project: "web"),
+            ChipName(title: "Fix checkout total rounding", project: "storefront"),
+            ChipName(title: "Fix checkout tax calculation", project: "storefront"),
+            ChipName(title: "Deploy", project: "storefront-checkout-service-prod"),
+            ChipName(title: "Deploy", project: "storefront-checkout-service-stage"),
+            ChipName(title: "Rate limiter returns 500 on burst", project: "api-server"),
+        ]
+        for chars in [threadChipMinTitleChars, 12, threadChipTitleChars] {
+            let labels = names.map { n in
+                threadChipLabel(title: n.title, project: n.project, chars: chars, others: names.filter { $0 != n })
+            }
+            XCTAssertEqual(Set(labels).count, labels.count, "chars \(chars): \(labels)")
+        }
+        // At the failure footer's width (about 30 characters), every fitted label
+        // still fits and still differs: prod and stage stay apart.
+        for width in [22, 26, 30, 40] {
+            let fitted = names.map { n in
+                fitThreadChipLabel(title: n.title, project: n.project, others: names.filter { $0 != n }) { $0.count <= width }
+            }
+            XCTAssertEqual(Set(fitted).count, fitted.count, "width \(width): \(fitted)")
+            if width >= 26 { XCTAssertTrue(fitted.allSatisfy { $0.count <= width }, "width \(width): \(fitted)") }
+        }
+        let prod = fitThreadChipLabel(title: "Deploy", project: "storefront-checkout-service-prod",
+                                      others: [ChipName(title: "Deploy", project: "storefront-checkout-service-stage")]) { $0.count <= 30 }
+        XCTAssertTrue(prod.contains("prod"), prod)
+    }
+
+    // Names that differ in two places can't all be told apart in a short
+    // label: the fitter says so (nil), and the panel gives the destination a row.
+    func testNoDistinctShortLabelMeansOwnRow() {
+        let projects = ["storefront-checkout-service-staging-us-east-1-cluster-a",
+                        "storefront-checkout-service-staging-us-east-1-cluster-b",
+                        "storefront-checkout-service-production-us-east-1-cluster-a",
+                        "storefront-checkout-service-production-us-east-1-cluster-b"]
+        let names = projects.map { ChipName(title: "Deploy", project: $0) }
+        for n in names {
+            let others = names.filter { $0 != n }
+            XCTAssertNil(distinctThreadChipLabel(title: n.title, project: n.project, others: others) { $0.count <= 30 })
+            let roomy = distinctThreadChipLabel(title: n.title, project: n.project, others: others) { $0.count <= 80 }
+            XCTAssertNotNil(roomy)
+        }
+        let roomy = names.map { n in
+            distinctThreadChipLabel(title: n.title, project: n.project, others: names.filter { $0 != n }) { $0.count <= 80 }!
+        }
+        XCTAssertEqual(Set(roomy).count, roomy.count)
+    }
+
+    func testNamesDifferingInTwoPlacesKeepBothParts() {
+        let names = ["storefront-checkout-service-staging-us-east-1-cluster-a",
+                     "storefront-checkout-service-staging-us-east-1-cluster-b",
+                     "storefront-checkout-service-production-us-east-1-cluster-a",
+                     "storefront-checkout-service-production-us-east-1-cluster-b"]
+        let cuts = names.map { n in distinctCut(n, to: 24, siblings: names) }
+        XCTAssertEqual(Set(cuts).count, 4, "\(cuts)")
+        XCTAssertEqual(cuts[3], "storefront…production…cluster-b")
+        // In a reply header's room (about 55 characters) all four names fit, distinct.
+        let all = names.map { ChipName(title: "Deploy", project: $0) }
+        let fitted = all.map { n in
+            distinctThreadChipLabel(title: n.title, project: n.project, others: all.filter { $0 != n }) { $0.count <= 55 }
+        }
+        XCTAssertFalse(fitted.contains(nil), "\(fitted)")
+        XCTAssertEqual(Set(fitted.compactMap { $0 }).count, 4)
+    }
+
+    // A name that just overflows keeps most of its title, not 22 characters.
+    func testSlightOverflowKeepsMostOfTheTitle() {
+        let t = OpenThread(id: "a", title: "Fix checkout total calculation for wholesale orders", project: "shop")
+        let name = threadName(t, threads: [t]) { $0.count <= 50 }
+        XCTAssertTrue(name.hasSuffix("\u{00B7} shop"), name)
+        XCTAssertGreaterThan(name.count, 40, name)
+        XCTAssertLessThanOrEqual(name.count, 50, name)
     }
 }

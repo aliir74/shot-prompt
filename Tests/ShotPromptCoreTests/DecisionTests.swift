@@ -217,4 +217,31 @@ extension DecisionTests {
         XCTAssertFalse(k("s", option: true))
         XCTAssertFalse(k("s", control: true))
     }
+
+    func testChipKeys() {
+        XCTAssertEqual(textCommand("insertBacktab:", hasPicker: true), .focusChips)
+        XCTAssertEqual(textCommand("insertBacktab:", hasPicker: false, mirroring: true), .focusChips)
+        XCTAssertEqual(chipKey(keyCode: 51), .remove)   // Delete
+        XCTAssertEqual(chipKey(keyCode: 117), .remove)  // Forward Delete
+        XCTAssertEqual(chipKey(keyCode: 49), .remove)   // Space
+        XCTAssertEqual(chipKey(keyCode: 123), .previous)
+        XCTAssertEqual(chipKey(keyCode: 124), .next)
+        XCTAssertEqual(chipKey(keyCode: 48), .back)     // Tab
+        XCTAssertEqual(chipKey(keyCode: 36), .back)     // Return
+        XCTAssertEqual(chipKey(keyCode: 0), .backAndType)
+    }
+
+    func testTypeToOpenSetting() {
+        XCTAssertTrue(typeToOpenSetting(nil))
+        XCTAssertFalse(typeToOpenSetting(false))
+        XCTAssertFalse(typeToOpenSetting("NO"))
+        XCTAssertTrue(typeToOpenSetting(true))
+    }
+
+    func testClickOnlyIgnoresDictation() {
+        XCTAssertFalse(expandsForDictation(micLive: true, onIcon: true, typeToOpen: false))
+        XCTAssertTrue(expandsForDictation(micLive: true, onIcon: true))
+        XCTAssertEqual(fnAction(keyCode: fnKeyCode, fnDown: true, onIcon: true, typeToOpen: false), .hold)
+        XCTAssertEqual(fnAction(keyCode: fnKeyCode, fnDown: true, onIcon: true), .expandAndHold)
+    }
 }

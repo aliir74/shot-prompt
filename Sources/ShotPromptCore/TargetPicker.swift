@@ -312,7 +312,7 @@ public func resolveTarget(picked: SendTarget?, remembered: SendTarget?, detected
 
 // A long thread title, cut with an ellipsis to `chars` characters.
 public func cutTitle(_ title: String, to chars: Int = threadTitleChars) -> String {
-    title.count > chars ? String(title.prefix(chars - 1)) + "…" : title
+    title.count > chars ? String(title.prefix(chars - 1)).trimmingCharacters(in: .whitespaces) + "…" : title
 }
 
 // The chip at the bottom right of the panel that names where Enter sends.
@@ -323,6 +323,144 @@ public struct TargetChip: Equatable {
     public let toolTip: String
 }
 
+// A thread's title on the chip, before its project.
+public let threadChipTitleChars = 22
+
+// The fewest title characters a thread chip shows: two threads in one
+// project stay apart. The hint beside it gives way first.
+public let threadChipMinTitleChars = 8
+
+// A thread as the chip names it.
+public struct ChipName: Equatable {
+    public let title: String
+    public let project: String
+    public init(title: String, project: String) { self.title = title; self.project = project }
+}
+
+// A title cut to about `chars` that still tells it apart from the other
+// threads in its project: when a plain cut matches theirs, the start stays
+// and the cut jumps to where the titles part ("Fix…total…"), keeping the
+// first differing character in view.
+public func distinctCut(_ title: String, to chars: Int, siblings: [String] = []) -> String {
+    let plain = cutTitle(title, to: chars)
+    let clashing = siblings.filter { $0 != title && cutTitle($0, to: chars) == plain }
+    guard !clashing.isEmpty, title.count > chars else { return plain }
+    // Names made of parts ("service-production-us-east-1-cluster-b") that
+    // differ in more than one place keep every differing part.
+    if let parts = differingParts(title, clashing: clashing), parts.count <= chars + 8 { return parts }
+    let t = Array(title)
+    // Where the title first differs from every clashing sibling.
+    let split = min(clashing.map { s in zip(t, Array(s)).prefix { $0 == $1 }.count }.reduce(0, max), t.count - 1)
+    let room = max(chars - 4, 4)
+    var start = split
+    while start > 0 && t[start - 1] != " " { start -= 1 }
+    // A long word: start inside it, so the difference stays in the window.
+    if split - start >= room - 1 { start = max(split - room / 2, 0) }
+    if start <= 3 { return plain }
+    let rest = String(t[start...])
+    let window = rest.count > room
+        ? String(rest.prefix(room)).trimmingCharacters(in: .whitespaces) + "…" : rest
+    return String(t.prefix(3)) + "…" + window
+}
+
+// The first part of a name, then each part that differs from a clashing
+// name at the same place (with the part before it when it is short), joined
+// by "…". Nil when the name has fewer than three parts or only one differs.
+func differingParts(_ name: String, clashing: [String]) -> String? {
+    let seps = CharacterSet(charactersIn: "-_./ ")
+    func split(_ s: String) -> [String] { s.components(separatedBy: seps) }
+    let mine = split(name)
+    guard mine.count >= 3 else { return nil }
+    let theirs = clashing.map(split)
+    var keep = Set<Int>([0])
+    var differing = 0
+    for (i, part) in mine.enumerated() where i > 0 && theirs.contains(where: { i >= $0.count || $0[i] != part }) {
+        differing += 1
+        keep.insert(i)
+        if part.count < 3 { keep.insert(i - 1) }
+    }
+    guard differing >= 2 else { return nil }
+    // Rebuild with the name's own separators between kept neighbours.
+    let chars = Array(name)
+    var pieces: [String] = [], current = "", index = 0, lastKept = -2, sepBefore = ""
+    var i = 0
+    while i <= chars.count {
+        if i == chars.count || seps.contains(chars[i].unicodeScalars.first!) {
+            if keep.contains(index) {
+                if lastKept == index - 1, !pieces.isEmpty { pieces[pieces.count - 1] += sepBefore + current }
+                else { pieces.append(current) }
+                lastKept = index
+            }
+            if i < chars.count { sepBefore = String(chars[i]) }
+            current = ""; index += 1
+        } else {
+            current.append(chars[i])
+        }
+        i += 1
+    }
+    return pieces.joined(separator: "…")
+}
+
+// Project sizes the chip tries, longest first; nil is the whole name.
+public let threadChipProjectSteps: [Int?] = [nil, 24, 16, 12]
+
+func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipName]) -> String {
+    let siblings = all.filter { $0.project == n.project && $0 != n }.map(\.title)
+    let projects = Array(Set(all.map(\.project)))
+    let project = projectChars.map { distinctCut(n.project, to: $0, siblings: projects) } ?? n.project
+    return "→ \(distinctCut(n.title, to: chars, siblings: siblings)) \u{00B7} \(project)"
+}
+
+// The thread chip's label with the title cut to `chars` and the project to
+// `projectChars` (nil: whole), each keeping the part that tells it apart.
+// `others` are the other open threads: when the label still reads like one
+// of theirs at the same sizes, the whole title and project show instead.
+public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars,
+                            projectChars: Int? = nil, others: [ChipName] = []) -> String {
+    let me = ChipName(title: title, project: project)
+    let all = others + [me]
+    let label = shortChipLabel(me, chars: chars, projectChars: projectChars, all: all)
+    let clash = others.contains {
+        $0 != me && shortChipLabel($0, chars: chars, projectChars: projectChars, all: all) == label
+    }
+    return clash ? "→ \(title) \u{00B7} \(project)" : label
+}
+
+// The smallest label the chip shows; the footer makes room for it.
+public func minThreadChipLabel(title: String, project: String, others: [ChipName] = []) -> String {
+    threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars,
+                    projectChars: threadChipProjectSteps[threadChipProjectSteps.count - 1], others: others)
+}
+
+// A thread chip with less room than its label: the title gives up characters
+// first, down to `threadChipMinTitleChars`, then the project; every step keeps
+// the characters that tell this thread from the others.
+public func fitThreadChipLabel(title: String, project: String, others: [ChipName] = [],
+                               maxTitleChars: Int = threadChipTitleChars, fits: (String) -> Bool) -> String {
+    distinctThreadChipLabel(title: title, project: project, others: others, maxTitleChars: maxTitleChars, fits: fits)
+        ?? minThreadChipLabel(title: title, project: project, others: others)
+}
+
+// The longest label that fits and names only this thread, or nil when none
+// does: then the destination needs its own row.
+public func distinctThreadChipLabel(title: String, project: String, others: [ChipName] = [],
+                                    maxTitleChars: Int = threadChipTitleChars,
+                                    fits: (String) -> Bool) -> String? {
+    for pc in threadChipProjectSteps {
+        for chars in stride(from: max(maxTitleChars, threadChipMinTitleChars), through: threadChipMinTitleChars, by: -1) {
+            let label = threadChipLabel(title: title, project: project, chars: chars, projectChars: pc, others: others)
+            if fits(label) { return label }
+        }
+    }
+    return nil
+}
+
+// The project read from the window arrives a moment after the panel opens.
+// Before you type it may set the target; after, the target you see stays.
+public func lateMatchKeepsTarget(hasText: Bool, picked: Bool) -> Bool {
+    hasText && !picked
+}
+
 public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry],
                        app: Target = .command) -> TargetChip {
     switch target {
@@ -330,7 +468,9 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
         guard let t = threads.first(where: { $0.id == id }) else {
             return TargetChip(label: "→ thread", toThread: true, toolTip: "Adds to an open thread (Tab to change)")
         }
-        return TargetChip(label: "→ \(cutTitle(t.title))", toThread: true,
+        // The project too, so the chip alone says where it goes.
+        let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+        return TargetChip(label: threadChipLabel(title: t.title, project: t.project, others: others), toThread: true,
                           toolTip: "Adds to: \(t.title) · \(t.project) (Tab to change)")
     case .newThread(let root):
         let entry = entries.first { $0.root == root }
@@ -343,13 +483,30 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
 
 // The hint next to the gear; the chip says where Enter sends. A target with
 // no project (a chat app, the clipboard) has no chip, so the hint names it.
-public func targetHint(hasPicker: Bool, app: Target = .command) -> String {
+// With a picker, the hint says what Enter does with the chip's target:
+// "↩ new thread", "↩ add to thread", or the CLI it starts.
+public func targetHint(hasPicker: Bool, app: Target = .command, target: SendTarget? = nil) -> String {
     let name = app == .command ? "new thread" : app.title
-    return hasPicker ? "↩ send · ⇥ change" : "↩ \(name) · esc dismiss"
+    guard hasPicker else { return "↩ \(name) · esc dismiss" }
+    // Short, so the blue chip has room for the thread and its project.
+    if case .thread = target { return "↩ add · ⇥ change" }
+    return "↩ \(name) · ⇥ change"
+}
+
+// The line under the prompt in a reply panel's header: where the reply comes from.
+public func replySubtitle(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry]) -> String {
+    switch target {
+    case .thread(let id):
+        guard let t = threads.first(where: { $0.id == id }) else { return "in an open T3 thread" }
+        return "in \(t.title) \u{00B7} \(t.project)"
+    case .newThread(let root):
+        let name = entries.first { $0.root == root }?.name ?? (root as NSString).lastPathComponent
+        return "new T3 thread in \(name)"
+    }
 }
 
 // How long "✓ Added to" shows before the panel closes.
-public let addedNoticeSeconds: TimeInterval = 1
+public let addedNoticeSeconds: TimeInterval = 2
 
 public enum SendOutcome: Equatable {
     // A new thread opens in T3, which is confirmation enough.
@@ -357,12 +514,78 @@ public enum SendOutcome: Equatable {
     // Added to an existing thread: show this, then close.
     case notice(String)
     // Show this in red and keep the panel.
-    case failure(String)
+    case failure(SendFailure)
 }
 
-public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread]) -> SendOutcome {
-    guard ok else { return .failure("failed: \(output)") }
+// Whether a failed send's output says T3 is not running or not reachable.
+public func t3Unreachable(output: String) -> Bool {
+    let o = output.lowercased()
+    return ["not running", "econnrefused", "connection refused", "could not connect", "failed to connect"]
+        .contains { o.contains($0) }
+}
+
+// What the button next to a failed send's status does.
+public enum FailureAction: Equatable {
+    case openT3, openAccessibility, copyError
+
+    public var title: String {
+        switch self {
+        case .openT3: return "Open T3"
+        case .openAccessibility: return "Open Settings"
+        case .copyError: return "Copy error"
+        }
+    }
+}
+
+public struct SendFailure: Equatable {
+    // The status line, in red: what went wrong and that Enter tries again.
+    public let message: String
+    public let action: FailureAction
+}
+
+public let accessibilityFailure = "allow ShotPrompt in Privacy & Security > Accessibility, then press Enter again"
+
+// A failed send in plain words, with the one action that helps. The raw
+// output goes in the tooltip and behind Copy error; the prompt and captures stay.
+public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure {
+    let retry = " \u{00B7} \u{21A9} retry"
+    if output == accessibilityFailure {
+        return SendFailure(message: "Allow ShotPrompt in Accessibility, then \u{21A9}", action: .openAccessibility)
+    }
+    if t3Unreachable(output: output) && t3Installed {
+        return SendFailure(message: "T3 isn\u{2019}t running" + retry, action: .openT3)
+    }
+    // Short, so "↩ retry" and the button fit beside the target chip.
+    if output.hasSuffix(" is not installed") {
+        return SendFailure(message: output.replacingOccurrences(of: " is not installed", with: " isn\u{2019}t installed"),
+                           action: .copyError)
+    }
+    if output == "cannot read the screenshot" {
+        return SendFailure(message: "Can\u{2019}t read the capture" + retry, action: .copyError)
+    }
+    if output == "could not open a terminal" {
+        return SendFailure(message: "No terminal opened" + retry, action: .copyError)
+    }
+    return SendFailure(message: "Couldn\u{2019}t send" + retry, action: .copyError)
+}
+
+// A thread named for a one-line status: "title · project" whole when short,
+// else shortened so it still names only this thread among the open ones.
+// `fits` gets the name alone; the caller measures it in place (default: 48 characters).
+public func threadName(_ t: OpenThread, threads: [OpenThread],
+                       fits: (String) -> Bool = { $0.count <= 48 }) -> String {
+    let full = "\(t.title) \u{00B7} \(t.project)"
+    if fits(full) { return full }
+    let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+    let label = fitThreadChipLabel(title: t.title, project: t.project, others: others,
+                                   maxTitleChars: t.title.count) { fits(String($0.dropFirst(2))) }
+    return String(label.dropFirst(2))
+}
+
+public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
+                        t3Installed: Bool = true) -> SendOutcome {
+    guard ok else { return .failure(sendFailure(output: output, t3Installed: t3Installed)) }
     guard case .thread(let id) = target else { return .close }
-    let title = threads.first { $0.id == id }.map { cutTitle($0.title) } ?? "thread"
-    return .notice("✓ Added to \(title)")
+    guard let t = threads.first(where: { $0.id == id }) else { return .notice("✓ Added to thread") }
+    return .notice("✓ Added to " + threadName(t, threads: threads))
 }

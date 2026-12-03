@@ -77,7 +77,7 @@ public struct ElementInfo: Equatable {
 // element first, then its ancestors, nearest first. Nil when the hit says nothing.
 public func describeElement(_ nodes: [ElementInfo]) -> String? {
     guard let hit = nodes.first, let first = hit.summary else { return nil }
-    let named = nodes.dropFirst().first { $0.name != nil && $0.role != "AXWindow" && $0.role != "AXWebArea" }
+    let named = nodes.dropFirst().first { $0.name != nil && !["AXWindow", "AXWebArea", "AXApplication"].contains($0.role) }
     guard let parent = named?.summary else { return first }
     return first + " in " + parent
 }

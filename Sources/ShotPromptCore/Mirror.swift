@@ -414,7 +414,7 @@ public struct ReplyChrome: Equatable {
 
 public func replyChrome(view: ReplyView, hasURL: Bool, sending: Bool = false) -> ReplyChrome {
     let tone: StatusTone = view.phase == .waiting ? .attention : view.phase == .stopped ? .error : .normal
-    return ReplyChrome(showsOpen: view.offersOpen && hasURL, showsCopy: !view.markdown.isEmpty,
+    return ReplyChrome(showsOpen: hasURL && (view.offersOpen || view.phase == .done), showsCopy: !view.markdown.isEmpty,
                        showsSettle: view.phase == .done && !sending, tone: tone)
 }
 

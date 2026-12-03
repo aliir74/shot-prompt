@@ -111,10 +111,10 @@ public enum FnAction: Equatable {
     case release
 }
 
-public func fnAction(keyCode: UInt16, fnDown: Bool, onIcon: Bool) -> FnAction {
+public func fnAction(keyCode: UInt16, fnDown: Bool, onIcon: Bool, typeToOpen: Bool = true) -> FnAction {
     guard keyCode == fnKeyCode else { return .none }
     guard fnDown else { return .release }
-    return onIcon ? .expandAndHold : .hold
+    return onIcon && typeToOpen ? .expandAndHold : .hold
 }
 
 // Dictation apps whose microphone use means you are talking to the prompt.
@@ -128,8 +128,9 @@ public func isDictationApp(bundleID: String?) -> Bool {
 
 // A dictation app took the microphone while only the icon is up: open the
 // prompt, so the words land in it instead of dismissing the icon.
-public func expandsForDictation(micLive: Bool, onIcon: Bool) -> Bool {
-    micLive && onIcon
+// With "Type on the icon" off, nothing but a click opens the prompt, dictation included.
+public func expandsForDictation(micLive: Bool, onIcon: Bool, typeToOpen: Bool = true) -> Bool {
+    micLive && onIcon && typeToOpen
 }
 
 // While dictation is active (Fn held, or a dictation app has the microphone),
@@ -174,16 +175,35 @@ public func appToReturnTo(frontmostPID: Int32?, ownPID: Int32) -> Int32? {
 }
 
 public enum TextCommand: Equatable {
-    case send, dismiss, openPicker, none
+    case send, dismiss, openPicker, focusChips, none
 }
 
-// Enter sends, Esc closes, Tab opens the target popup when there is one.
+// What a key does on a focused context chip: Delete, Forward Delete or Space
+// removes it, the arrows move along the chips, and Tab, Shift+Tab or Return
+// go back to the prompt. Other keys go back too and type there.
+public enum ChipKey: Equatable {
+    case remove, previous, next, back, backAndType
+}
+
+public func chipKey(keyCode: UInt16) -> ChipKey {
+    switch keyCode {
+    case 51, 117, 49: return .remove
+    case 123, 126: return .previous
+    case 124, 125: return .next
+    case 48, 36, 76: return .back
+    default: return .backAndType
+    }
+}
+
+// Enter sends, Esc closes, Tab opens the target popup when there is one,
+// Shift+Tab moves to the context chips so they can be removed from the keyboard.
 // While a reply shows, the target is fixed to its thread, so Tab does nothing.
 public func textCommand(_ selector: String, hasPicker: Bool, mirroring: Bool = false) -> TextCommand {
     switch selector {
     case "insertNewline:": return .send
     case "cancelOperation:": return .dismiss
     case "insertTab:": return hasPicker && !mirroring ? .openPicker : .none
+    case "insertBacktab:": return .focusChips
     default: return .none
     }
 }
@@ -211,4 +231,12 @@ public func captureNumber(index: Int, hasFirst: Bool) -> Int {
 // follow-up has no first capture: it went with the first message.
 public func mirrorCaptureCount(mirroring: Bool, extra: Int) -> Int {
     mirroring ? extra : 1 + extra
+}
+
+// "Type on the icon to open the prompt": on unless turned off. Off, the icon
+// never takes the keyboard; your app keeps it until you click the icon.
+public let typeToOpenKey = "typeToOpen"
+
+public func typeToOpenSetting(_ stored: Any?) -> Bool {
+    settingFlag(stored) ?? true
 }

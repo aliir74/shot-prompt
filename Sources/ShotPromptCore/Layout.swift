@@ -31,6 +31,20 @@ public enum PanelMetrics {
     public static func inputX(mirroring: Bool) -> CGFloat { mirroring ? 12 : thumb + 20 }
 }
 
+// A capture's thumbnail fills its box only as far as its shape allows, so
+// the frame and hairline drawn around it hug the image instead of a square
+// with empty bands. It keeps to the box's top edge (the prompt beside it
+// starts there), or its middle, and is never thinner than `minSide`.
+public func thumbFrame(image: CGSize, in box: CGRect, alignTop: Bool, minSide: CGFloat = 12) -> CGRect {
+    guard image.width > 0, image.height > 0 else { return box }
+    let scale = min(box.width / image.width, box.height / image.height)
+    let w = min(max(round(image.width * scale), minSide), box.width)
+    let h = min(max(round(image.height * scale), minSide), box.height)
+    let x = box.minX + round((box.width - w) / 2)
+    let y = alignTop ? box.maxY - h : box.minY + round((box.height - h) / 2)
+    return CGRect(x: x, y: y, width: w, height: h)
+}
+
 // The panel opens with its top edge where the icon's top edge was.
 public func panelOrigin(iconFrame: CGRect, panelHeight: CGFloat, visible: CGRect) -> CGPoint {
     clamp(origin: CGPoint(x: iconFrame.minX, y: iconFrame.maxY - panelHeight),
@@ -66,11 +80,12 @@ public func grownFrame(_ frame: CGRect, height: CGFloat, visible: CGRect?) -> CG
 }
 
 public enum PopupMetrics {
-    public static let rowHeight: CGFloat = 24
+    public static let rowHeight: CGFloat = 26
     public static let headerHeight: CGFloat = 22
-    public static let searchHeight: CGFloat = 34
+    // The rounded search field (26 high) with 8 above it and 6 below.
+    public static let searchHeight: CGFloat = 40
     // Fits 2 headers and 15 items, the unfiltered list, without scrolling.
-    public static let maxListHeight: CGFloat = 420
+    public static let maxListHeight: CGFloat = 440
     public static let padding: CGFloat = 8
     // Space between the panel and the popup.
     public static let gap: CGFloat = 4
@@ -167,10 +182,16 @@ public func chipLayout(widths: [CGFloat], x: CGFloat, maxX: CGFloat) -> ChipLayo
 }
 
 public enum MirrorMetrics {
-    // The thumbnail row at the top of a reply panel.
-    public static let header: CGFloat = PanelMetrics.thumb + 20
+    // The header row at the top of a reply panel: a small thumbnail, then the
+    // prompt as sent, then ✕. The reply starts right under it.
+    public static let thumbWidth: CGFloat = 44
+    public static let thumbHeight: CGFloat = 30
+    public static let header: CGFloat = 10 + thumbHeight + 8
     public static let gap: CGFloat = 8
-    public static let minReply: CGFloat = 44
+    // The follow-up box: room above and below the prompt inside its rounded field.
+    public static let fieldInset: CGFloat = 6
+    // Small, so a short reply (or the working spinner alone) leaves no empty band.
+    public static let minReply: CGFloat = 20
     public static let maxReply: CGFloat = 420
     // How close to the bottom counts as "at the bottom" for following new text.
     public static let followSlack: CGFloat = 24
@@ -186,10 +207,10 @@ public struct MirrorFit: Equatable {
 }
 
 // A reply panel, bottom to top: the status row, the chips, the follow-up
-// prompt, the reply, the thumbnail row. The reply grows to its content, from
+// prompt in its field, the reply, the thumbnail row. The reply grows to its content, from
 // minReply up to maxReply or what the screen has room for, then scrolls.
 public func fitMirror(replyContent: CGFloat, promptHeight: CGFloat, chips: CGFloat, visibleHeight: CGFloat) -> MirrorFit {
-    let replyY = PanelMetrics.bottom + chips + promptHeight + MirrorMetrics.gap
+    let replyY = PanelMetrics.bottom + chips + promptHeight + 2 * MirrorMetrics.fieldInset + MirrorMetrics.gap
     let room = visibleHeight - 16 - replyY - MirrorMetrics.gap - MirrorMetrics.header
     let cap = max(MirrorMetrics.minReply, min(MirrorMetrics.maxReply, room))
     let content = ceil(replyContent)
