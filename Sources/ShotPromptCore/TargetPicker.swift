@@ -350,7 +350,7 @@ public func distinctCut(_ title: String, to chars: Int, siblings: [String] = [])
     if let parts = differingParts(title, clashing: clashing), parts.count <= chars + 8 { return parts }
     let t = Array(title)
     // Where the title first differs from every clashing sibling.
-    let split = min(clashing.map { s in zip(t, Array(s)).prefix { $0 == $1 }.count }.max() ?? 0, t.count - 1)
+    let split = min(clashing.map { s in zip(t, Array(s)).prefix { $0 == $1 }.count }.reduce(0, max), t.count - 1)
     let room = max(chars - 4, 4)
     var start = split
     while start > 0 && t[start - 1] != " " { start -= 1 }
@@ -429,7 +429,7 @@ public func threadChipLabel(title: String, project: String, chars: Int = threadC
 // The smallest label the chip shows; the footer makes room for it.
 public func minThreadChipLabel(title: String, project: String, others: [ChipName] = []) -> String {
     threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars,
-                    projectChars: threadChipProjectSteps.last ?? nil, others: others)
+                    projectChars: threadChipProjectSteps[threadChipProjectSteps.count - 1], others: others)
 }
 
 // A thread chip with less room than its label: the title gives up characters

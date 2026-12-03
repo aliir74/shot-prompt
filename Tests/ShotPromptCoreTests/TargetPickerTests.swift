@@ -347,6 +347,8 @@ final class TargetPickerTests: XCTestCase {
                        TargetChip(label: "→ Fix the picker \u{00B7} app", toThread: true,
                                   toolTip: "Adds to: Fix the picker · app (Tab to change)"))
         XCTAssertEqual(targetChip(.thread(id: "9"), threads: threads, entries: entries).label, "→ thread")
+        let two = threads + [OpenThread(id: "2", title: "Draft post", project: "blog")]
+        XCTAssertEqual(targetChip(.thread(id: "1"), threads: two, entries: entries).label, "→ Fix the picker \u{00B7} app")
         XCTAssertTrue(targetChip(.thread(id: "9"), threads: threads, entries: entries).toThread)
         XCTAssertEqual(targetChip(.newThread(root: "/w/a"), threads: threads, entries: entries),
                        TargetChip(label: "+ A", toThread: false, toolTip: "New thread in /w/a (Tab to change)"))
@@ -405,7 +407,11 @@ final class TargetPickerTests: XCTestCase {
                        SendFailure(message: "Codex isn\u{2019}t installed", action: .copyError))
         XCTAssertEqual(sendFailure(output: "could not open a terminal").message,
                        "No terminal opened \u{00B7} \u{21A9} retry")
+        XCTAssertEqual(sendFailure(output: "cannot read the screenshot"),
+                       SendFailure(message: "Can\u{2019}t read the capture \u{00B7} \u{21A9} retry", action: .copyError))
         XCTAssertEqual(FailureAction.openT3.title, "Open T3")
+        XCTAssertEqual(FailureAction.openAccessibility.title, "Open Settings")
+        XCTAssertEqual(FailureAction.copyError.title, "Copy error")
     }
 
     func testLateMatchKeepsTarget() {
@@ -446,6 +452,9 @@ final class TargetPickerTests: XCTestCase {
         // No clash: the plain cut.
         XCTAssertEqual(distinctCut(a, to: 8, siblings: ["Draft post"]), cutTitle(a, to: 8))
         XCTAssertEqual(distinctCut(a, to: 40, siblings: [b]), a)
+        // Titles that part too close to the start keep the plain cut.
+        XCTAssertEqual(distinctCut("Abcdef", to: 4, siblings: ["Abcdeg"]), cutTitle("Abcdef", to: 4))
+        XCTAssertNil(differingParts("fix-total", clashing: ["fix-badge"]))
         let la = fitThreadChipLabel(title: a, project: "storefront", others: [ChipName(title: b, project: "storefront")]) { _ in false }
         let lb = fitThreadChipLabel(title: b, project: "storefront", others: [ChipName(title: a, project: "storefront")]) { _ in false }
         XCTAssertNotEqual(la, lb)
