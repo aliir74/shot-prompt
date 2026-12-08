@@ -35,7 +35,7 @@ defaults write io.github.aliir74.shot-prompt receiverPeers -array \
   https://work-mac.<tailnet>.ts.net:8444 https://home-mac.<tailnet>.ts.net:8444 https://office-mac.<tailnet>.ts.net:8444
 ```
 
-The shortcut asks it `GET /route` and sends the shot to the first receiver whose `/projects` answers within 3 seconds. On a Mac that only stands in, `defaults write io.github.aliir74.shot-prompt receiverOnly -bool true` runs the receiver without watching captures or showing the menu bar icon. If ShotPrompt's dispatch reads a project under `~/Downloads`, macOS asks once to let ShotPrompt open Downloads; answer it on that Mac, or the first shot waits on it.
+The shortcut asks it `GET /route` and sends the shot to the first receiver whose `/projects` answers within 3 seconds. On a Mac that only stands in, `defaults write io.github.aliir74.shot-prompt receiverOnly -bool true` runs the receiver without watching captures or showing the menu bar icon. If ShotPrompt's dispatch reads a project under `~/Downloads`, macOS may hold the dispatch on a privacy prompt that never shows for a background app, and the shot waits forever. Make the dispatch command a script that runs `t3-dispatch` over `ssh <this mac>` instead: an SSH session may read `~/Downloads`.
 
 Routes:
 
