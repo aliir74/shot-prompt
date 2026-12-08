@@ -93,6 +93,28 @@ func cliPath(_ name: String) -> String? {
 
 var recentFolders: [String] { UserDefaults.standard.stringArray(forKey: recentFoldersKey) ?? [] }
 
+// The open threads of the other Macs linked to T3, from the last
+// `t3-dispatch --list-threads`. The picker shows these at once and asks again
+// in the background, so a slow or offline Mac never holds the panel up.
+var linkedThreadCache: [OpenThread] = []
+
+// Only the default dispatcher knows --list-threads: a command set in
+// $SHOT_PROMPT_DISPATCH might take it for a prompt.
+func refreshLinkedThreads(then done: @escaping () -> Void) {
+    guard !config.dispatchFromEnvironment else { return }
+    DispatchQueue.global().async {
+        let (ok, out) = runDispatcher(executable: config.dispatchBin, arguments: listThreadsArguments,
+                                      environment: config.environment, home: config.home)
+        let found = ok ? linkedThreads(dispatchOutput: out) : []
+        if !ok { NSLog("ShotPrompt: listing other Macs' threads failed: %@", out) }
+        DispatchQueue.main.async {
+            // A failed ask keeps the last list rather than dropping every other Mac.
+            if ok { linkedThreadCache = found }
+            done()
+        }
+    }
+}
+
 // T3's projects (when T3 is there) and the folders you sent to.
 func allProjects() -> [Project] {
     mergeProjects(t3: loadProjects(databasePath: config.t3Database), recent: recentFolders)
@@ -870,6 +892,13 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         table.scrollRowToVisible(i)
     }
 
+    // The rows again for the same search, as when the list behind them grew.
+    func refresh(current: SendTarget) {
+        let r = rowsFor(search.stringValue)
+        show(r, selected: popupSelection(r, current: search.stringValue.isEmpty ? current : nil))
+        onResize()
+    }
+
     // Typing filters the rows and selects the first match.
     func controlTextDidChange(_ obj: Notification) {
         let r = rowsFor(search.stringValue)
@@ -931,6 +960,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var chip: NSButton?
     // T3's open threads and the projects, read once when the panel opens.
     private var threads: [OpenThread] = []
+    // This Mac's part of `threads`, kept to merge the other Macs' in when they arrive.
+    private var localThreads: [OpenThread] = []
     private var entries: [PickerEntry] = []
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
@@ -1987,8 +2018,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let app = currentTarget()
         self.app = app
         projects = app.usesProject ? allProjects() : []
-        threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+        localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+        threads = app.addsToThreads ? mergedThreads(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
+        if app.addsToThreads {
+            let opened = f
+            refreshLinkedThreads { [weak self] in self?.linkedThreadsArrived(for: opened) }
+        }
         let hasPicker = app.usesProject
         let gear = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")!,
                             target: self, action: #selector(openSettings(_:)))
@@ -2076,6 +2112,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // the popup, which closes it; that same click must not open it again.
     @objc private func chipClicked() {
         if chipClickToggles(closedAt: popupClosedAt, now: Date()) { togglePopup() }
+    }
+
+    // The other Macs' threads came back: add them to the picker, unless the
+    // panel closed or turned into a reply since.
+    private func linkedThreadsArrived(for opened: PromptTextView) {
+        guard field === opened, mirror == nil else { return }
+        threads = mergedThreads(local: localThreads, linked: linkedThreadCache)
+        // A remembered thread on another Mac can only be found now.
+        if picked == nil { retarget() }
+        popup?.refresh(current: target)
     }
 
     private func openPopup() {
@@ -2498,8 +2544,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let sentTo = target
         let app = self.app ?? currentTarget()
         let started = Date()
-        let mirrors = mirrorsReply(setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
-                                   shift: shift, app: app)
+        // A thread on another Mac: its reply is in that Mac's database, not this one's.
+        let otherMac = threadEnvironment(sentTo, threads: threads)
+        let mirrors = otherMac == nil
+            && mirrorsReply(setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
+                            shift: shift, app: app)
         let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: defaultFolder())
         f.isEditable = false
         chip?.isEnabled = false
@@ -2511,7 +2560,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders), forKey: recentFoldersKey)
         }
         DispatchQueue.global().async {
-            let (ok, out) = Self.deliver(app, prompt: prompt, images: images, cwd: cwd, thread: thread)
+            let (ok, out) = Self.deliver(app, prompt: prompt, images: images, cwd: cwd, thread: thread,
+                                         threadEnvironment: otherMac?.id)
             DispatchQueue.main.async {
                 let outcome = sendOutcome(ok: ok, output: out, target: sentTo, threads: self.threads,
                                           t3Installed: NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil)
@@ -2546,7 +2596,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                             NSAttributedString(string: "✓ Added to " + $0, attributes: [.font: font]).size().width <= room
                         }
                         text = "✓ Added to " + name
-                        whole = "Added to \(t.title) \u{00B7} \(t.project)"
+                        whole = "Added to \(t.title) \u{00B7} \(t.project)" + (t.environment.map { " on \($0.label)" } ?? "")
                     }
                     self.showNotice(text, toolTip: whole)
                 case .failure(let failure):
@@ -3288,12 +3338,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Sends to the target, off the main thread. A terminal or chat app gets
     // copies of the images, since the window shot is deleted when the panel goes.
     private static func deliver(_ target: Target, prompt: String, images: [URL], cwd: String,
-                                thread: String?)
+                                thread: String?, threadEnvironment: String? = nil)
         -> (ok: Bool, output: String) {
         switch target {
         case .command:
             return dispatch(executable: config.dispatchBin, prompt: prompt, images: images, cwd: cwd,
-                            environment: config.environment, home: config.home, thread: thread)
+                            environment: config.environment, home: config.home, thread: thread,
+                            threadEnvironment: threadEnvironment)
         case .clipboard:
             let copied = DispatchQueue.main.sync { copyToClipboard(images: images, prompt: prompt) }
             return copied ? (true, "") : (false, "cannot read the screenshot")
@@ -3367,7 +3418,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
-        threads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
+        threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1
         window = nil; serverFolder = nil; context = CaptureContext(); removedKinds = []; extraImages = []
