@@ -153,6 +153,45 @@ final class ReceiverHandleTests: XCTestCase {
         XCTAssertEqual(handle(request("GET", "/shot"), context()).status, 405)
     }
 
+    func routeContext(peers: [String], live: Set<String>, probed: @escaping (String) -> Void = { _ in }) -> ReceiverContext {
+        ReceiverContext(token: "secret", defaultRoot: "/s", projects: { self.projects },
+                        saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
+                        dispatch: { _, _, _ in (true, "") },
+                        peers: peers, probe: { probed($0); return live.contains($0) })
+    }
+
+    func testRouteNeedsTokenAndGet() {
+        let ctx = routeContext(peers: ["https://w"], live: ["https://w"])
+        XCTAssertEqual(handle(request("GET", "/route", token: nil), ctx).status, 401)
+        XCTAssertEqual(handle(request("POST", "/route"), ctx).status, 405)
+    }
+
+    func testRoutePicksFirstLivePeerInOrder() {
+        var probed: [String] = []
+        let ctx = routeContext(peers: ["https://work", "https://home", "https://office"],
+                               live: ["https://home", "https://office"], probed: { probed.append($0) })
+        let r = handle(request("GET", "/route"), ctx)
+        XCTAssertEqual(r.status, 200)
+        XCTAssertEqual(json(r)["url"], "https://home")
+        XCTAssertEqual(probed, ["https://work", "https://home"])
+    }
+
+    func testRouteFailsWhenNoPeerAnswers() {
+        let r = handle(request("GET", "/route"), routeContext(peers: ["https://work", "https://office"], live: []))
+        XCTAssertEqual(r.status, 503)
+        XCTAssertEqual(json(r)["ok"], false)
+        XCTAssertNil(json(r)["url"])
+    }
+
+    func testRouteWithoutPeersNamesThisReceiver() {
+        var req = request("GET", "/route")
+        req = HTTPRequest(method: req.method, path: req.path,
+                          headers: req.headers.merging(["host": "work-mac.t.ts.net:8444"]) { $1 })
+        let r = handle(req, routeContext(peers: [], live: []))
+        XCTAssertEqual(r.status, 200)
+        XCTAssertEqual(json(r)["url"], "https://work-mac.t.ts.net:8444")
+    }
+
     func testProjects() throws {
         let r = handle(request("GET", "/projects"), context())
         XCTAssertEqual(r.status, 200)

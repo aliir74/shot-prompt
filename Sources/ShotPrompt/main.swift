@@ -3979,9 +3979,12 @@ if !runByLaunchAgent && Bundle.main.bundleIdentifier != nil && !UserDefaults.sta
     }
 }
 let controller = Controller()
-controller.start()
 let settingsMenu = SettingsMenu()
-settingsMenu.start()
+// receiverOnly: a stand-in Mac serves the phone and nothing else.
+if !UserDefaults.standard.bool(forKey: receiverOnlyKey) {
+    controller.start()
+    settingsMenu.start()
+}
 let settingsWindow = SettingsWindow()
 
 // The phone receiver (ios/README.md): on only when receiverPort and
@@ -3996,7 +3999,10 @@ if let settings = receiverSettings(port: UserDefaults.standard.integer(forKey: r
         dispatch: { prompt, image, cwd in
             dispatch(executable: config.dispatchBin, prompt: prompt, images: [image], cwd: cwd,
                      environment: config.environment, home: config.home)
-        })
+        },
+        peers: (UserDefaults.standard.stringArray(forKey: receiverPeersKey) ?? [])
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) }.filter { !$0.isEmpty },
+        probe: { probeReceiver($0, token: settings.token) })
     do {
         receiver = try ReceiverServer(port: settings.port, onReply: { request, response in
             NSLog("ShotPrompt receiver: %@", replyLogLine(request, response))

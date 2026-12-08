@@ -4,11 +4,19 @@ import Foundation
 // shortcut reaches through `tailscale serve`. `GET /projects` lists the picker's
 // project names; `POST /shot` (multipart form: image, prompt, optional project)
 // saves the image and runs the same dispatch command as the prompt panel.
-// Both need `Authorization: Bearer <receiverToken>`. See ios/README.md.
+// `GET /route` names the receiver the phone should send to: the first Mac in
+// `receiverPeers` that answers, so a Mac that is off falls through to the next.
+// All need `Authorization: Bearer <receiverToken>`. See ios/README.md.
 
 // UserDefaults keys. The receiver runs only when both are set.
 public let receiverPortKey = "receiverPort"
 public let receiverTokenKey = "receiverToken"
+// Optional: receiver URLs (https://<mac>.<tailnet>.ts.net:8444) in the order
+// `GET /route` tries them. Every one must take the same token.
+public let receiverPeersKey = "receiverPeers"
+// Optional: true runs only the receiver (no capture watching, no menu bar
+// icon), for a Mac that only stands in when another is off.
+public let receiverOnlyKey = "receiverOnly"
 
 // Largest request body accepted. An iPhone 16 Pro Max screenshot is about 5 MB.
 public let maxReceiverBody = 25 * 1024 * 1024
@@ -103,7 +111,7 @@ public struct HTTPResponse: Equatable {
 
     static let reasons = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
                           405: "Method Not Allowed", 413: "Payload Too Large",
-                          415: "Unsupported Media Type", 502: "Bad Gateway"]
+                          415: "Unsupported Media Type", 502: "Bad Gateway", 503: "Service Unavailable"]
 
     // The bytes on the wire. Every response closes the connection.
     public func serialized() -> Data {
@@ -194,25 +202,67 @@ public struct ReceiverContext {
     public let saveImage: (Data, String) throws -> URL
     // Runs the dispatch command: prompt, image, project folder.
     public let dispatch: (String, URL, String) -> (ok: Bool, output: String)
+    // The receiver URLs `GET /route` tries, in order. Empty: it names this one.
+    public let peers: [String]
+    // Whether the receiver at this URL answers right now.
+    public let probe: (String) -> Bool
 
     public init(token: String, defaultRoot: String, projects: @escaping () -> [Project],
                 saveImage: @escaping (Data, String) throws -> URL,
-                dispatch: @escaping (String, URL, String) -> (ok: Bool, output: String)) {
+                dispatch: @escaping (String, URL, String) -> (ok: Bool, output: String),
+                peers: [String] = [], probe: @escaping (String) -> Bool = { _ in false }) {
         self.token = token
         self.defaultRoot = defaultRoot
         self.projects = projects
         self.saveImage = saveImage
         self.dispatch = dispatch
+        self.peers = peers
+        self.probe = probe
     }
 }
 
+// The first peer that answers, tried in order; nil when none does.
+public func firstLive(_ peers: [String], probe: (String) -> Bool) -> String? {
+    peers.first(where: probe)
+}
+
+// True when `<base>/projects` answers 200 to this token within `timeout` seconds.
+public func probeReceiver(_ base: String, token: String, timeout: TimeInterval = 3) -> Bool {
+    guard let url = URL(string: base + "/projects") else { return false }
+    var request = URLRequest(url: url, timeoutInterval: timeout)
+    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+    let done = DispatchSemaphore(value: 0)
+    var ok = false
+    URLSession.shared.dataTask(with: request) { _, response, _ in
+        ok = (response as? HTTPURLResponse)?.statusCode == 200
+        done.signal()
+    }.resume()
+    _ = done.wait(timeout: .now() + timeout + 1)
+    return ok
+}
+
+// `GET /route`: the receiver URL the phone should POST its shot to.
+func route(_ request: HTTPRequest, _ ctx: ReceiverContext) -> HTTPResponse {
+    if ctx.peers.isEmpty {
+        guard let host = request.headers["host"], !host.isEmpty else {
+            return HTTPResponse(status: 503, message: "no receiverPeers set and no Host header")
+        }
+        return HTTPResponse(status: 200, message: "Sending to this Mac.", extra: ["url": "https://\(host)"])
+    }
+    guard let live = firstLive(ctx.peers, probe: ctx.probe) else {
+        return HTTPResponse(status: 503, message: "No Mac answered (\(ctx.peers.joined(separator: ", "))).")
+    }
+    return HTTPResponse(status: 200, message: "Sending to \(live).", extra: ["url": live])
+}
+
 public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext) -> HTTPResponse {
-    let routes = ["/projects": "GET", "/shot": "POST"]
+    let routes = ["/projects": "GET", "/shot": "POST", "/route": "GET"]
     guard let method = routes[request.path] else { return HTTPResponse(status: 404, message: "not found") }
     guard constantTimeEqual(request.headers["authorization"] ?? "", "Bearer \(ctx.token)") else {
         return HTTPResponse(status: 401, message: "wrong or missing token")
     }
     guard request.method == method else { return HTTPResponse(status: 405, message: "use \(method)") }
+    if request.path == "/route" { return route(request, ctx) }
     let entries = pickerEntries(projects: ctx.projects(), defaultRoot: ctx.defaultRoot)
     if request.path == "/projects" {
         // A JSON array of names: Shortcuts' Choose from List takes it as is.

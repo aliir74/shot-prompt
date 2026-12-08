@@ -3,8 +3,10 @@
 Take a screenshot on the iPhone, type a prompt, and a new T3 Code thread opens on your Mac with the screenshot and the prompt. The Mac app's receiver takes the request; the phone reaches it over Tailscale.
 
 ```
-iPhone screenshot → Shortcuts automation → Ask for Input → POST /shot (tailnet) → ShotPrompt.app → $SHOT_PROMPT_DISPATCH → T3 thread
+iPhone screenshot → Shortcuts automation → Ask for Input → save the prompt → connect Tailscale → GET /route → POST /shot (tailnet) → ShotPrompt.app → $SHOT_PROMPT_DISPATCH → T3 thread
 ```
+
+The prompt is saved before anything touches the network: it goes to the clipboard and, with the time, to the top of `iCloud Drive/Shortcuts/ShotPrompt-drafts.txt`. A failed request stops an iPhone shortcut on the spot, so a Mac that is off or a VPN that is down never loses what you typed.
 
 Start the prompt with `@project` to send the thread to that T3 project, for example `@shot-prompt why is this icon blurry?`. Case does not matter and names may have spaces. A title T3 shows twice matches the first one in the picker: the default project, then the most recently used. Without it, the thread goes to `$SHOT_PROMPT_CWD`.
 
@@ -24,14 +26,26 @@ curl -H "Authorization: Bearer $(defaults read io.github.aliir74.shot-prompt rec
   https://<your-mac>.<tailnet>.ts.net:8444/projects
 ```
 
+## Several Macs: fall back when one is off
+
+Point the phone at a Mac that is always on and give that Mac the receivers to try, in order (its own URL included). Every Mac takes the same token:
+
+```sh
+defaults write io.github.aliir74.shot-prompt receiverPeers -array \
+  https://work-mac.<tailnet>.ts.net:8444 https://home-mac.<tailnet>.ts.net:8444 https://office-mac.<tailnet>.ts.net:8444
+```
+
+The shortcut asks it `GET /route` and sends the shot to the first receiver whose `/projects` answers within 3 seconds. On a Mac that only stands in, `defaults write io.github.aliir74.shot-prompt receiverOnly -bool true` runs the receiver without watching captures or showing the menu bar icon. If ShotPrompt's dispatch reads a project under `~/Downloads`, macOS asks once to let ShotPrompt open Downloads; answer it on that Mac, or the first shot waits on it.
+
 Routes:
 
+- `GET /route`: `{"ok": true, "url": "<first receiver that answers>"}`, or 503 with `{"ok": false, "message": ...}` when none does. Without `receiverPeers` it names this receiver.
 - `GET /projects`: a JSON array of the picker's project names.
 - `POST /shot`: JSON `{"prompt": "...", "image": "<base64 PNG/JPEG/GIF/WebP>", "project": "<optional name>"}`, or a multipart form with the same fields (`image` as a file). Replies with JSON: `{"ok": true, "message": "Started a T3 thread in <project>.", "project": ..., "threadUrl": ..., "appLink": "t3code://threads/<environment>/<thread>"}`, or `{"ok": false, "message": "<error>"}`. An explicit `project` wins over an `@project` prefix.
 
 ## iPhone: install the shortcut
 
-1. Get Tailscale on the iPhone and turn on VPN On Demand, so the shortcut reaches the Mac without opening Tailscale first.
+1. Get Tailscale on the iPhone and turn on VPN On Demand, so the shortcut reaches the Mac without opening Tailscale first. Or build your copy with `--vpn-id`: the shortcut then connects Tailscale itself before sending. The id is the `identifier` inside the `WFVPN` of a Set VPN action you made for Tailscale on the phone.
 2. Open `ShotPrompt.shortcut` on the iPhone (AirDrop, a chat, or a tailnet URL in Safari; a Taildrop file in Files asks for Face ID first). When asked, paste the receiver URL (`https://<your-mac>.<tailnet>.ts.net:8444`) and the token.
 3. Shortcuts → Automation → New Automation → the screenshot trigger (iOS 27.2 words it "When I save a screenshot to Photos, Files or Clipboard") → Run ShotPrompt. Keep **Automation** on; leave **Notify** off.
 
