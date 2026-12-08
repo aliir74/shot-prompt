@@ -79,13 +79,71 @@ public struct OpenThread: Equatable {
     public let project: String
     // Its last activity; nil when T3's date has no time in it.
     public let updatedAt: Date?
+    // The other Mac it is on (a T3 environment linked to this one); nil for this Mac.
+    public let environment: LinkedEnvironment?
 
-    public init(id: String, title: String, project: String, updatedAt: Date? = nil) {
+    public init(id: String, title: String, project: String, updatedAt: Date? = nil,
+                environment: LinkedEnvironment? = nil) {
         self.id = id
         self.title = title
         self.project = project
         self.updatedAt = updatedAt
+        self.environment = environment
     }
+}
+
+// Another Mac's T3, linked to this one in T3's settings.
+public struct LinkedEnvironment: Equatable {
+    // T3's environment id, which the dispatcher takes as --environment.
+    public let id: String
+    // Its name in T3, such as "Office Mac".
+    public let label: String
+
+    public init(id: String, label: String) {
+        self.id = id
+        self.label = label
+    }
+}
+
+// Asks the dispatcher for the open threads of the other Macs linked to T3.
+public let listThreadsArguments = ["--list-threads"]
+
+// The other Macs' threads from `t3-dispatch --list-threads`: one line of JSON,
+// a list of {environmentId, environment, id, title, project, updatedAt}.
+// stdout and stderr come merged, so the line that is a JSON list is the one
+// read. Anything else (an older dispatcher, a failure) gives an empty list.
+public func linkedThreads(dispatchOutput: String) -> [OpenThread] {
+    struct Row: Decodable {
+        let environmentId: String
+        let environment: String
+        let id: String
+        let title: String
+        let project: String
+        let updatedAt: String
+    }
+    for line in dispatchOutput.split(separator: "\n").reversed() where line.hasPrefix("[") {
+        guard let rows = try? JSONDecoder().decode([Row].self, from: Data(line.utf8)) else { continue }
+        return rows.map {
+            OpenThread(id: $0.id, title: $0.title, project: $0.project, updatedAt: parseT3Date($0.updatedAt),
+                       environment: LinkedEnvironment(id: $0.environmentId, label: $0.environment))
+        }
+    }
+    return []
+}
+
+// This Mac's threads and the other Macs', most recently active first; a thread
+// without a time goes last. A thread listed by both keeps this Mac's row.
+public func mergedThreads(local: [OpenThread], linked: [OpenThread]) -> [OpenThread] {
+    let ids = Set(local.map(\.id))
+    let all = local + linked.filter { !ids.contains($0.id) }
+    return all.enumerated().sorted { a, b in
+        switch (a.element.updatedAt, b.element.updatedAt) {
+        case let (x?, y?) where x != y: return x > y
+        case (_?, nil): return true
+        case (nil, _?): return false
+        default: return a.offset < b.offset
+        }
+    }.map(\.element)
 }
 
 // How many threads the picker lists.

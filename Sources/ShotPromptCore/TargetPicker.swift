@@ -20,10 +20,19 @@ public func relativeTime(from date: Date, now: Date) -> String {
     return "\(seconds / 86400)d"
 }
 
-// The grey text on a thread's row: its project and how long ago it was active.
+// The grey text on a thread's row: the other Mac it is on, its project and
+// how long ago it was active.
 public func threadDetail(_ thread: OpenThread, now: Date) -> String {
-    guard let d = thread.updatedAt else { return thread.project }
-    return "\(thread.project) · \(relativeTime(from: d, now: now))"
+    let place = thread.environment.map { "\($0.label) · \(thread.project)" } ?? thread.project
+    guard let d = thread.updatedAt else { return place }
+    return "\(place) · \(relativeTime(from: d, now: now))"
+}
+
+// The other Mac a thread target is on; nil for a new
+// thread or a thread on this Mac.
+public func threadEnvironment(_ target: SendTarget, threads: [OpenThread]) -> LinkedEnvironment? {
+    guard case .thread(let id) = target else { return nil }
+    return threads.first { $0.id == id }?.environment
 }
 
 // Lower case with accents dropped, so "Annelie’s" and "annelie" compare equal.
@@ -470,8 +479,9 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
         }
         // The project too, so the chip alone says where it goes.
         let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+        let mac = t.environment.map { " on \($0.label)" } ?? ""
         return TargetChip(label: threadChipLabel(title: t.title, project: t.project, others: others), toThread: true,
-                          toolTip: "Adds to: \(t.title) · \(t.project) (Tab to change)")
+                          toolTip: "Adds to: \(t.title) · \(t.project)\(mac) (Tab to change)")
     case .newThread(let root):
         let entry = entries.first { $0.root == root }
         let name = entry?.name ?? (root as NSString).lastPathComponent

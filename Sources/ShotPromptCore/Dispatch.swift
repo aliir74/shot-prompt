@@ -11,15 +11,23 @@ public func sendablePrompt(_ text: String) -> String? {
     return prompt.isEmpty ? nil : prompt
 }
 
-// Runs `<executable> [--thread <id>] --cwd <cwd> --image <image> [--image <image>…] <prompt>`
-// and waits. `thread` sends into that existing thread instead of a new one.
+// Runs `<executable> [--thread <id> [--environment <env>]] --cwd <cwd> --image <image> [--image <image>…] <prompt>`
+// and waits. `thread` sends into that existing thread instead of a new one;
+// `threadEnvironment` says it is on another Mac linked to T3.
 // Returns whether it exited 0, and its trimmed stdout and stderr.
 public func dispatch(executable: String, prompt: String, images: [URL], cwd: String,
-                     environment: [String: String], home: URL, thread: String? = nil) -> (ok: Bool, output: String) {
+                     environment: [String: String], home: URL, thread: String? = nil,
+                     threadEnvironment: String? = nil) -> (ok: Bool, output: String) {
     runDispatcher(executable: executable,
-                  arguments: (thread.map { ["--thread", $0] } ?? []) + ["--cwd", cwd]
+                  arguments: threadArguments(thread: thread, environment: threadEnvironment) + ["--cwd", cwd]
                       + images.flatMap { ["--image", $0.path] } + [prompt],
                   environment: environment, home: home)
+}
+
+// `--thread <id>`, with `--environment <env>` for a thread on another Mac.
+public func threadArguments(thread: String?, environment: String?) -> [String] {
+    guard let thread else { return [] }
+    return ["--thread", thread] + (environment.map { ["--environment", $0] } ?? [])
 }
 
 // Settles a T3 thread, as T3's own Settle button does: `<executable> --thread <id> --settle`.
