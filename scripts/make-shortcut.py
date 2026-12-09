@@ -2,7 +2,7 @@
 """Build and sign the "ShotPrompt" iPhone shortcut (see ios/README.md).
 
 The shortcut: Take or Get Latest Screenshot -> Ask for Input (the prompt) ->
-save the prompt before anything can fail (Copy to Clipboard, and prepend it
+save the prompt before anything can fail (Copy to Clipboard, and append it
 with the time to iCloud Drive/Shortcuts/ShotPrompt-drafts.txt) -> with
 --vpn-id, connect the Tailscale VPN -> GET <receiver>/route, which names the
 first Mac that answers -> Base64 Encode -> POST JSON {prompt, image} to that
@@ -94,9 +94,9 @@ def build(url, token, capture, vpn_id=None):
         action("setclipboard", WFInput=attachment(ids["prompt"], "Provided Input")),
         action("gettext", UUID=ids["draft"],
                WFTextActionText=text({"Type": "CurrentDate"}, "\n", (ids["prompt"], "Provided Input"), "\n")),
-        action("file.append", WFFilePath=DRAFTS_FILE, WFAppendFileWriteMode="Prepend", WFAppendOnNewLine=True,
-               # A token string, as other text fields get: with a bare attachment the file was created but
-               # stayed empty on 2026-12-09. Not yet confirmed on the phone that this was the cause.
+        # Append, not Prepend: Prepend writes nothing into a file that already exists, and a bare
+        # variable writes no text at all; only a token string does (both tested on a Mac, 2026-12-09).
+        action("file.append", WFFilePath=DRAFTS_FILE, WFAppendFileWriteMode="Append", WFAppendOnNewLine=True,
                WFInput=text((ids["draft"], "Text"))),
     ]
     if vpn_id:
