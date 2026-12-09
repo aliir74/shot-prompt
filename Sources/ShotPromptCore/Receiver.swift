@@ -232,7 +232,7 @@ public struct ReceiverContext {
     }
 }
 
-// Well inside the iPhone's wait for Get Contents of URL.
+// Below the iPhone's wait for Get Contents of URL (not measured; a healthy dispatch takes about 1 s).
 public let defaultDispatchWait: TimeInterval = 20
 
 // Runs `work` and waits up to `timeout` seconds for it. Returns its result, or

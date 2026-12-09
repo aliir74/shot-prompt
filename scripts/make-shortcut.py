@@ -95,7 +95,8 @@ def build(url, token, capture, vpn_id=None):
         action("gettext", UUID=ids["draft"],
                WFTextActionText=text({"Type": "CurrentDate"}, "\n", (ids["prompt"], "Provided Input"), "\n")),
         action("file.append", WFFilePath=DRAFTS_FILE, WFAppendFileWriteMode="Prepend", WFAppendOnNewLine=True,
-               # A text field, so a token string: a bare attachment here left the file empty (2026-12-09).
+               # A token string, as other text fields get: with a bare attachment the file was created but
+               # stayed empty on 2026-12-09. Not yet confirmed on the phone that this was the cause.
                WFInput=text((ids["draft"], "Text"))),
     ]
     if vpn_id:
