@@ -240,24 +240,38 @@ public let defaultDispatchWait: TimeInterval = 20
 // `late`. Nothing is cancelled, so a slow dispatch still opens its thread.
 public func waitBounded<T>(_ timeout: TimeInterval, _ work: @escaping () -> T,
                            late: @escaping (T) -> Void) -> T? {
-    let lock = NSLock()
-    var result: T?
-    var gaveUp = false
-    let done = DispatchSemaphore(value: 0)
+    let state = BoundedWait<T>()
     DispatchQueue.global().async {
         let value = work()
-        lock.lock()
-        let tooLate = gaveUp
-        result = value
-        lock.unlock()
-        if tooLate { late(value) } else { done.signal() }
+        if state.finish(value) { late(value) }
     }
-    if done.wait(timeout: .now() + timeout) == .success { return result }
-    lock.lock()
-    defer { lock.unlock() }
-    if let result { return result }  // finished just as the wait ran out
-    gaveUp = true
-    return nil
+    _ = state.done.wait(timeout: .now() + timeout)
+    return state.giveUp()
+}
+
+// The hand-off between `waitBounded` and its work, under one lock.
+final class BoundedWait<T>: @unchecked Sendable {
+    let lock = NSLock()
+    let done = DispatchSemaphore(value: 0)
+    var result: T?
+    var gaveUp = false
+
+    // Stores the result; true when the waiter already gave up, so it is late.
+    func finish(_ value: T) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        result = value
+        done.signal()
+        return gaveUp
+    }
+
+    // The result if there is one by now; otherwise marks it late.
+    func giveUp() -> T? {
+        lock.lock()
+        defer { lock.unlock() }
+        gaveUp = result == nil
+        return result
+    }
 }
 
 // The first peer that answers, tried in order; nil when none does.

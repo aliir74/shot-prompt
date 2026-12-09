@@ -125,4 +125,18 @@ final class ReceiverServerTests: XCTestCase {
                                     HTTPResponse(status: 200, message: "Started.", extra: ["appLink": "t3code://threads/e/t"])),
                        "POST /shot -> 200 Started. t3code://threads/e/t")
     }
+
+    // GET /route asks each peer's /projects with the shared token.
+    func testProbeReceiver() throws {
+        let port = freePort()
+        _ = try startServer(port: port) { req in
+            req.path == "/projects" && req.headers["authorization"] == "Bearer tok"
+                ? HTTPResponse(status: 200, json: Data("[]".utf8)) : HTTPResponse(status: 401, message: "no")
+        }
+        let base = "http://127.0.0.1:\(port)"
+        XCTAssertTrue(probeReceiver(base, token: "tok"))
+        XCTAssertFalse(probeReceiver(base, token: "wrong"))
+        XCTAssertFalse(probeReceiver("http://127.0.0.1:\(freePort())", token: "tok", timeout: 1), "nothing listens")
+        XCTAssertFalse(probeReceiver("http://[::1", token: "tok"), "not a URL")
+    }
 }

@@ -371,4 +371,21 @@ final class ReceiverShotTests: XCTestCase {
         gate.signal()
         wait(for: [reported], timeout: 5)
     }
+
+    func testRouteWithoutPeersOrHostIs503() {
+        let ctx = ReceiverContext(token: "t", defaultRoot: "/v", projects: { [] },
+                                  saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
+                                  dispatch: { _, _, _ in (true, "") })
+        let r = handle(HTTPRequest(method: "GET", path: "/route", headers: ["authorization": "Bearer t"]), ctx)
+        XCTAssertEqual(r.status, 503)
+    }
+
+    func testContextDefaults() {
+        let ctx = ReceiverContext(token: "t", defaultRoot: "/v", projects: { [] },
+                                  saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
+                                  dispatch: { _, _, _ in (true, "") })
+        XCTAssertFalse(ctx.probe("https://w"), "no peers to probe unless the app gives a probe")
+        XCTAssertEqual(ctx.dispatchWait, defaultDispatchWait)
+        ctx.onLateDispatch(true, "ignored")
+    }
 }
