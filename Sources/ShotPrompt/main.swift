@@ -3978,9 +3978,12 @@ if !runByLaunchAgent && Bundle.main.bundleIdentifier != nil && !UserDefaults.sta
     }
 }
 let controller = Controller()
-controller.start()
 let settingsMenu = SettingsMenu()
-settingsMenu.start()
+// receiverOnly: a stand-in Mac serves the phone and nothing else.
+if !UserDefaults.standard.bool(forKey: receiverOnlyKey) {
+    controller.start()
+    settingsMenu.start()
+}
 let settingsWindow = SettingsWindow()
 
 // The phone receiver (ios/README.md): on only when receiverPort and
@@ -3995,11 +3998,22 @@ if let settings = receiverSettings(port: UserDefaults.standard.integer(forKey: r
         dispatch: { prompt, image, cwd in
             dispatch(executable: config.dispatchBin, prompt: prompt, images: [image], cwd: cwd,
                      environment: config.environment, home: config.home)
+        },
+        peers: (UserDefaults.standard.stringArray(forKey: receiverPeersKey) ?? [])
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) }.filter { !$0.isEmpty },
+        probe: { probeReceiver($0, token: settings.token) },
+        onLateDispatch: { ok, output in
+            NSLog("ShotPrompt receiver: late dispatch %@: %@", ok ? "finished" : "failed",
+                  output.split(whereSeparator: \.isNewline).joined(separator: " | "))
         })
     do {
         receiver = try ReceiverServer(port: settings.port, onReply: { request, response in
             NSLog("ShotPrompt receiver: %@", replyLogLine(request, response))
-        }) { handle($0, context) }
+        }) { request in
+            // Logged on arrival too, so a dispatch that hangs still leaves a trace.
+            if request.path == "/shot" { NSLog("ShotPrompt receiver: %@ %@ arrived", request.method, request.path) }
+            return handle(request, context)
+        }
         receiver?.start { error in
             NSLog("ShotPrompt receiver on 127.0.0.1:%d: %@", Int(settings.port), error ?? "listening")
         }
