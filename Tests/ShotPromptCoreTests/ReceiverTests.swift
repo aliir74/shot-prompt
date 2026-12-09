@@ -330,4 +330,45 @@ final class ReceiverShotTests: XCTestCase {
         XCTAssertEqual(sent.map(\.0), ["fix the icon", "@shot-prompt p"])
         XCTAssertEqual(sent.map(\.1), ["/s", "/v"])
     }
+
+    // A dispatch stuck behind a macOS privacy prompt held a phone shot for 7
+    // minutes (2026-12-09). The phone gets a 202 in time; the dispatch still
+    // finishes, and its result goes to onLateDispatch.
+    func testSlowDispatchAnswers202AndFinishesLate() throws {
+        let release = DispatchSemaphore(value: 0)
+        let finished = expectation(description: "late dispatch reported")
+        var late: (Bool, String)?
+        let ctx = ReceiverContext(
+            token: "t", defaultRoot: "/v", projects: { [Project(title: "Vault26", root: "/v")] },
+            saveImage: { _, ext in URL(fileURLWithPath: "/tmp/x.\(ext)") },
+            dispatch: { _, _, _ in release.wait(); return (true, "http://h/env/thread") },
+            dispatchWait: 0.2,
+            onLateDispatch: { late = ($0, $1); finished.fulfill() })
+        let response = handle(HTTPRequest(method: "POST", path: "/shot",
+                                          headers: ["authorization": "Bearer t", "content-type": "application/json"],
+                                          body: try JSONSerialization.data(withJSONObject:
+                                              ["prompt": "p", "image": png.base64EncodedString()])), ctx)
+        XCTAssertEqual(response.status, 202)
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+        XCTAssertEqual(json["ok"] as? Bool, true)
+        XCTAssertEqual(json["pending"] as? String, "true")
+        XCTAssertNil(json["appLink"], "the shortcut must not offer to open a thread that does not exist yet")
+        XCTAssertTrue((json["message"] as? String ?? "").contains("don't send it again"))
+        XCTAssertTrue(String(decoding: response.serialized(), as: UTF8.self).hasPrefix("HTTP/1.1 202 Accepted\r\n"))
+        release.signal()
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(late?.0, true)
+        XCTAssertEqual(late?.1, "http://h/env/thread")
+    }
+
+    func testFastDispatchIsNotDeferred() {
+        var late = false
+        XCTAssertEqual(waitBounded(5, { 7 }, late: { _ in late = true }), 7)
+        XCTAssertFalse(late)
+        let gate = DispatchSemaphore(value: 0)
+        let reported = expectation(description: "late")
+        XCTAssertNil(waitBounded(0.05, { () -> Int in gate.wait(); return 8 }, late: { XCTAssertEqual($0, 8); reported.fulfill() }))
+        gate.signal()
+        wait(for: [reported], timeout: 5)
+    }
 }

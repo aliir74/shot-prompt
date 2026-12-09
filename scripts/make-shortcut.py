@@ -8,7 +8,8 @@ with the time to iCloud Drive/Shortcuts/ShotPrompt-drafts.txt) -> with
 first Mac that answers -> Base64 Encode -> POST JSON {prompt, image} to that
 Mac's /shot with the bearer token -> if the reply has an appLink, an "Open in
 T3?" alert whose OK opens the new thread in the T3 iOS app
-(t3code://threads/...); otherwise a notification with the error. (A Shortcuts
+(t3code://threads/...); a 202 "pending" reply (the Mac has the shot, T3 is slow)
+gets a "still starting" notification; otherwise a notification with the error. (A Shortcuts
 notification cannot open anything when tapped.)
 
 The receiver URL and token are Text actions with import questions, so the
@@ -79,7 +80,7 @@ def vpn_connect(vpn_id):
 def build(url, token, capture, vpn_id=None):
     ids = {k: str(uuid.uuid4()).upper()
            for k in ("url", "token", "shot", "prompt", "draft", "route", "target", "why", "b64", "post",
-                     "message", "link", "routed", "group")}
+                     "message", "link", "pending", "routed", "group", "waiting")}
     shot_name = "Screenshot" if capture == "take" else "Latest Screenshots"
     auth = dictionary([("Authorization", text("Bearer ", (ids["token"], "Text")))])
     saved = "Your prompt is on the clipboard and in iCloud Drive/Shortcuts/" + DRAFTS_FILE + "."
@@ -94,7 +95,8 @@ def build(url, token, capture, vpn_id=None):
         action("gettext", UUID=ids["draft"],
                WFTextActionText=text({"Type": "CurrentDate"}, "\n", (ids["prompt"], "Provided Input"), "\n")),
         action("file.append", WFFilePath=DRAFTS_FILE, WFAppendFileWriteMode="Prepend", WFAppendOnNewLine=True,
-               WFInput=attachment(ids["draft"], "Text")),
+               # A text field, so a token string: a bare attachment here left the file empty (2026-12-09).
+               WFInput=text((ids["draft"], "Text"))),
     ]
     if vpn_id:
         actions += [vpn_connect(vpn_id), action("delay", WFDelayTime=2)]
@@ -127,8 +129,18 @@ def build(url, token, capture, vpn_id=None):
                WFAlertActionCancelButtonShown=True),
         action("openurl", WFInput=text((ids["link"], "Dictionary Value"))),
         action("conditional", GroupingIdentifier=ids["group"], WFControlFlowMode=1),
+        # A 202 with "pending": the Mac has the shot and T3 is slow. Not an error:
+        # sending again would open a second thread.
+        action("getvalueforkey", UUID=ids["pending"], WFInput=attachment(ids["post"], "Contents of URL"),
+               WFGetDictionaryValueType="Value", WFDictionaryKey="pending"),
+        action("conditional", GroupingIdentifier=ids["waiting"], WFControlFlowMode=0, WFCondition=100,
+               WFInput={"Type": "Variable", "Variable": attachment(ids["pending"], "Dictionary Value")}),
+        action("notification", WFNotificationActionTitle="T3: still starting",
+               WFNotificationActionBody=text((ids["message"], "Dictionary Value"))),
+        action("conditional", GroupingIdentifier=ids["waiting"], WFControlFlowMode=1),
         action("notification", WFNotificationActionTitle="T3",
                WFNotificationActionBody=text((ids["message"], "Dictionary Value"), " " + saved)),
+        action("conditional", GroupingIdentifier=ids["waiting"], WFControlFlowMode=2),
         action("conditional", GroupingIdentifier=ids["group"], WFControlFlowMode=2),
         action("conditional", GroupingIdentifier=ids["routed"], WFControlFlowMode=1),
         action("notification", WFNotificationActionTitle="T3: no Mac answered",

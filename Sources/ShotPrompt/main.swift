@@ -4002,11 +4002,19 @@ if let settings = receiverSettings(port: UserDefaults.standard.integer(forKey: r
         },
         peers: (UserDefaults.standard.stringArray(forKey: receiverPeersKey) ?? [])
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) }.filter { !$0.isEmpty },
-        probe: { probeReceiver($0, token: settings.token) })
+        probe: { probeReceiver($0, token: settings.token) },
+        onLateDispatch: { ok, output in
+            NSLog("ShotPrompt receiver: late dispatch %@: %@", ok ? "finished" : "failed",
+                  output.split(whereSeparator: \.isNewline).joined(separator: " | "))
+        })
     do {
         receiver = try ReceiverServer(port: settings.port, onReply: { request, response in
             NSLog("ShotPrompt receiver: %@", replyLogLine(request, response))
-        }) { handle($0, context) }
+        }) { request in
+            // Logged on arrival too, so a dispatch that hangs still leaves a trace.
+            if request.path == "/shot" { NSLog("ShotPrompt receiver: %@ %@ arrived", request.method, request.path) }
+            return handle(request, context)
+        }
         receiver?.start { error in
             NSLog("ShotPrompt receiver on 127.0.0.1:%d: %@", Int(settings.port), error ?? "listening")
         }

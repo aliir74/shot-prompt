@@ -35,13 +35,13 @@ defaults write io.github.aliir74.shot-prompt receiverPeers -array \
   https://work-mac.<tailnet>.ts.net:8444 https://home-mac.<tailnet>.ts.net:8444 https://office-mac.<tailnet>.ts.net:8444
 ```
 
-The shortcut asks it `GET /route` and sends the shot to the first receiver whose `/projects` answers within 3 seconds. On a Mac that only stands in, `defaults write io.github.aliir74.shot-prompt receiverOnly -bool true` runs the receiver without watching captures or showing the menu bar icon. If ShotPrompt's dispatch reads a project under `~/Downloads`, macOS may hold the dispatch on a privacy prompt that never shows for a background app, and the shot waits forever. Make the dispatch command a script that runs `t3-dispatch` over `ssh <this mac>` instead: an SSH session may read `~/Downloads`.
+The shortcut asks it `GET /route` and sends the shot to the first receiver whose `/projects` answers within 3 seconds. On a Mac that only stands in, `defaults write io.github.aliir74.shot-prompt receiverOnly -bool true` runs the receiver without watching captures or showing the menu bar icon. If ShotPrompt's dispatch reads a project under `~/Downloads`, macOS may hold the dispatch on a privacy prompt, ShotPrompt's own or another app's (on 2026-12-09 a Claude Code update's Downloads prompt on a locked screen held a shot for 7 minutes). Make the dispatch command a script that runs `t3-dispatch` over `ssh <this mac>` instead: an SSH session may read `~/Downloads`.
 
 Routes:
 
 - `GET /route`: `{"ok": true, "url": "<first receiver that answers>"}`, or 503 with `{"ok": false, "message": ...}` when none does. Without `receiverPeers` it names this receiver.
 - `GET /projects`: a JSON array of the picker's project names.
-- `POST /shot`: JSON `{"prompt": "...", "image": "<base64 PNG/JPEG/GIF/WebP>", "project": "<optional name>"}`, or a multipart form with the same fields (`image` as a file). Replies with JSON: `{"ok": true, "message": "Started a T3 thread in <project>.", "project": ..., "threadUrl": ..., "appLink": "t3code://threads/<environment>/<thread>"}`, or `{"ok": false, "message": "<error>"}`. An explicit `project` wins over an `@project` prefix.
+- `POST /shot`: JSON `{"prompt": "...", "image": "<base64 PNG/JPEG/GIF/WebP>", "project": "<optional name>"}`, or a multipart form with the same fields (`image` as a file). Replies with JSON: `{"ok": true, "message": "Started a T3 thread in <project>.", "project": ..., "threadUrl": ..., "appLink": "t3code://threads/<environment>/<thread>"}`, or `{"ok": false, "message": "<error>"}`. An explicit `project` wins over an `@project` prefix. If the dispatch takes longer than 20 seconds, the reply is `202` with `"pending": "true"` and no `appLink`: the Mac has the shot and the thread opens when T3 gets to it, so the shortcut says "still starting" and you should not send it again. The log shows `late dispatch finished` (or `failed`) when it ends.
 
 ## iPhone: install the shortcut
 

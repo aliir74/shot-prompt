@@ -109,7 +109,7 @@ public struct HTTPResponse: Equatable {
         body = json
     }
 
-    static let reasons = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
+    static let reasons = [200: "OK", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
                           405: "Method Not Allowed", 413: "Payload Too Large",
                           415: "Unsupported Media Type", 502: "Bad Gateway", 503: "Service Unavailable"]
 
@@ -206,11 +206,20 @@ public struct ReceiverContext {
     public let peers: [String]
     // Whether the receiver at this URL answers right now.
     public let probe: (String) -> Bool
+    // How long `POST /shot` waits for the dispatch before it answers 202 and
+    // lets the dispatch finish on its own. A normal dispatch takes about a
+    // second; one stuck on a macOS privacy prompt waited 7 minutes
+    // (2026-12-09), long after the phone had given up and shown an error.
+    public let dispatchWait: TimeInterval
+    // Gets the result of a dispatch that outlived `dispatchWait`, for the log.
+    public let onLateDispatch: (Bool, String) -> Void
 
     public init(token: String, defaultRoot: String, projects: @escaping () -> [Project],
                 saveImage: @escaping (Data, String) throws -> URL,
                 dispatch: @escaping (String, URL, String) -> (ok: Bool, output: String),
-                peers: [String] = [], probe: @escaping (String) -> Bool = { _ in false }) {
+                peers: [String] = [], probe: @escaping (String) -> Bool = { _ in false },
+                dispatchWait: TimeInterval = defaultDispatchWait,
+                onLateDispatch: @escaping (Bool, String) -> Void = { _, _ in }) {
         self.token = token
         self.defaultRoot = defaultRoot
         self.projects = projects
@@ -218,7 +227,37 @@ public struct ReceiverContext {
         self.dispatch = dispatch
         self.peers = peers
         self.probe = probe
+        self.dispatchWait = dispatchWait
+        self.onLateDispatch = onLateDispatch
     }
+}
+
+// Well inside the iPhone's wait for Get Contents of URL.
+public let defaultDispatchWait: TimeInterval = 20
+
+// Runs `work` and waits up to `timeout` seconds for it. Returns its result, or
+// nil when it is still running; it then keeps running and hands its result to
+// `late`. Nothing is cancelled, so a slow dispatch still opens its thread.
+public func waitBounded<T>(_ timeout: TimeInterval, _ work: @escaping () -> T,
+                           late: @escaping (T) -> Void) -> T? {
+    let lock = NSLock()
+    var result: T?
+    var gaveUp = false
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        let value = work()
+        lock.lock()
+        let tooLate = gaveUp
+        result = value
+        lock.unlock()
+        if tooLate { late(value) } else { done.signal() }
+    }
+    if done.wait(timeout: .now() + timeout) == .success { return result }
+    lock.lock()
+    defer { lock.unlock() }
+    if let result { return result }  // finished just as the wait ran out
+    gaveUp = true
+    return nil
 }
 
 // The first peer that answers, tried in order; nil when none does.
@@ -290,7 +329,14 @@ public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext) -> HTTPRespon
     do { file = try ctx.saveImage(image, ext) } catch {
         return HTTPResponse(status: 502, message: "could not save the image: \(error.localizedDescription)")
     }
-    let (ok, output) = ctx.dispatch(prompt, file, entry.root)
+    let project = entry.name
+    guard let (ok, output) = waitBounded(ctx.dispatchWait, { ctx.dispatch(prompt, file, entry.root) },
+                                         late: { ctx.onLateDispatch($0.ok, $0.output) }) else {
+        // The phone must not read this as a failure: sending again would open a second thread.
+        return HTTPResponse(status: 202, message: "The Mac took the shot, but T3 is slow to start the thread in \(project). "
+                            + "It will appear on its own; don't send it again.",
+                            extra: ["project": project, "pending": "true"])
+    }
     guard ok else { return HTTPResponse(status: 502, message: "dispatch failed: \(output)") }
     var extra = ["project": entry.name]
     if let links = threadLinks(output) { extra["threadUrl"] = links.web; extra["appLink"] = links.app }
