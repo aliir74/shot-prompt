@@ -108,6 +108,12 @@ public struct LinkedEnvironment: Equatable {
 // Asks the dispatcher for the open threads of the other Macs linked to T3.
 public let listThreadsArguments = ["--list-threads"]
 
+// Whether the dispatch command is t3-dispatch, which answers --list-threads.
+// Another command might take the flag for a prompt and send it.
+public func listsLinkedThreads(dispatchBin: String) -> Bool {
+    (dispatchBin as NSString).lastPathComponent == "t3-dispatch"
+}
+
 // The other Macs' threads from `t3-dispatch --list-threads`: one line of JSON,
 // a list of {environmentId, environment, id, title, project, updatedAt}.
 // stdout and stderr come merged, so the line that is a JSON list is the one

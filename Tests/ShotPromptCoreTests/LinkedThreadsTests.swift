@@ -73,6 +73,12 @@ final class LinkedThreadsTests: XCTestCase {
         XCTAssertEqual(listThreadsArguments, ["--list-threads"])
     }
 
+    func testOnlyT3DispatchIsAskedForThreads() {
+        XCTAssertTrue(listsLinkedThreads(dispatchBin: "/Users/me/.local/bin/t3-dispatch"))
+        XCTAssertFalse(listsLinkedThreads(dispatchBin: "/Users/me/bin/my-sender"))
+        XCTAssertFalse(listsLinkedThreads(dispatchBin: "/usr/bin/false"))
+    }
+
     func testDispatchPassesTheEnvironment() throws {
         let path = try makeTempDir(self).appendingPathComponent("t3-dispatch").path
         try "#!/bin/sh\nprintf '%s\\n' \"$@\"\n".write(toFile: path, atomically: true, encoding: .utf8)
