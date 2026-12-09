@@ -6,7 +6,7 @@ Take a screenshot on the iPhone, type a prompt, and a new T3 Code thread opens o
 iPhone screenshot → Shortcuts automation → Ask for Input → save the prompt → connect Tailscale → GET /route → POST /shot (tailnet) → ShotPrompt.app → $SHOT_PROMPT_DISPATCH → T3 thread
 ```
 
-The prompt is saved before anything touches the network: it goes to the clipboard and, with the time, to the top of `iCloud Drive/Shortcuts/ShotPrompt-drafts.txt`. A failed request stops an iPhone shortcut on the spot, so a Mac that is off or a VPN that is down never loses what you typed.
+The prompt is saved before anything touches the network: it goes to the clipboard and, with the time, to the end of `iCloud Drive/Shortcuts/ShotPrompt-drafts.txt` (newest last). A failed request stops an iPhone shortcut on the spot, so a Mac that is off or a VPN that is down never loses what you typed.
 
 Start the prompt with `@project` to send the thread to that T3 project, for example `@shot-prompt why is this icon blurry?`. Case does not matter and names may have spaces. A title T3 shows twice matches the first one in the picker: the default project, then the most recently used. Without it, the thread goes to `$SHOT_PROMPT_CWD`.
 
