@@ -98,10 +98,9 @@ var recentFolders: [String] { UserDefaults.standard.stringArray(forKey: recentFo
 // in the background, so a slow or offline Mac never holds the panel up.
 var linkedThreadCache: [OpenThread] = []
 
-// Only the default dispatcher knows --list-threads: a command set in
-// $SHOT_PROMPT_DISPATCH might take it for a prompt.
+// Only t3-dispatch knows --list-threads: another command might take it for a prompt.
 func refreshLinkedThreads(then done: @escaping () -> Void) {
-    guard !config.dispatchFromEnvironment else { return }
+    guard listsLinkedThreads(dispatchBin: config.dispatchBin) else { return }
     DispatchQueue.global().async {
         let (ok, out) = runDispatcher(executable: config.dispatchBin, arguments: listThreadsArguments,
                                       environment: config.environment, home: config.home)
