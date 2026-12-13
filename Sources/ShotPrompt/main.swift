@@ -961,6 +961,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var threads: [OpenThread] = []
     // This Mac's part of `threads`, kept to merge the other Macs' in when they arrive.
     private var localThreads: [OpenThread] = []
+    // Small copies of the captures on screen, decoded off the main thread.
+    private var thumbs: [URL: NSImage] = [:]
+    private let thumbQueue = DispatchQueue(label: "ShotPrompt.thumbs", qos: .userInteractive)
+    // The picker's projects and threads, read while the icon shows, so the
+    // panel opens without waiting on T3's database.
+    private var prefetched: (app: Target, projects: [Project], threads: [OpenThread])?
+    private var prefetchGen = 0
     private var entries: [PickerEntry] = []
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
@@ -1097,7 +1104,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     func start() {
         for watcher in watchers {
-            watcher.onCapture = { [weak self] url in self?.show(url) }
+            watcher.onCapture = { [weak self] url in self?.decodeThenShow(url) }
             // A folder that is missing, or that macOS keeps from this app, is skipped.
             do { try watcher.start() } catch { NSLog("ShotPrompt: cannot watch %@", watcher.directory.path) }
         }
@@ -1115,6 +1122,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         settingsObserver = NotificationCenter.default.addObserver(
             forName: settingsChangedNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.refreshContext() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Self.warmUp() }
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
             guard let self else { return }
             let point = NSEvent.mouseLocation
@@ -1122,6 +1130,72 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             if let down = self.mouseDown, hypot(point.x - down.x, point.y - down.y) >= 2 {
                 self.drag = (down, point, Date())
             }
+        }
+    }
+
+    // Decodes the capture's thumbnail off the main thread, then shows it.
+    // One serial queue keeps the captures in the order they came.
+    private func decodeThenShow(_ url: URL) {
+        thumbQueue.async { [weak self] in
+            let cg = captureThumbnail(of: url)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let cg { self.thumbs[url] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)) }
+                self.show(url)
+                // Only the captures still on screen keep theirs.
+                self.thumbs = self.thumbs.filter { $0.key == self.image || self.extraImages.contains($0.key) }
+            }
+        }
+    }
+
+    // The capture's small copy: decoded already, else now.
+    private func thumb(_ url: URL) -> NSImage? {
+        if let t = thumbs[url] { return t }
+        guard let cg = captureThumbnail(of: url) else { return NSImage(contentsOf: url) }
+        let t = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        thumbs[url] = t
+        return t
+    }
+
+    // Reads the picker's projects and threads in the background while the icon shows.
+    private func prefetchPicker() {
+        prefetchGen += 1
+        prefetched = nil
+        let gen = prefetchGen, app = currentTarget()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let projects = app.usesProject ? allProjects() : []
+            let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+            DispatchQueue.main.async {
+                guard let self, gen == self.prefetchGen else { return }
+                self.prefetched = (app, projects, threads)
+            }
+        }
+    }
+
+    // The first panel after launch was three times slower than the next:
+    // AppKit's text system, the blur view and this code all load on first
+    // use. Building one invisible panel at launch, and reading T3's
+    // database once, moves that wait off the first capture.
+    private static func warmUp() {
+        let p = PromptPanel(contentRect: NSRect(x: -10000, y: -10000, width: PanelMetrics.width, height: 84),
+                            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+                            backing: .buffered, defer: false)
+        p.alphaValue = 0
+        p.keyable = false
+        let content = NSVisualEffectView(frame: p.contentView!.bounds)
+        content.material = .hudWindow
+        p.contentView = content
+        let f = PromptTextView(frame: NSRect(x: 84, y: 42, width: 200, height: 18))
+        f.font = .systemFont(ofSize: 15)
+        f.string = "warm"
+        content.addSubview(f)
+        f.layoutManager?.ensureLayout(for: f.textContainer!)
+        p.orderFrontRegardless()
+        p.displayIfNeeded()
+        p.orderOut(nil)
+        DispatchQueue.global(qos: .utility).async {
+            _ = allProjects()
+            _ = loadThreads(databasePath: config.t3Database)
         }
     }
 
@@ -1415,8 +1489,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             return b
         }
         for (i, url) in extraImages.enumerated() {
+            let small = self.thumb(url)
             let thumb = NSImage(size: NSSize(width: 22, height: 12), flipped: false) { r in
-                NSImage(contentsOf: url)?.draw(in: r)
+                small?.draw(in: r)
                 return true
             }
             let n = captureNumber(index: i, hasFirst: mirror == nil)
@@ -1793,7 +1868,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A wide or tall one is cropped to the square, its middle kept.
         let iv = NSView(frame: content.bounds)
         iv.wantsLayer = true
-        iv.layer?.contents = NSImage(contentsOf: url)
+        iv.layer?.contents = thumb(url)
         iv.layer?.contentsGravity = .resizeAspectFill
         iv.layer?.masksToBounds = true
         content.addSubview(iv)
@@ -1930,6 +2005,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             }
         }
         armIdle(iconSeconds)
+        prefetchPicker()
     }
 
     // Opens the prompt panel where the icon was.
@@ -1959,7 +2035,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.autoresizingMask = [.width, .height]
         p.contentView = content
 
-        let picture = NSImage(contentsOf: url)
+        trace("expand window built")
+        let picture = self.thumb(url)
         let iv = ThumbView(frame: thumbFrame(image: picture?.size ?? .zero,
                                              in: NSRect(x: 10, y: 10, width: thumb, height: thumb), alignTop: true))
         iv.image = picture
@@ -1977,6 +2054,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         content.addSubview(iv)
         iv.frameCapture(radius: 6)
+        trace("expand thumb built")
 
         let x = thumb + 20, w = width - x - 12
         let sv = NSScrollView(frame: NSRect(x: x, y: 42, width: w, height: 18))
@@ -2021,16 +2099,25 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 forName: name, object: clip, queue: .main) { [weak self] _ in self?.updateFade() })
         }
 
+        trace("expand text built")
         let app = currentTarget()
         self.app = app
-        projects = app.usesProject ? allProjects() : []
-        localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+        if let pre = prefetched, pre.app == app {
+            projects = pre.projects
+            localThreads = pre.threads
+        } else {
+            projects = app.usesProject ? allProjects() : []
+            localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+        }
+        prefetchGen += 1
+        prefetched = nil
         threads = app.addsToThreads ? mergedThreads(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
         if app.addsToThreads {
             let opened = f
             refreshLinkedThreads { [weak self] in self?.linkedThreadsArrived(for: opened) }
         }
+        trace("expand data loaded")
         let hasPicker = app.usesProject
         let gear = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")!,
                             target: self, action: #selector(openSettings(_:)))
@@ -2067,6 +2154,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         setStatus(targetHint(hasPicker: hasPicker, app: app))
         layoutStatus()
         applyContext()
+        trace("expand laid out")
         p.orderFrontRegardless()
         p.makeKey()
         p.makeFirstResponder(f)
@@ -3429,6 +3517,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
+        prefetchGen += 1; prefetched = nil
         threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1

@@ -83,11 +83,32 @@ public enum WriteCheck: Equatable {
 }
 
 // The tool can still be writing when the directory event fires: a file is
-// ready once its size is non-zero and the same twice in a row. After
-// maxTries it is taken as it is, or dropped if still empty.
-public func writeCheck(size: Int, lastSize: Int, tries: Int, maxTries: Int) -> WriteCheck {
-    guard size > 0 && size == lastSize || tries > maxTries else { return .retry }
+// ready once it ends in its format's end marker (`complete`), or once its
+// size is non-zero and the same twice in a row. After maxTries it is taken
+// as it is, or dropped if still empty.
+public func writeCheck(size: Int, lastSize: Int, tries: Int, maxTries: Int, complete: Bool = false) -> WriteCheck {
+    guard size > 0 && (complete || size == lastSize) || tries > maxTries else { return .retry }
     return size > 0 ? .ready : .giveUp
+}
+
+// The last bytes of a whole PNG (its IEND chunk and that chunk's CRC) and of a whole JPEG.
+let pngEnd: [UInt8] = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
+let jpegEnd: [UInt8] = [0xFF, 0xD9]
+
+// Whether these last bytes of a file end a PNG or JPEG. HEIC has no end
+// marker, so it waits for its size to settle.
+public func endsImage(_ tail: [UInt8]) -> Bool {
+    tail.count >= pngEnd.count && Array(tail.suffix(pngEnd.count)) == pngEnd
+        || tail.count >= jpegEnd.count && Array(tail.suffix(jpegEnd.count)) == jpegEnd
+}
+
+// The last `count` bytes of a file; empty when it cannot be read.
+public func fileTail(_ url: URL, count: Int = 8) -> [UInt8] {
+    guard let h = try? FileHandle(forReadingFrom: url) else { return [] }
+    defer { try? h.close() }
+    guard let end = try? h.seekToEnd(), end >= UInt64(count) else { return [] }
+    try? h.seek(toOffset: end - UInt64(count))
+    return [UInt8]((try? h.read(upToCount: count)) ?? Data())
 }
 
 public func fileSize(_ url: URL) -> Int {
@@ -107,7 +128,8 @@ public final class CaptureWatcher {
     var known = Set<String>()
     private var source: DispatchSourceFileSystemObject?
 
-    public init(directory: URL, pollInterval: TimeInterval = 0.15, maxTries: Int = 20) {
+    // A capture that is not whole yet is checked every 50 ms, for 3 seconds at most.
+    public init(directory: URL, pollInterval: TimeInterval = 0.05, maxTries: Int = 60) {
         self.directory = directory
         self.pollInterval = pollInterval
         self.maxTries = maxTries
@@ -141,7 +163,10 @@ public final class CaptureWatcher {
 
     func waitUntilWritten(_ url: URL, lastSize: Int, tries: Int) {
         let size = fileSize(url)
-        switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries) {
+        // A whole image goes at once, unless it is not tagged as a capture
+        // yet: a tool may tag it after the bytes land, so that one waits as before.
+        let complete = endsImage(fileTail(url)) && isCapture(url)
+        switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete) {
         case .ready:
             // Checked once written: a tool may tag the file after the bytes land.
             trace("file written tries=\(tries)")

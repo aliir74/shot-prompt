@@ -98,6 +98,25 @@ public func windowShotAdds(capturePixels: CGSize, shotPixels: CGSize) -> Bool {
 }
 
 // An image file's size in pixels, or nil when it is not an image.
+// A small copy of the capture for the icon and the panel, decoded once (off
+// the main thread) instead of the full image at each draw. Its short side
+// is `shortSide` pixels, enough to fill the icon on a Retina screen; the
+// long side is capped, so a very wide capture is not decoded at full size.
+public func captureThumbnail(of url: URL, shortSide: Int = 160, maxSide: Int = 1600) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+          w > 0, h > 0 else { return nil }
+    let long = max(w, h), short = min(w, h)
+    let side = min(long, maxSide, Int((Double(shortSide) * Double(long) / Double(short)).rounded(.up)))
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: side,
+        kCGImageSourceShouldCacheImmediately: true,
+    ] as CFDictionary)
+}
+
 public func pixelSize(of url: URL) -> CGSize? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
