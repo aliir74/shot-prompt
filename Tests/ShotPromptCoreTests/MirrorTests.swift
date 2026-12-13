@@ -63,7 +63,7 @@ final class MirrorTests: XCTestCase {
         XCTAssertEqual(t3Timestamp(parseT3Date("2026-11-30T18:03:23.500Z")!), "2026-11-30T18:03:23.500Z")
         XCTAssertEqual(t3Timestamp(parseT3Date("2026-11-30T18:03:23Z")!), "2026-11-30T18:03:23.000Z")
         XCTAssertEqual(mirrorSince(sendStarted: parseT3Date("2026-11-30T18:03:23.500Z")!), "2026-11-30T18:03:21.500Z")
-        XCTAssertEqual(mirrorPollSeconds, 0.3)
+        XCTAssertEqual(mirrorPollSeconds, 0.1)
         XCTAssertEqual(mirrorSkewSeconds, 2)
         XCTAssertEqual(mirrorMissingSeconds, 20)
     }

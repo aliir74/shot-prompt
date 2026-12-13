@@ -61,8 +61,9 @@ public func mirrorStart(ok: Bool, output: String, target: SendTarget, mirrors: B
     }
 }
 
-// How often the panel reads T3's database while a reply arrives.
-public let mirrorPollSeconds: TimeInterval = 0.3
+// How often the panel reads T3's database while a reply arrives. A read
+// takes about 2 ms, so a reply shows within a tenth of a second.
+public let mirrorPollSeconds: TimeInterval = 0.1
 // How far before the send the anchor message may be stamped (clock skew).
 public let mirrorSkewSeconds: TimeInterval = 2
 // After this long without the sent message in T3, the status line says so.

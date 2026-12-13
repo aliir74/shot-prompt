@@ -67,6 +67,23 @@ final class CaptureExtrasTests: XCTestCase {
         XCTAssertFalse(windowShotAdds(capturePixels: CGSize(width: 996, height: 804), shotPixels: CGSize(width: 1000, height: 800)))
     }
 
+    func testCaptureThumbnail() throws {
+        let dir = try makeTempDir(self)
+        let wide = dir.appendingPathComponent("wide.png"), small = dir.appendingPathComponent("small.png")
+        let strip = dir.appendingPathComponent("strip.png")
+        writePNG(wide, width: 3024, height: 1964)
+        writePNG(small, width: 100, height: 80)
+        writePNG(strip, width: 4000, height: 20)
+        let t = try XCTUnwrap(captureThumbnail(of: wide))
+        XCTAssertEqual(min(t.width, t.height), 160, "short side fills the icon on Retina")
+        XCTAssertEqual(Double(t.width) / Double(t.height), 3024.0 / 1964.0, accuracy: 0.02, "aspect kept")
+        let s = try XCTUnwrap(captureThumbnail(of: small))
+        XCTAssertEqual([s.width, s.height], [100, 80], "never larger than the capture")
+        let st = try XCTUnwrap(captureThumbnail(of: strip))
+        XCTAssertEqual(max(st.width, st.height), 1600, "a very wide capture is capped")
+        XCTAssertNil(captureThumbnail(of: dir.appendingPathComponent("missing.png")))
+    }
+
     func writePNG(_ url: URL, width: Int, height: Int) {
         let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
