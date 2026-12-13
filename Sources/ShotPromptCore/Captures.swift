@@ -130,6 +130,7 @@ public final class CaptureWatcher {
     }
 
     func scan() {
+        trace("dir event")
         let current = Set(listImages(in: directory))
         let added = newImages(current: current, known: known)
         known = current
@@ -143,6 +144,7 @@ public final class CaptureWatcher {
         switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries) {
         case .ready:
             // Checked once written: a tool may tag the file after the bytes land.
+            trace("file written tries=\(tries)")
             if isCapture(url) && isFresh(created: creationDate(url), now: Date()) { onCapture(url) }
         case .giveUp:
             return

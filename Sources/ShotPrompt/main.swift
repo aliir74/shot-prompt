@@ -1133,6 +1133,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var hasText: Bool { !(field?.string.isEmpty ?? true) }
 
     private func show(_ url: URL) {
+        trace("show start")
+        defer { trace("show end"); DispatchQueue.main.async { trace("show runloop free") } }
         captures += 1
         // A drag that made this capture dates it; macOS may save it seconds later.
         let dragged = dragRegion(of: url) != nil ? drag?.at : nil
@@ -1208,8 +1210,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 w.windowShot = Self.windowShot(of: app, region: region, capture: image)
             }
             let server = settings.autoProject ? Self.serverFolder(w) : nil
+            trace("context read done")
             DispatchQueue.main.async {
                 guard let self, read == self.contextReads else { return Self.discard(w.windowShot) }
+                trace("context applied start"); defer { trace("context applied end") }
                 self.window = w
                 self.serverFolder = server
                 self.refreshContext()
@@ -1867,8 +1871,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 if onIcon, event.keyCode != 53 { Self.forward(event) }
                 return nil
             case .expandAndType:
+                trace("key on icon")
                 self.expand()
                 self.field?.keyDown(with: event)
+                trace("panel shown with key")
+                DispatchQueue.main.async { trace("panel runloop free") }
                 return nil
             case .closePopup:
                 self.closePopup(refocus: true)
@@ -2444,6 +2451,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
+        trace("text change start"); defer { trace("text change end") }
         // Typing after a failed follow-up brings the reply's own status back.
         releaseNote()
         idleTimer?.invalidate()
@@ -2529,6 +2537,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func send(shift: Bool) {
+        trace("send start")
         guard let url = image, let f = field else { return }
         guard !settling, let typed = sendablePrompt(f.string) else { return }
         // A follow-up in a reply panel carries what you typed and the captures added since.
@@ -2561,6 +2570,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         DispatchQueue.global().async {
             let (ok, out) = Self.deliver(app, prompt: prompt, images: images, cwd: cwd, thread: thread,
                                          threadEnvironment: otherMac?.id)
+            trace("deliver done ok=\(ok)")
             DispatchQueue.main.async {
                 let outcome = sendOutcome(ok: ok, output: out, target: sentTo, threads: self.threads,
                                           t3Installed: NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil)
@@ -2914,6 +2924,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func showReply(_ view: ReplyView) {
+        trace("reply start"); defer { trace("reply end") }
         guard let rs = replyScroll, let doc = rs.documentView else { return }
         let stick = followsBottom(visibleMaxY: rs.contentView.bounds.maxY, documentHeight: doc.frame.height)
         if let stack = replyStack { showActivity(view, in: stack) }
@@ -3379,6 +3390,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func dismiss() {
+        trace("dismiss")
         mirrorGen += 1
         mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []; activity = nil; lastShowsOpen = false; noticeShown = false
         followUpSending = false; statusNoted = false; actedSinceNote = false
