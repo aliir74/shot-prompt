@@ -1174,8 +1174,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The first panel after launch was three times slower than the next:
     // AppKit's text system, the blur view and this code all load on first
-    // use. Building one invisible panel at launch, and reading T3's
-    // database once, moves that wait off the first capture.
+    // use. Building one invisible panel at launch moves that wait off the
+    // first capture.
     private static func warmUp() {
         let p = PromptPanel(contentRect: NSRect(x: -10000, y: -10000, width: PanelMetrics.width, height: 84),
                             styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
@@ -1193,10 +1193,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         p.orderFrontRegardless()
         p.displayIfNeeded()
         p.orderOut(nil)
-        DispatchQueue.global(qos: .utility).async {
-            _ = allProjects()
-            _ = loadThreads(databasePath: config.t3Database)
-        }
     }
 
     private static func bystander(_ app: NSRunningApplication) -> Bool {
@@ -1208,7 +1204,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func show(_ url: URL) {
         trace("show start")
-        defer { trace("show end"); DispatchQueue.main.async { trace("show runloop free") } }
+        defer { trace("show end"); if tracing { DispatchQueue.main.async { trace("show runloop free") } } }
         captures += 1
         // A drag that made this capture dates it; macOS may save it seconds later.
         let dragged = dragRegion(of: url) != nil ? drag?.at : nil
@@ -1950,7 +1946,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 self.expand()
                 self.field?.keyDown(with: event)
                 trace("panel shown with key")
-                DispatchQueue.main.async { trace("panel runloop free") }
+                if tracing { DispatchQueue.main.async { trace("panel runloop free") } }
                 return nil
             case .closePopup:
                 self.closePopup(refocus: true)
@@ -2105,6 +2101,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let pre = prefetched, pre.app == app {
             projects = pre.projects
             localThreads = pre.threads
+            // Read while the icon showed, up to 20 s ago: read again behind the open panel.
+            let opened = f
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let projects = app.usesProject ? allProjects() : []
+                let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+                DispatchQueue.main.async { self?.pickerDataArrived(projects: projects, threads: threads, for: opened) }
+            }
         } else {
             projects = app.usesProject ? allProjects() : []
             localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
@@ -2214,6 +2217,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         guard field === opened, mirror == nil else { return }
         threads = mergedThreads(local: localThreads, linked: linkedThreadCache)
         // A remembered thread on another Mac can only be found now.
+        if picked == nil { retarget() }
+        popup?.refresh(current: target)
+    }
+
+    // The picker's data, read again after the panel opened on what was read
+    // while the icon showed. Ignored if the panel closed or became a reply.
+    private func pickerDataArrived(projects new: [Project], threads local: [OpenThread], for opened: PromptTextView) {
+        guard field === opened, mirror == nil, let app else { return }
+        guard new != projects || local != localThreads else { return }
+        projects = new
+        localThreads = local
+        threads = app.addsToThreads ? mergedThreads(local: localThreads, linked: linkedThreadCache) : []
+        entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
         if picked == nil { retarget() }
         popup?.refresh(current: target)
     }
@@ -3517,7 +3533,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
-        prefetchGen += 1; prefetched = nil
+        prefetchGen += 1; prefetched = nil; thumbs = [:]
         threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1

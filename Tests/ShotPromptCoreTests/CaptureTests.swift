@@ -124,6 +124,16 @@ final class CaptureTests: XCTestCase {
                        "an empty file is never whole")
     }
 
+    func testWriteCheckNeedsSteadySize() {
+        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 1, maxTries: 60, steady: 1, needed: 3), .retry,
+                       "one equal size is 50 ms, too short a pause to trust")
+        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 2, maxTries: 60, steady: 2, needed: 3), .retry)
+        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 3, maxTries: 60, steady: 3, needed: 3), .ready,
+                       "held for 150 ms")
+        XCTAssertEqual(writeCheck(size: 30, lastSize: 20, tries: 4, maxTries: 60, steady: 0, needed: 3), .retry,
+                       "it grew again: start over")
+    }
+
     func testEndsImage() {
         XCTAssertTrue(endsImage([0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]), "PNG IEND and CRC")
         XCTAssertTrue(endsImage([0x12, 0xFF, 0xD9]), "JPEG end of image")
@@ -202,7 +212,7 @@ final class CaptureWatcherTests: XCTestCase {
         let w = CaptureWatcher(directory: dir)
         var called = false
         w.onCapture = { _ in called = true }
-        w.waitUntilWritten(f, lastSize: 1, tries: 1)
+        w.waitUntilWritten(f, lastSize: 1, tries: 1, steady: 3)
         XCTAssertFalse(called)
     }
 
@@ -223,7 +233,7 @@ final class CaptureWatcherTests: XCTestCase {
         var called = false
         w.onCapture = { _ in called = true }
         // The last try: still empty, so it is dropped without scheduling another.
-        w.waitUntilWritten(f, lastSize: 0, tries: 4)
+        w.waitUntilWritten(f, lastSize: 0, tries: 4, steady: 3)
         XCTAssertFalse(called)
     }
 

@@ -84,10 +84,13 @@ public enum WriteCheck: Equatable {
 
 // The tool can still be writing when the directory event fires: a file is
 // ready once it ends in its format's end marker (`complete`), or once its
-// size is non-zero and the same twice in a row. After maxTries it is taken
-// as it is, or dropped if still empty.
-public func writeCheck(size: Int, lastSize: Int, tries: Int, maxTries: Int, complete: Bool = false) -> WriteCheck {
-    guard size > 0 && (complete || size == lastSize) || tries > maxTries else { return .retry }
+// size is non-zero and has held for `needed` checks in a row (`steady`
+// counts them, this one included). After maxTries it is taken as it is,
+// or dropped if still empty.
+public func writeCheck(size: Int, lastSize: Int, tries: Int, maxTries: Int, complete: Bool = false,
+                       steady: Int = 1, needed: Int = 1) -> WriteCheck {
+    let settled = size == lastSize && steady >= needed
+    guard size > 0 && (complete || settled) || tries > maxTries else { return .retry }
     return size > 0 ? .ready : .giveUp
 }
 
@@ -125,14 +128,18 @@ public final class CaptureWatcher {
     public var onCapture: (URL) -> Void = { _ in }
     let pollInterval: TimeInterval
     let maxTries: Int
+    // Without an end marker, the size must hold this many checks in a row
+    // (150 ms at 50 ms a check), as long as one 150 ms check took before.
+    let steadyChecks: Int
     var known = Set<String>()
     private var source: DispatchSourceFileSystemObject?
 
     // A capture that is not whole yet is checked every 50 ms, for 3 seconds at most.
-    public init(directory: URL, pollInterval: TimeInterval = 0.05, maxTries: Int = 60) {
+    public init(directory: URL, pollInterval: TimeInterval = 0.05, maxTries: Int = 60, steadyChecks: Int = 3) {
         self.directory = directory
         self.pollInterval = pollInterval
         self.maxTries = maxTries
+        self.steadyChecks = steadyChecks
     }
 
     public func start() throws {
@@ -157,16 +164,18 @@ public final class CaptureWatcher {
         let added = newImages(current: current, known: known)
         known = current
         for name in added {
-            waitUntilWritten(directory.appendingPathComponent(name), lastSize: -1, tries: 0)
+            waitUntilWritten(directory.appendingPathComponent(name), lastSize: -1, tries: 0, steady: 0)
         }
     }
 
-    func waitUntilWritten(_ url: URL, lastSize: Int, tries: Int) {
+    func waitUntilWritten(_ url: URL, lastSize: Int, tries: Int, steady: Int) {
         let size = fileSize(url)
+        let steady = size == lastSize ? steady + 1 : 0
         // A whole image goes at once, unless it is not tagged as a capture
         // yet: a tool may tag it after the bytes land, so that one waits as before.
         let complete = endsImage(fileTail(url)) && isCapture(url)
-        switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete) {
+        switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete,
+                          steady: steady, needed: steadyChecks) {
         case .ready:
             // Checked once written: a tool may tag the file after the bytes land.
             trace("file written tries=\(tries)")
@@ -175,7 +184,7 @@ public final class CaptureWatcher {
             return
         case .retry:
             DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) {
-                self.waitUntilWritten(url, lastSize: size, tries: tries + 1)
+                self.waitUntilWritten(url, lastSize: size, tries: tries + 1, steady: steady)
             }
         }
     }
