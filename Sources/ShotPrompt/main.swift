@@ -1185,11 +1185,45 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let content = NSVisualEffectView(frame: p.contentView!.bounds)
         content.material = .hudWindow
         p.contentView = content
-        let f = PromptTextView(frame: NSRect(x: 84, y: 42, width: 200, height: 18))
+        // The same kinds of views the real panel has, each drawn once.
+        p.titleVisibility = .hidden
+        p.titlebarAppearsTransparent = true
+        p.standardWindowButton(.closeButton)?.isHidden = true
+        let iv = ThumbView(frame: NSRect(x: 10, y: 10, width: 64, height: 64))
+        iv.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+        content.addSubview(iv)
+        iv.frameCapture(radius: 6)
+        let sv = NSScrollView(frame: NSRect(x: 84, y: 42, width: 200, height: 18))
+        sv.drawsBackground = false
+        sv.verticalScroller = ThinScroller()
+        let clip = TopClipView()
+        clip.drawsBackground = false
+        sv.contentView = clip
+        let f = PromptTextView(frame: NSRect(origin: .zero, size: sv.contentSize))
         f.font = .systemFont(ofSize: 15)
         f.string = "warm"
-        content.addSubview(f)
+        sv.documentView = f
+        content.addSubview(sv)
+        clip.wantsLayer = true
+        clip.layer?.mask = CAGradientLayer()
         f.layoutManager?.ensureLayout(for: f.textContainer!)
+        let gear = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)!,
+                            target: nil, action: nil)
+        gear.isBordered = false
+        gear.frame = NSRect(x: 84, y: 10, width: 18, height: 18)
+        content.addSubview(gear)
+        let font = NSFont.systemFont(ofSize: 11)
+        let s = NSTextField(labelWithString: "")
+        s.frame = NSRect(x: 104, y: 12, width: 200, height: 16)
+        s.attributedStringValue = styledStatus(targetHint(hasPicker: true), tone: .normal, font: font)
+        content.addSubview(s)
+        let b = NSButton(title: "", target: nil, action: nil)
+        b.isBordered = false
+        b.wantsLayer = true
+        b.attributedTitle = destinationTitle("warm", font: .systemFont(ofSize: 11, weight: .medium))
+        b.frame = NSRect(x: 310, y: 10, width: 100, height: 18)
+        content.addSubview(b)
+        content.layoutSubtreeIfNeeded()
         p.orderFrontRegardless()
         p.displayIfNeeded()
         p.orderOut(nil)
@@ -2002,17 +2036,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         armIdle(iconSeconds)
         prefetchPicker()
+        // After the icon is drawn, so it does not wait for this.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.icon === p, self.spare == nil else { return }
+            self.spare = Self.panelShell()
+        }
     }
 
-    // Opens the prompt panel where the icon was.
-    private func expand() {
-        guard let i = icon, let url = image else { return }
-        let anchor = i.frame
-        i.orderOut(nil)
-        icon = nil
-        let width = PanelMetrics.width, thumb = PanelMetrics.thumb
+    // The panel's empty window and blur view. Making a window costs about
+    // 25 ms, so one is made while the icon shows, ready for the first key.
+    private var spare: (PromptPanel, NSVisualEffectView)?
+    private static func panelShell() -> (PromptPanel, NSVisualEffectView) {
         let p = PromptPanel(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: thumb + 20),
+            contentRect: NSRect(x: 0, y: 0, width: PanelMetrics.width, height: PanelMetrics.thumb + 20),
             styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
             backing: .buffered, defer: false)
         p.titleVisibility = .hidden
@@ -2030,6 +2066,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.state = .active
         content.autoresizingMask = [.width, .height]
         p.contentView = content
+        return (p, content)
+    }
+
+    // Opens the prompt panel where the icon was.
+    private func expand() {
+        guard let i = icon, let url = image else { return }
+        let anchor = i.frame
+        i.orderOut(nil)
+        icon = nil
+        let width = PanelMetrics.width, thumb = PanelMetrics.thumb
+        // Made while the icon showed, when there was time; else now.
+        let (p, content) = spare ?? Self.panelShell()
+        spare = nil
 
         trace("expand window built")
         let picture = self.thumb(url)
@@ -3533,7 +3582,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
-        prefetchGen += 1; prefetched = nil; thumbs = [:]
+        prefetchGen += 1; prefetched = nil
         threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1
