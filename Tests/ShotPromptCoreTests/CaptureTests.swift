@@ -1,3 +1,4 @@
+import ImageIO
 import XCTest
 @testable import ShotPromptCore
 
@@ -116,6 +117,46 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(writeCheck(size: 5, lastSize: 0, tries: 20, maxTries: 20), .retry, "tries equal to max still retries")
     }
 
+    func testWriteCheckCompleteFile() {
+        XCTAssertEqual(writeCheck(size: 10, lastSize: -1, tries: 0, maxTries: 60, complete: true), .ready,
+                       "a whole image goes at the first look")
+        XCTAssertEqual(writeCheck(size: 0, lastSize: -1, tries: 0, maxTries: 60, complete: true), .retry,
+                       "an empty file is never whole")
+    }
+
+    func testWriteCheckNeedsSteadySize() {
+        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 1, maxTries: 60, steady: 1, needed: 3), .retry,
+                       "one equal size is 50 ms, too short a pause to trust")
+        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 2, maxTries: 60, steady: 2, needed: 3), .retry)
+        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 3, maxTries: 60, steady: 3, needed: 3), .ready,
+                       "held for 150 ms")
+        XCTAssertEqual(writeCheck(size: 30, lastSize: 20, tries: 4, maxTries: 60, steady: 0, needed: 3), .retry,
+                       "it grew again: start over")
+    }
+
+    func testEndsImage() {
+        XCTAssertTrue(endsImage([0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]), "PNG IEND and CRC")
+        XCTAssertTrue(endsImage([0x12, 0xFF, 0xD9]), "JPEG end of image")
+        XCTAssertFalse(endsImage([0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60]), "PNG cut one byte short")
+        XCTAssertFalse(endsImage([1, 2, 3, 4, 5, 6, 7, 8]), "a PNG still being written")
+        XCTAssertFalse(endsImage([]))
+    }
+
+    func testFileTailOfWholeAndPartPNG() throws {
+        let dir = try makeTempDir(self)
+        let url = dir.appendingPathComponent("a.png")
+        let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertTrue(endsImage(fileTail(url)))
+        let whole = try Data(contentsOf: url)
+        try whole.prefix(whole.count - 4).write(to: url)
+        XCTAssertFalse(endsImage(fileTail(url)), "a half-written file waits")
+        XCTAssertEqual(fileTail(dir.appendingPathComponent("missing.png")), [])
+    }
+
     func testFileSize() throws {
         let dir = try makeTempDir(self)
         let f = dir.appendingPathComponent("x")
@@ -128,8 +169,8 @@ final class CaptureTests: XCTestCase {
 final class CaptureWatcherTests: XCTestCase {
     func testDefaults() {
         let w = CaptureWatcher(directory: URL(fileURLWithPath: "/x"))
-        XCTAssertEqual(w.pollInterval, 0.15)
-        XCTAssertEqual(w.maxTries, 20)
+        XCTAssertEqual(w.pollInterval, 0.05)
+        XCTAssertEqual(w.maxTries, 60)
         w.onCapture(URL(fileURLWithPath: "/x/y")) // the default handler does nothing
     }
 
@@ -171,8 +212,24 @@ final class CaptureWatcherTests: XCTestCase {
         let w = CaptureWatcher(directory: dir)
         var called = false
         w.onCapture = { _ in called = true }
-        w.waitUntilWritten(f, lastSize: 1, tries: 1)
+        w.waitUntilWritten(f, lastSize: 1, tries: 1, steady: 3)
         XCTAssertFalse(called)
+    }
+
+    func testWholeCaptureGoesAtFirstLook() throws {
+        let dir = try makeTempDir(self)
+        let f = dir.appendingPathComponent("SCR-whole.png")
+        let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let w = CaptureWatcher(directory: dir)
+        var got: URL?
+        w.onCapture = { got = $0 }
+        // The first look, size never seen before: only its end marker can make it ready.
+        w.waitUntilWritten(f, lastSize: -1, tries: 0, steady: 0)
+        XCTAssertEqual(got, f)
     }
 
     func testScanWithNothingNew() throws {
@@ -192,7 +249,7 @@ final class CaptureWatcherTests: XCTestCase {
         var called = false
         w.onCapture = { _ in called = true }
         // The last try: still empty, so it is dropped without scheduling another.
-        w.waitUntilWritten(f, lastSize: 0, tries: 4)
+        w.waitUntilWritten(f, lastSize: 0, tries: 4, steady: 3)
         XCTAssertFalse(called)
     }
 
