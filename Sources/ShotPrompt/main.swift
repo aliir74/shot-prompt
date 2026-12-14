@@ -1122,7 +1122,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         settingsObserver = NotificationCenter.default.addObserver(
             forName: settingsChangedNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.refreshContext() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Self.warmUp() }
+        // At launch, not on the first capture: the warm-up, then a panel window ready for it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            Self.warmUp()
+            if self?.spare == nil { self?.spare = Self.panelShell() }
+            // The first CoreAudio query loads its driver (60-100 ms); the
+            // dictation check would otherwise pay that 0.5 s after the first icon.
+            _ = Self.dictationMicLive()
+        }
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
             guard let self else { return }
             let point = NSEvent.mouseLocation
@@ -1167,6 +1174,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
             DispatchQueue.main.async {
                 guard let self, gen == self.prefetchGen else { return }
+                trace("prefetch arrived")
                 self.prefetched = (app, projects, threads)
             }
         }
@@ -2039,6 +2047,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // After the icon is drawn, so it does not wait for this.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.icon === p, self.spare == nil else { return }
+            trace("spare start"); defer { trace("spare end") }
             self.spare = Self.panelShell()
         }
     }
@@ -4144,6 +4153,7 @@ if !runByLaunchAgent && Bundle.main.bundleIdentifier != nil && !UserDefaults.sta
     }
 }
 let controller = Controller()
+watchHitches()
 let settingsMenu = SettingsMenu()
 // receiverOnly: a stand-in Mac serves the phone and nothing else.
 if !UserDefaults.standard.bool(forKey: receiverOnlyKey) {
