@@ -216,6 +216,22 @@ final class CaptureWatcherTests: XCTestCase {
         XCTAssertFalse(called)
     }
 
+    func testWholeCaptureGoesAtFirstLook() throws {
+        let dir = try makeTempDir(self)
+        let f = dir.appendingPathComponent("SCR-whole.png")
+        let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let w = CaptureWatcher(directory: dir)
+        var got: URL?
+        w.onCapture = { got = $0 }
+        // The first look, size never seen before: only its end marker can make it ready.
+        w.waitUntilWritten(f, lastSize: -1, tries: 0, steady: 0)
+        XCTAssertEqual(got, f)
+    }
+
     func testScanWithNothingNew() throws {
         let dir = try makeTempDir(self)
         let w = CaptureWatcher(directory: dir)

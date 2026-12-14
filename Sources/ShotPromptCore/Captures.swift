@@ -107,11 +107,12 @@ public func endsImage(_ tail: [UInt8]) -> Bool {
 
 // The last `count` bytes of a file; empty when it cannot be read.
 public func fileTail(_ url: URL, count: Int = 8) -> [UInt8] {
-    guard let h = try? FileHandle(forReadingFrom: url) else { return [] }
-    defer { try? h.close() }
-    guard let end = try? h.seekToEnd(), end >= UInt64(count) else { return [] }
-    try? h.seek(toOffset: end - UInt64(count))
-    return [UInt8]((try? h.read(upToCount: count)) ?? Data())
+    let fd = open(url.path, O_RDONLY)
+    defer { close(fd) }
+    var bytes = [UInt8](repeating: 0, count: count)
+    let end = lseek(fd, 0, SEEK_END)
+    let read = end < off_t(count) ? -1 : pread(fd, &bytes, count, end - off_t(count))
+    return read == count ? bytes : []
 }
 
 public func fileSize(_ url: URL) -> Int {
@@ -159,7 +160,6 @@ public final class CaptureWatcher {
     }
 
     func scan() {
-        trace("dir event")
         let current = Set(listImages(in: directory))
         let added = newImages(current: current, known: known)
         known = current
@@ -178,7 +178,6 @@ public final class CaptureWatcher {
                           steady: steady, needed: steadyChecks) {
         case .ready:
             // Checked once written: a tool may tag the file after the bytes land.
-            trace("file written tries=\(tries)")
             if isCapture(url) && isFresh(created: creationDate(url), now: Date()) { onCapture(url) }
         case .giveUp:
             return

@@ -1104,7 +1104,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     func start() {
         for watcher in watchers {
-            watcher.onCapture = { [weak self] url in self?.decodeThenShow(url) }
+            watcher.onCapture = { [weak self] url in trace("file written"); self?.decodeThenShow(url) }
             // A folder that is missing, or that macOS keeps from this app, is skipped.
             do { try watcher.start() } catch { NSLog("ShotPrompt: cannot watch %@", watcher.directory.path) }
         }
