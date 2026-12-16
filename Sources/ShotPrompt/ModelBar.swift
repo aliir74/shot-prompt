@@ -11,7 +11,7 @@ final class ModelBar: NSView {
     private(set) var catalog: ThreadModels?
     var present: ((NSMenu, NSButton) -> Void)?
     var enabled = true { didSet { render() } }
-    var choice: [String: String] { catalog?.selection ?? [:] }
+    var choice: [String: String]? { catalog?.selection }
 
     init(width: CGFloat) {
         super.init(frame: NSRect(x: 14, y: PanelMetrics.footerHeight, width: width - 28, height: 38))
@@ -59,7 +59,11 @@ final class ModelBar: NSView {
             DispatchQueue.main.async {
                 guard let self, self.lookup === request else { return }
                 self.lookup = nil
-                self.catalog = parsed
+                // Preserve the user's override on refresh, even if lookup fails.
+                if var refreshed = parsed {
+                    refreshed.restore(self.catalog?.selection)
+                    self.catalog = refreshed
+                }
                 self.render()
             }
         }
@@ -67,7 +71,7 @@ final class ModelBar: NSView {
 
     private func render() {
         let selected = catalog?.current
-        let automatic = choice.isEmpty
+        let automatic = choice?.isEmpty != false
         let title = selected?.name ?? (lookup == nil ? "Retry loading models" : "Loading T3 models…")
         let duplicate = catalog?.models.filter { $0.name == title }.count ?? 0
         let provider = selected?.provider ?? ""
@@ -78,7 +82,7 @@ final class ModelBar: NSView {
         model.toolTip = selected.map { $0.provider + " · " + $0.name } ?? title
         model.isEnabled = enabled && lookup == nil
         effort.isHidden = selected?.efforts.isEmpty != false
-        effort.isEnabled = enabled
+        effort.isEnabled = enabled && lookup == nil
         let level = catalog?.effortLabel ?? "Default"
         effort.title = " " + level + "  ▾"
         effort.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: nil)
@@ -88,7 +92,7 @@ final class ModelBar: NSView {
         reset.image = automatic ? nil : NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
         reset.font = .systemFont(ofSize: 11)
         reset.contentTintColor = automatic ? .secondaryLabelColor : .controlAccentColor
-        reset.isEnabled = enabled && !automatic
+        reset.isEnabled = enabled && !automatic && lookup == nil
         reset.toolTip = "Use T3’s default model and effort for this project"
         reset.frame = NSRect(x: bounds.width - 78, y: 6, width: 78, height: 26)
         let ew = effort.isHidden ? 0 : min(145, ceil(effort.chipWidth) + 6)
@@ -111,7 +115,8 @@ final class ModelBar: NSView {
             return
         }
         let menu = NSMenu()
-        menu.addItem(item("Use T3 default", #selector(useDefault), -1, choice.isEmpty))
+        menu.addItem(item("Use T3 default", #selector(useDefault), -1, choice?.isEmpty != false))
+        menu.addItem(item("Refresh models", #selector(refreshModels), -1, false))
         var provider = ""
         for (i, entry) in catalog.models.enumerated() {
             if provider != entry.instance {
@@ -138,6 +143,10 @@ final class ModelBar: NSView {
             menu.addItem(item(level.label, #selector(selectEffort(_:)), i, catalog.overrideEffort == level.id))
         }
         present?(menu, effort)
+    }
+
+    @objc private func refreshModels() {
+        if let root { load(root) }
     }
 
     @objc private func useDefault() {

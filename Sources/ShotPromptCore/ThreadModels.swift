@@ -25,8 +25,16 @@ public struct ThreadModels: Decodable {
     }
 
     public mutating func chooseModel(_ model: Model?) {
-        overrideModel = model
+        overrideModel = model?.instance == instance && model?.id == self.model ? nil : model
         overrideEffort = nil
+    }
+
+    public mutating func restore(_ choice: [String: String]?) {
+        guard let choice, let model = models.first(where: {
+            $0.instance == choice["instance"] && $0.id == choice["model"]
+        }) else { return }
+        chooseModel(model)
+        chooseEffort(choice["effort"])
     }
 
     public mutating func chooseEffort(_ id: String?) {
