@@ -213,10 +213,16 @@ class FirstMouseButton: NSButton {
 // A context chip. A click removes it, as before; with Shift+Tab from the
 // prompt it also takes the keyboard, so chips can be removed without a mouse.
 final class ChipButton: FirstMouseButton {
+    private static let inset: CGFloat = 6
+    var chipWidth: CGFloat { fittingSize.width + 2 * Self.inset }
+
     override func draw(_ dirtyRect: NSRect) {
+        // The failure action shares keyboard handling but uses a native push bezel.
+        guard !isBordered, let cell else { return super.draw(dirtyRect) }
         NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.14 : 0.06).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
-        super.draw(dirtyRect)
+        // Inset the actual drawing area even when the label hits the width cap.
+        cell.draw(withFrame: bounds.insetBy(dx: Self.inset, dy: 0), in: self)
     }
 
     var onKey: ((ChipKey, NSEvent) -> Void)?
@@ -1590,7 +1596,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 self.chipKeyed(b, key, event)
             }
         }
-        let layout = chipLayout(widths: chipViews.map { $0.fittingSize.width + 12 },
+        let layout = chipLayout(widths: chipViews.map(\.chipWidth),
                                 x: PanelMetrics.inputX(mirroring: mirror != nil), maxX: PanelMetrics.width - 12)
         let bottom = mirror == nil ? PanelMetrics.composeBottom : PanelMetrics.bottom
         for (b, f) in zip(chipViews, layout.frames) {
@@ -2493,9 +2499,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let extra = failButton.map { $0.frame.width + 6 } ?? 0
             let room = available - 12 - s.frame.minX - extra
             s.frame.size.width = max(min(cell.cellSize.width, room), 0)
-            if let fb = failButton {
-                fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
-            }
+            placeFailureButton(after: s)
             return
         }
         // The cell's size includes the label's inner padding; the bare text
@@ -2563,9 +2567,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             bc.lineBreakMode = .byTruncatingTail
         }
         s.frame.size.width = max(min(hintWidth - extra, cell.cellSize.width), 0)
-        if let fb = failButton {
-            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
-        }
+        placeFailureButton(after: s)
         // Still short of room: "↩ Retry" goes before the error's words are
         // cut (the button and Enter still retry).
         if !trimmed, statusText.hasSuffix(retry), cell.cellSize.width > s.frame.width + 0.5 {
@@ -3040,7 +3042,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let s = status {
             setStatus(replyView(nil, waited: 0, toThread: toThread).status)
             s.toolTip = nil
-            s.frame.origin.x = PanelMetrics.inputX(mirroring: true)
+            s.frame.origin = NSPoint(x: PanelMetrics.inputX(mirroring: true),
+                                     y: copy.frame.midY - s.frame.height / 2)
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
         }
         keepKeys()
@@ -3243,7 +3246,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A failed follow-up's action sits right after its message.
         if let fb = failButton, let cell = s.cell {
             s.frame.size.width = max(min(cell.cellSize.width, laid.statusRight - s.frame.minX - fb.frame.width - 6), 0)
-            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
+            placeFailureButton(after: s)
         }
     }
 
@@ -3428,6 +3431,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var failureAction: FailureAction?
     private var failButton: ChipButton?
     private var failureText: String?
+    private func placeFailureButton(after status: NSTextField) {
+        guard let button = failButton else { return }
+        button.frame.origin = NSPoint(x: status.frame.maxX + 6, y: status.frame.midY - button.frame.height / 2)
+    }
+
     private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
         failureOutput = output
         failureAction = failure?.action
