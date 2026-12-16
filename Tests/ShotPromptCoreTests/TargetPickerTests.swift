@@ -95,6 +95,25 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(threadEnvironment(popupTarget(rows, at: 2)!, threads: merged), mac)
     }
 
+    func testDirectMatchesSurviveMessageLimitAndReopening() {
+        let noise = (1...50).map { OpenThread(id: String($0), title: "Message", project: "Demo") }
+        let hit = OpenThread(id: "older", title: "Redesign the destination picker", project: "App", state: .settled)
+        let all = noise + [hit]
+        for query in ["picker  redesign", "app picker"] {
+            XCTAssertEqual(localSearchResults(query: query, catalog: all, ids: noise.map(\.id)).first, hit)
+        }
+        let current = SendTarget.thread(id: hit.id)
+        let reopened = rows(threads: all, current: current)
+        XCTAssertEqual(popupTarget(reopened, at: popupSelection(reopened, current: current)), current)
+        let mac = LinkedEnvironment(id: "peer", label: "Home")
+        let peer = OpenThread(id: "p", title: "Review", project: "", environment: mac)
+        XCTAssertEqual(threadDetail(peer, now: now), "Home")
+        XCTAssertEqual(combinedSearchResults(local: [noise[0], hit, hit], remote: [peer], query: "picker app"),
+                       [hit, noise[0], peer])
+        let cached = OpenThread(id: "p", title: "Review", project: "App", updatedAt: now, environment: mac)
+        XCTAssertEqual(combinedSearchResults(local: [hit, cached], remote: [peer]), [hit, cached])
+    }
+
     func testPopupSearchesBeyondTheShownThreads() {
         let many = (1...15).map { OpenThread(id: "\($0)", title: "Thread \($0)", project: "app") }
             + [OpenThread(id: "old", title: "Urgent: Review the proposal", project: "Vault26")]

@@ -72,7 +72,7 @@ public func pickerEntries(projects: [Project], defaultRoot: String) -> [PickerEn
 }
 
 // Status shown alongside a thread in the picker.
-public enum ThreadState { case active, snoozed, settled }
+public enum ThreadState: String { case active, snoozed, settled }
 
 public struct OpenThread: Equatable {
     public let state: ThreadState
@@ -130,12 +130,14 @@ public func linkedThreads(dispatchOutput: String) -> [OpenThread] {
         let title: String
         let project: String
         let updatedAt: String
+        let state: String?
     }
     for line in dispatchOutput.split(separator: "\n").reversed() where line.hasPrefix("[") {
         guard let rows = try? JSONDecoder().decode([Row].self, from: Data(line.utf8)) else { continue }
         return rows.map {
             OpenThread(id: $0.id, title: $0.title, project: $0.project, updatedAt: parseT3Date($0.updatedAt),
-                       environment: LinkedEnvironment(id: $0.environmentId, label: $0.environment))
+                       environment: LinkedEnvironment(id: $0.environmentId, label: $0.environment),
+                       state: ThreadState(rawValue: $0.state ?? "") ?? .active)
         }
     }
     return []
@@ -183,6 +185,9 @@ public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, inc
           AND (? OR json_extract(t.payload_json, '$.settledAt') IS NULL)
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
           AND coalesce(json_extract(t.payload_json, '$.lineage.sideChat'), 0) = 0
+          AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+          AND json_type(t.payload_json, '$.delegatedFrom') IS NOT 'object'
+          AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
         ORDER BY t.updated_at DESC
         LIMIT ?
         """

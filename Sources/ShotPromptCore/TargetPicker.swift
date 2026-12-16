@@ -24,10 +24,10 @@ public func relativeTime(from date: Date, now: Date) -> String {
 // The grey text on a thread's row: the other Mac it is on, its project and
 // how long ago it was active.
 public func threadDetail(_ thread: OpenThread, now: Date) -> String {
-    let prefix = thread.state == .settled ? "Settled · " : thread.state == .snoozed ? "Snoozed · " : ""
-    let place = prefix + (thread.environment.map { "\($0.label) · \(thread.project)" } ?? thread.project)
-    guard let d = thread.updatedAt else { return place }
-    return "\(place) · \(relativeTime(from: d, now: now))"
+    let state = thread.state == .settled ? "Settled" : thread.state == .snoozed ? "Snoozed" : ""
+    let time = thread.updatedAt.map { relativeTime(from: $0, now: now) } ?? ""
+    return [state, thread.environment?.label ?? "", thread.project, time]
+        .filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 // The other Mac a thread target is on; nil for a new
@@ -114,27 +114,48 @@ public func rankedMatches<T>(_ items: [T], query: String, fields: (T) -> [String
         .map(\.2)
 }
 
+private func directMatch(_ query: String) -> (OpenThread) -> Bool {
+    let terms = normalized(query).split(whereSeparator: \.isWhitespace)
+    return { thread in
+        let text = normalized(thread.title + "\n" + thread.project)
+        return terms.allSatisfy { text.contains($0) }
+    }
+}
+
 // Keep T3 message hits even if no word appears in the title. Prefer direct
 // title matches to message hits, and both to typo-only matches.
 public func localSearchResults(query: String, catalog: [OpenThread], ids: [String]) -> [OpenThread] {
     let lookup = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let titles = rankedMatches(catalog, query: query) { [$0.title, $0.project] }
-    let term = normalized(query)
-    let direct = titles.filter { normalized($0.title).contains(term) }
+    let direct = titles.filter(directMatch(query))
     var seen = Set<String>()
     return (direct + ids.compactMap { lookup[$0] } + titles).filter { seen.insert($0.id).inserted }
 }
 
 // Interleave the two sources so a full page of local results can't hide a linked Mac.
-public func combinedSearchResults(local: [OpenThread], remote: [OpenThread]) -> [OpenThread] {
+public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], query: String = "") -> [OpenThread] {
     var seen = Set<String>()
     var results: [OpenThread] = []
+    let known = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     for i in 0..<max(local.count, remote.count) {
         for batch in [local, remote] where i < batch.count && seen.insert(batch[i].id).inserted {
-            results.append(batch[i])
+            let row = batch[i]
+            if let cached = known[row.id], row.environment != nil, cached.environment == row.environment {
+                results.append(OpenThread(id: row.id, title: row.title, project: row.project.isEmpty ? cached.project : row.project,
+                                          updatedAt: row.updatedAt ?? cached.updatedAt, environment: row.environment,
+                                          state: row.state == .active ? cached.state : row.state))
+            } else {
+                results.append(known[row.id] ?? row)
+            }
         }
     }
-    return results
+    // Interleave within each tier so linked message hits never bury a title.
+    let matches = directMatch(query)
+    var direct: [OpenThread] = [], other: [OpenThread] = []
+    for row in results {
+        if matches(row) { direct.append(row) } else { other.append(row) }
+    }
+    return direct + other
 }
 
 // A row you can pick in the target popup.
@@ -187,7 +208,7 @@ public let maxPopupProjects = 5
 
 // The popup: open threads first, then projects for a new thread, then the
 // row that adds a folder. Before you type, the threads are the maxThreads
-// most recent and the projects are the detected one, the default, the current
+// most recent including the selected thread, and the projects are the detected one, the default, the current
 // target's and then the rest, cut to maxPopupProjects. Typing searches all
 // threads and projects fuzzily, best match first, then in that same order; it
 // shows up to 50 matches, including T3 message results. A section with no rows has no header.
@@ -195,7 +216,11 @@ public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoo
                       current: SendTarget, query: String, now: Date, app: Target = .command,
                       results: [OpenThread]? = nil) -> [PopupRow] {
     let blank = query.allSatisfy(\.isWhitespace)
-    let shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
+    var shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
+    if blank, case .thread(let id) = current,
+       let index = shownThreads.firstIndex(where: { $0.id == id }), index >= maxThreads {
+        shownThreads.insert(shownThreads.remove(at: index), at: 0)
+    }
     let threadRows = shownThreads.prefix(blank ? maxThreads : 50).map {
         PopupRow.item(PopupItem(target: .thread(id: $0.id), title: $0.title, detail: threadDetail($0, now: now),
                                 toolTip: "\($0.title) · \($0.project)", state: $0.state, linked: $0.environment != nil))

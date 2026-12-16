@@ -8,7 +8,7 @@ final class LinkedThreadsTests: XCTestCase {
     func testParsesTheJSONLineAndSkipsStderr() {
         let out = """
             t3-dispatch: Home Mac: answered HTTP 502
-            [{"environmentId":"env-office","environment":"Office Mac","id":"t1","title":"Fix it","project":"Vault26","updatedAt":"2026-12-08T10:00:00.000Z"},{"environmentId":"env-office","environment":"Office Mac","id":"t2","title":"Ünï","project":"app","updatedAt":""}]
+            [{"environmentId":"env-office","environment":"Office Mac","id":"t1","title":"Fix it","project":"Vault26","updatedAt":"2026-12-08T10:00:00.000Z"},{"environmentId":"env-office","environment":"Office Mac","id":"t2","title":"Ünï","state":"settled","project":"app","updatedAt":""}]
             """
         let threads = linkedThreads(dispatchOutput: out)
         XCTAssertEqual(threads.map(\.id), ["t1", "t2"])
@@ -16,6 +16,7 @@ final class LinkedThreadsTests: XCTestCase {
         XCTAssertEqual(threads[0].project, "Vault26")
         XCTAssertEqual(threads[0].updatedAt, parseT3Date("2026-12-08T10:00:00.000Z"))
         XCTAssertNil(threads[1].updatedAt)
+        XCTAssertEqual(threads[1].state, .settled)
         XCTAssertEqual(threads[1].title, "Ünï")
     }
 

@@ -824,6 +824,15 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private var generation = 0
     private var pending = 0
     private var requests: [SearchRequest] = []
+    private var catalog: [OpenThread]?
+    private var localHits: [OpenThread]?
+    private var remoteHits: [OpenThread] = []
+
+    func destinationsChanged(current: SendTarget) {
+        catalog = nil
+        if !search.stringValue.isEmpty { onSearch?(search.stringValue) }
+        refresh(current: current)
+    }
 
     func cancelSearch() {
         generation += 1
@@ -837,37 +846,55 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     func searchT3(_ query: String, recent: [OpenThread]) {
         cancelSearch()
         let request = generation
+        localHits = nil
+        remoteHits = []
+        let previous = Array((results ?? []).prefix(50))
         results = nil
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
+        // Keep matching rows from the previous page while T3 searches.
+        if !previous.isEmpty {
+            results = localSearchResults(query: term, catalog: previous + recent.prefix(maxThreads), ids: [])
+        }
         let live = (2...200).contains(term.unicodeScalars.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
         pending = live ? 2 : 1
         spinner.startAnimation(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, self.generation == request else { return }
             for linked in live ? [false, true] : [false] {
+                let cached = self.catalog
                 let lookup = SearchRequest()
                 self.requests.append(lookup)
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
-                    let output = live ? runDispatcher(executable: config.dispatchBin, arguments: args,
-                                                       environment: config.environment, home: config.home, search: lookup).output : ""
+                    let response = live ? runDispatcher(executable: config.dispatchBin, arguments: args,
+                                                         environment: config.environment, home: config.home, search: lookup) : nil
+                    let output = response?.ok == true ? response?.output ?? "" : ""
                     let hits: [OpenThread]
+                    let loaded: [OpenThread]?
                     if linked {
+                        loaded = nil
                         hits = linkedThreads(dispatchOutput: output)
                     } else {
                         let ids = (try? JSONDecoder().decode([String].self, from: Data(output.utf8))) ?? []
-                        let all = loadThreads(databasePath: config.t3Database, limit: -1, includeSettled: true)
-                        let catalog = all.isEmpty ? recent : all + recent.filter { $0.environment != nil }
-                        hits = localSearchResults(query: term, catalog: catalog, ids: ids)
+                        let all = cached ?? loadThreads(databasePath: config.t3Database, limit: -1, includeSettled: true)
+                        loaded = all
+                        let threads = all.isEmpty ? recent : all + recent.filter { $0.environment != nil }
+                        hits = Array(localSearchResults(query: term, catalog: threads, ids: ids).prefix(50))
                     }
                     DispatchQueue.main.async {
                         guard let self, self.generation == request else { return }
                         self.pending -= 1
                         if self.pending == 0 { self.spinner.stopAnimation(nil) }
-                        let earlier = self.results ?? []
-                        self.results = combinedSearchResults(local: linked ? earlier : hits,
-                                                             remote: linked ? hits : earlier)
+                        if linked {
+                            self.remoteHits = hits
+                        } else {
+                            self.catalog = loaded
+                            self.localHits = hits
+                        }
+                        // A faster peer must not displace the visible local matches.
+                        guard let local = self.localHits else { return }
+                        self.results = combinedSearchResults(local: local, remote: self.remoteHits, query: term)
                         self.refresh(current: nil)
                     }
                 }
@@ -963,6 +990,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private func paintWell() {
         guard let well = searchWell else { return }
         well.effectiveAppearance.performAsCurrentDrawingAppearance {
+            window.contentView?.layer?.borderColor = NSColor.separatorColor.cgColor
+            window.contentView?.layer?.borderWidth = 0.75
             well.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
             well.layer?.borderWidth = 0.5
             well.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
@@ -974,6 +1003,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         self.rows = rows
         self.selected = selected
         table.reloadData()
+        onResize()
+        window.contentView?.layoutSubtreeIfNeeded()
         select()
     }
 
@@ -992,9 +1023,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         // Return must not silently pick a provisional match during a search.
         let selection = folder ? r.lastIndex(of: .addFolder) :
             popupSelection(r, current: keep ?? (search.stringValue.isEmpty ? current : nil))
-        let provisional = pending > 0 && (results?.first == nil || results?.first?.environment != nil)
+        let provisional = pending > 0 && localHits?.isEmpty != false
         show(r, selected: provisional && !navigated ? nil : selection)
-        onResize()
     }
 
     // Typing filters the rows and selects the first match.
@@ -2418,7 +2448,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A remembered thread on another Mac can only be found now.
         retainSearchPick()
         if picked == nil { retarget() }
-        popup?.refresh(current: target)
+        popup?.destinationsChanged(current: target)
     }
 
     // The picker's data, read again after the panel opened on what was read
@@ -2432,7 +2462,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
         retainSearchPick()
         if picked == nil { retarget() }
-        popup?.refresh(current: target)
+        popup?.destinationsChanged(current: target)
     }
 
     private func openPopup() {
@@ -2460,11 +2490,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         pop.onClose = { [weak self] in self?.closePopup(refocus: true) }
         pop.onResize = { [weak self] in self?.placePopup() }
         let rows = pop.rowsFor("")
-        pop.show(rows, selected: popupSelection(rows, current: target))
         // Before the popup takes the keys: the panel's resign-key observer
         // fires at once, and dismissIfEmpty() must see the popup by then.
         popup = pop
-        placePopup()
+        pop.show(rows, selected: popupSelection(rows, current: target))
         p.addChildWindow(pop.window, ordered: .above)
         pop.window.makeKey()
         pop.window.makeFirstResponder(pop.search)
