@@ -19,16 +19,20 @@ public func iconOrigin(capture: CGRect?, mouse: CGPoint, visible: CGRect) -> CGP
 }
 
 public enum PanelMetrics {
-    public static let width: CGFloat = 420
+    public static let width: CGFloat = 480
     public static let thumb: CGFloat = 64
     // Space above the prompt (the transparent title bar) and below it (the status row).
-    public static let top: CGFloat = 24
+    public static let top: CGFloat = 16
     public static let bottom: CGFloat = 42
-    public static let minHeight: CGFloat = thumb + 20
+    public static let footerHeight: CGFloat = 46
+    public static let composeBottom: CGFloat = footerHeight + 20
+    public static let minHeight: CGFloat = composeBottom + top + 44
+    public static let sendSize: CGFloat = 30
+    public static let sendSpace: CGFloat = sendSize + 10
     // Where the prompt, its chips and the status line start. Beside the
     // thumbnail when composing; in a reply panel the thumbnail is in the
     // header, so they line up with the reply's left edge.
-    public static func inputX(mirroring: Bool) -> CGFloat { mirroring ? 12 : thumb + 20 }
+    public static func inputX(mirroring: Bool) -> CGFloat { mirroring ? 12 : thumb + 28 }
 }
 
 // A capture's thumbnail fills its box only as far as its shape allows, so
@@ -58,16 +62,18 @@ public struct PromptFit: Equatable {
     public let scrolls: Bool
     // The panel's height for that prompt.
     public let panelHeight: CGFloat
+    // The minimum panel height can leave extra room below a short prompt.
+    public var promptY: CGFloat { panelHeight - PanelMetrics.top - height }
 }
 
 // The prompt grows to fit the text, at least one line and at most maxLines;
 // past that it scrolls. `chips` is the height of the context chips under it.
 public func fitPrompt(usedHeight: CGFloat, lineHeight: CGFloat, maxLines: CGFloat,
-                      chips: CGFloat = 0) -> PromptFit {
+                      chips: CGFloat = 0, destinationRow: CGFloat = 0) -> PromptFit {
     let line = ceil(lineHeight), used = ceil(usedHeight), cap = line * maxLines
     let h = min(max(used, line), cap)
-    let height = max(PanelMetrics.minHeight, PanelMetrics.bottom + chips + h + PanelMetrics.top)
-    return PromptFit(height: h, scrolls: used > cap, panelHeight: height)
+    let height = max(PanelMetrics.minHeight, PanelMetrics.composeBottom + chips + h + PanelMetrics.top)
+    return PromptFit(height: h, scrolls: used > cap, panelHeight: height + destinationRow)
 }
 
 // The panel grows downward from its top edge, but not below the visible screen.
@@ -110,7 +116,7 @@ public func popupFrame(panel: CGRect, height: CGFloat, visible: CGRect) -> CGRec
 }
 
 public enum TargetChipMetrics {
-    public static let height: CGFloat = 20
+    public static let height: CGFloat = 26
     // Room around the label inside the chip.
     public static let padding: CGFloat = 16
     public static let minWidth: CGFloat = 60
@@ -132,7 +138,7 @@ public func targetLayout(containerWidth: CGFloat, labelWidth: CGFloat, hintMinX:
     let want = ceil(labelWidth) + TargetChipMetrics.padding
     let room = right - hintMinX - ceil(hintWidth) - TargetChipMetrics.gap
     let w = min(want, max(room, TargetChipMetrics.minWidth))
-    return TargetLayout(chipFrame: CGRect(x: right - w, y: 9, width: w, height: TargetChipMetrics.height),
+    return TargetLayout(chipFrame: CGRect(x: right - w, y: 10, width: w, height: TargetChipMetrics.height),
                         hintWidth: max(right - w - hintMinX - TargetChipMetrics.gap, 0))
 }
 

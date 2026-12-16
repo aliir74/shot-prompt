@@ -213,6 +213,18 @@ class FirstMouseButton: NSButton {
 // A context chip. A click removes it, as before; with Shift+Tab from the
 // prompt it also takes the keyboard, so chips can be removed without a mouse.
 final class ChipButton: FirstMouseButton {
+    private static let inset: CGFloat = 6
+    var chipWidth: CGFloat { fittingSize.width + 2 * Self.inset }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // The failure action shares keyboard handling but uses a native push bezel.
+        guard !isBordered, let cell else { return super.draw(dirtyRect) }
+        NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.14 : 0.06).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        // Inset the actual drawing area even when the label hits the width cap.
+        cell.draw(withFrame: bounds.insetBy(dx: Self.inset, dy: 0), in: self)
+    }
+
     var onKey: ((ChipKey, NSEvent) -> Void)?
     override var acceptsFirstResponder: Bool { isEnabled }
     override var canBecomeKeyView: Bool { isEnabled }
@@ -468,6 +480,13 @@ final class ActivityView: NSView {
     }
 }
 
+final class PanelSurface: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
+}
+
 // NSTextView has no placeholder of its own.
 final class PromptTextView: NSTextView {
     var placeholder = ""
@@ -478,7 +497,7 @@ final class PromptTextView: NSTextView {
         let x = textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0)
         (placeholder as NSString).draw(
             at: NSPoint(x: x, y: textContainerInset.height),
-            withAttributes: [.font: font, .foregroundColor: NSColor.placeholderTextColor])
+            withAttributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
     }
 }
 
@@ -955,6 +974,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var thumbnail: ThumbView?
     private var status: NSTextField?
     private var gear: NSButton?
+    private weak var sendButton: NSButton?
+    private weak var divider: NSBox?
+
+    @objc private func sendClicked() {
+        send(shift: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+    }
+
+    private func updateSendButton() {
+        guard let button = sendButton, let field else { return }
+        button.isEnabled = field.isEditable && sendablePrompt(field.string) != nil
+        button.contentTintColor = button.isEnabled ? .controlAccentColor : .disabledControlTextColor
+    }
     // The chip at the bottom right that names where Enter sends.
     private var chip: NSButton?
     // T3's open threads and the projects, read once when the panel opens.
@@ -1190,8 +1221,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                             backing: .buffered, defer: false)
         p.alphaValue = 0
         p.keyable = false
-        let content = NSVisualEffectView(frame: p.contentView!.bounds)
-        content.material = .hudWindow
+        let content = PanelSurface(frame: p.contentView!.bounds)
         p.contentView = content
         // The same kinds of views the real panel has, each drawn once.
         p.titleVisibility = .hidden
@@ -1208,7 +1238,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         clip.drawsBackground = false
         sv.contentView = clip
         let f = PromptTextView(frame: NSRect(origin: .zero, size: sv.contentSize))
-        f.font = .systemFont(ofSize: 15)
+        f.font = .systemFont(ofSize: 16)
         f.string = "warm"
         sv.documentView = f
         content.addSubview(sv)
@@ -1494,9 +1524,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         chipViews.forEach { $0.removeFromSuperview() }
         chipViews = contextChips(context).map { chip in
             let b = ChipButton(title: "", target: self, action: #selector(removeChip(_:)))
-            b.bezelStyle = .inline
+            b.isBordered = false
+            b.contentTintColor = .labelColor
             b.controlSize = .small
-            b.font = .systemFont(ofSize: 10)
+            b.font = .systemFont(ofSize: 11)
             // A symbol for its kind in front, so two chips never look alike.
             let title = NSMutableAttributedString()
             if let symbol = NSImage(systemSymbolName: chip.kind.symbolName, accessibilityDescription: chip.kind.noun)?
@@ -1507,7 +1538,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 title.append(NSAttributedString(attachment: pic))
                 title.append(NSAttributedString(string: " "))
             }
-            title.append(NSAttributedString(string: chip.label, attributes: [.font: NSFont.systemFont(ofSize: 10)]))
+            title.append(NSAttributedString(string: chip.label, attributes: [.font: NSFont.systemFont(ofSize: 11)]))
             b.attributedTitle = title
             b.setAccessibilityLabel("\(chip.noun): \(chip.label). Remove")
             b.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")
@@ -1534,16 +1565,17 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             }
             let n = captureNumber(index: i, hasFirst: mirror == nil)
             let b = ChipButton(title: "", target: self, action: #selector(previewImage(_:)))
-            b.bezelStyle = .inline
+            b.isBordered = false
+            b.contentTintColor = .labelColor
             b.controlSize = .small
-            b.font = .systemFont(ofSize: 10)
+            b.font = .systemFont(ofSize: 11)
             // The thumbnail goes in the title, so the image slot holds the
             // same ✕ as the other chips.
             let pic = NSTextAttachment()
             pic.image = thumb
             pic.bounds = NSRect(x: 0, y: -2, width: 22, height: 12)
             let title = NSMutableAttributedString(attachment: pic)
-            title.append(NSAttributedString(string: " Capture \(n)", attributes: [.font: NSFont.systemFont(ofSize: 10)]))
+            title.append(NSAttributedString(string: " Capture \(n)", attributes: [.font: NSFont.systemFont(ofSize: 11)]))
             b.attributedTitle = title
             b.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")
             b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 7, weight: .bold)
@@ -1556,6 +1588,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             chipViews.append(b)
         }
         for b in chipViews {
+            b.imageHugsTitle = true
             b.refusesFirstResponder = false
             b.focusRingType = .exterior
             b.onKey = { [weak self, weak b] key, event in
@@ -1563,14 +1596,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 self.chipKeyed(b, key, event)
             }
         }
-        let layout = chipLayout(widths: chipViews.map { $0.fittingSize.width },
+        let layout = chipLayout(widths: chipViews.map(\.chipWidth),
                                 x: PanelMetrics.inputX(mirroring: mirror != nil), maxX: PanelMetrics.width - 12)
+        let bottom = mirror == nil ? PanelMetrics.composeBottom : PanelMetrics.bottom
         for (b, f) in zip(chipViews, layout.frames) {
-            b.frame = NSRect(x: f.minX, y: PanelMetrics.bottom - 10 + destRow + layout.height - f.maxY,
+            b.frame = NSRect(x: f.minX, y: bottom - 10 + destRow + layout.height - f.maxY,
                              width: f.width, height: f.height)
             content.addSubview(b)
         }
-        chipsHeight = layout.height + destRow
+        chipsHeight = layout.height
         // Rebuilt while a send is in flight (the prompt is locked): what is
         // being sent can't be removed, whatever path rebuilt the chips.
         if field?.isEditable == false { chipViews.forEach { $0.isEnabled = false } }
@@ -2052,12 +2086,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    // The panel's empty window and blur view. Making a window costs about
+    // The panel's empty window and background. Making a window costs about
     // 25 ms, so one is made while the icon shows, ready for the first key.
-    private var spare: (PromptPanel, NSVisualEffectView)?
-    private static func panelShell() -> (PromptPanel, NSVisualEffectView) {
+    private var spare: (PromptPanel, PanelSurface)?
+    private static func panelShell() -> (PromptPanel, PanelSurface) {
         let p = PromptPanel(
-            contentRect: NSRect(x: 0, y: 0, width: PanelMetrics.width, height: PanelMetrics.thumb + 20),
+            contentRect: NSRect(x: 0, y: 0, width: PanelMetrics.width, height: PanelMetrics.minHeight),
             styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
             backing: .buffered, defer: false)
         p.titleVisibility = .hidden
@@ -2070,9 +2104,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         p.standardWindowButton(.miniaturizeButton)?.isHidden = true
         p.standardWindowButton(.zoomButton)?.isHidden = true
 
-        let content = NSVisualEffectView(frame: p.contentView!.bounds)
-        content.material = .hudWindow
-        content.state = .active
+        let content = PanelSurface(frame: p.contentView!.bounds)
         content.autoresizingMask = [.width, .height]
         p.contentView = content
         return (p, content)
@@ -2092,7 +2124,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         trace("expand window built")
         let picture = self.thumb(url)
         let iv = ThumbView(frame: thumbFrame(image: picture?.size ?? .zero,
-                                             in: NSRect(x: 10, y: 10, width: thumb, height: thumb), alignTop: true))
+                                             in: NSRect(x: 14, y: PanelMetrics.minHeight - thumb - 12, width: thumb, height: thumb), alignTop: true))
         iv.image = picture
         iv.imageScaling = .scaleProportionallyUpOrDown
         iv.autoresizingMask = [.minYMargin]
@@ -2110,8 +2142,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         iv.frameCapture(radius: 6)
         trace("expand thumb built")
 
-        let x = thumb + 20, w = width - x - 12
-        let sv = NSScrollView(frame: NSRect(x: x, y: 42, width: w, height: 18))
+        let x = PanelMetrics.inputX(mirroring: false), w = width - x - 12
+        let sv = NSScrollView(frame: NSRect(x: x, y: PanelMetrics.composeBottom, width: w, height: 18))
         sv.drawsBackground = false
         sv.borderType = .noBorder
         sv.autohidesScrollers = true
@@ -2126,7 +2158,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         sv.autoresizingMask = []
         let f = PromptTextView(frame: NSRect(origin: .zero, size: sv.contentSize))
         f.placeholder = "Ask about this capture"
-        f.font = .systemFont(ofSize: 15)
+        f.font = .systemFont(ofSize: 16)
         f.drawsBackground = false
         f.isRichText = false
         f.allowsUndo = true
@@ -2185,11 +2217,31 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         gear.isBordered = false
         gear.refusesFirstResponder = true
         gear.contentTintColor = .secondaryLabelColor
-        gear.frame = NSRect(x: x - 2, y: 10, width: 18, height: 18)
+        gear.frame = NSRect(x: 10, y: 11, width: 24, height: 24)
         gear.toolTip = "What each capture sends, and other settings"
         content.addSubview(gear)
+
+        let line = NSBox(frame: NSRect(x: 14, y: PanelMetrics.footerHeight, width: width - 28, height: 1))
+        line.boxType = .separator
+        content.addSubview(line)
+        divider = line
+
+        let label = app == .clipboard ? "Copy to clipboard" : "Send prompt"
+        let symbol = app == .clipboard ? "doc.on.doc.fill" : "arrow.up.circle.fill"
+        let button = FirstMouseButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!,
+                                      target: self, action: #selector(sendClicked))
+        button.isBordered = false
+        button.imageScaling = .scaleProportionallyUpOrDown
+        button.symbolConfiguration = .init(pointSize: 26, weight: .medium)
+        let size = PanelMetrics.sendSize
+        button.frame = NSRect(x: width - size - 12, y: 8, width: size, height: size)
+        button.toolTip = label + " (Return)"
+        button.setAccessibilityLabel(label)
+        content.addSubview(button)
+        sendButton = button
+
         let s = NSTextField(labelWithString: targetHint(hasPicker: hasPicker, app: app))
-        s.frame = NSRect(x: x + 20, y: 12, width: w - 20, height: 16)
+        s.frame = NSRect(x: 40, y: 15, width: w - 20, height: 16)
         s.font = .systemFont(ofSize: 11)
         s.textColor = .secondaryLabelColor
         s.lineBreakMode = .byTruncatingTail
@@ -2212,6 +2264,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         p.setFrameOrigin(panelOrigin(iconFrame: anchor, panelHeight: p.frame.height, visible: screen.visibleFrame))
 
         panel = p; field = f; scroll = sv; thumbnail = iv; status = s; chip = c; self.gear = gear
+        updateSendButton()
         setStatus(targetHint(hasPicker: hasPicker, app: app))
         layoutStatus()
         applyContext()
@@ -2440,14 +2493,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if !trimmed, let full = failureText, failButton != nil, statusText != full, full.hasPrefix(statusText) {
             setStatus(full, tone: statusTone)
         }
+        let available = (s.superview?.bounds.width ?? 0) - PanelMetrics.sendSpace
         guard let b = chip else {
             // No target chip (a chat app or the clipboard): the hint, then the failure button.
             let extra = failButton.map { $0.frame.width + 6 } ?? 0
-            let room = (s.superview?.bounds.width ?? 0) - 12 - s.frame.minX - extra
+            let room = available - 12 - s.frame.minX - extra
             s.frame.size.width = max(min(cell.cellSize.width, room), 0)
-            if let fb = failButton {
-                fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
-            }
+            placeFailureButton(after: s)
             return
         }
         // The cell's size includes the label's inner padding; the bare text
@@ -2456,7 +2508,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let full = chipFullTitle { b.attributedTitle = full }
         b.cell?.wraps = false
         b.cell?.lineBreakMode = .byTruncatingTail
-        let l = targetLayout(containerWidth: s.superview?.bounds.width ?? 0,
+        let l = targetLayout(containerWidth: available,
                              labelWidth: b.attributedTitle.size().width,
                              hintMinX: s.frame.minX,
                              hintWidth: cell.cellSize.width + extra)
@@ -2505,9 +2557,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             bc.lineBreakMode = .byWordWrapping
             let h = max(ceil(bc.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 400)).height) + 4,
                         TargetChipMetrics.height)
-            b.frame = NSRect(x: x, y: PanelMetrics.bottom - 10, width: w, height: h)
-            row = h + 4
-            hintWidth = content.bounds.width - 12 - s.frame.minX
+            b.frame = NSRect(x: x, y: PanelMetrics.footerHeight, width: w, height: h)
+            row = h + 10
+            hintWidth = available - 12 - s.frame.minX
             // The status has the row to itself now: the failure's whole text comes back.
             if let full = failureText, failButton != nil { setStatus(full, tone: statusTone) }
         } else if let bc = b.cell {
@@ -2515,9 +2567,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             bc.lineBreakMode = .byTruncatingTail
         }
         s.frame.size.width = max(min(hintWidth - extra, cell.cellSize.width), 0)
-        if let fb = failButton {
-            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
-        }
+        placeFailureButton(after: s)
         // Still short of room: "↩ Retry" goes before the error's words are
         // cut (the button and Enter still retry).
         if !trimmed, statusText.hasSuffix(retry), cell.cellSize.width > s.frame.width + 0.5 {
@@ -2537,7 +2587,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let delta = row - destRow
         destRow = row
         chipViews.forEach { $0.frame.origin.y += delta }
-        chipsHeight += delta
+        divider?.frame.origin.y = PanelMetrics.footerHeight + row
         fitPrompt()
     }
 
@@ -2619,6 +2669,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         idleTimer?.invalidate()
         if !hasText { armIdle() }
         field?.needsDisplay = true
+        updateSendButton()
         fitPrompt()
     }
 
@@ -2633,12 +2684,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         lm.ensureLayout(for: tc)
         let fit = ShotPromptCore.fitPrompt(usedHeight: lm.usedRect(for: tc).height,
                                            lineHeight: lm.defaultLineHeight(for: font),
-                                           maxLines: maxPromptLines, chips: chipsHeight)
+                                           maxLines: maxPromptLines, chips: chipsHeight,
+                                           destinationRow: destRow)
         // A scroller only past the cap, so it does not flash on each new line.
         sv.hasVerticalScroller = fit.scrolls
         (sv.contentView as? TopClipView)?.pinTop = !fit.scrolls
         let x = PanelMetrics.inputX(mirroring: mirror != nil)
-        sv.frame = NSRect(x: x, y: PanelMetrics.bottom + chipsHeight,
+        sv.frame = NSRect(x: x, y: fit.promptY,
                           width: PanelMetrics.width - x - 12, height: fit.height)
         var height = fit.panelHeight
         if mirror != nil, let box = followUpBox {
@@ -2701,7 +2753,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func send(shift: Bool) {
         trace("send start")
         guard let url = image, let f = field else { return }
-        guard !settling, let typed = sendablePrompt(f.string) else { return }
+        guard f.isEditable, !settling, let typed = sendablePrompt(f.string) else { return }
         // A follow-up in a reply panel carries what you typed and the captures added since.
         let payload = followupPayload(typed: typed, context: context,
                                       images: [url] + [context.windowShot].compactMap { $0 },
@@ -2721,6 +2773,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                             shift: shift, app: app)
         let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: defaultFolder())
         f.isEditable = false
+        updateSendButton()
         chip?.isEnabled = false
         chipViews.forEach { $0.isEnabled = false }
         showFailureAction(nil)
@@ -2775,6 +2828,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     self.statusNoted = self.mirror != nil
                     self.actedSinceNote = false
                     f.isEditable = true
+                    self.updateSendButton()
                     self.chip?.isEnabled = true
                     self.chipViews.forEach { $0.isEnabled = true }
                     self.status?.toolTip = out
@@ -2844,6 +2898,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         target = picked!
         chip?.isHidden = true
         gear?.isHidden = true
+        sendButton?.isHidden = true
+        divider?.isHidden = true
         // The destination's own row goes with the chip.
         destRow = 0
         // What was sent is gone; the thumbnail stays.
@@ -2986,7 +3042,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let s = status {
             setStatus(replyView(nil, waited: 0, toThread: toThread).status)
             s.toolTip = nil
-            s.frame.origin.x = PanelMetrics.inputX(mirroring: true)
+            s.frame.origin = NSPoint(x: PanelMetrics.inputX(mirroring: true),
+                                     y: copy.frame.midY - s.frame.height / 2)
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
         }
         keepKeys()
@@ -3189,7 +3246,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A failed follow-up's action sits right after its message.
         if let fb = failButton, let cell = s.cell {
             s.frame.size.width = max(min(cell.cellSize.width, laid.statusRight - s.frame.minX - fb.frame.width - 6), 0)
-            fb.frame.origin = NSPoint(x: s.frame.maxX + 6, y: s.frame.midY - fb.frame.height / 2 + 1)
+            placeFailureButton(after: s)
         }
     }
 
@@ -3374,6 +3431,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var failureAction: FailureAction?
     private var failButton: ChipButton?
     private var failureText: String?
+    private func placeFailureButton(after status: NSTextField) {
+        guard let button = failButton else { return }
+        button.frame.origin = NSPoint(x: status.frame.maxX + 6, y: status.frame.midY - button.frame.height / 2)
+    }
+
     private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
         failureOutput = output
         failureAction = failure?.action
@@ -3464,6 +3526,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         sent = true
         chip?.isHidden = true
         gear?.isHidden = true
+        sendButton?.isHidden = true
+        divider?.isHidden = true
         // After a reply, the notice takes the whole footer: the reply's
         // buttons step aside so nothing sits over the thread's name.
         [settleButton, copyButton, openButton].forEach { $0?.isHidden = true }
