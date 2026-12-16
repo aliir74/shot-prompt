@@ -226,8 +226,8 @@ final class ChipButton: FirstMouseButton {
     }
 
     var onKey: ((ChipKey, NSEvent) -> Void)?
-    override var acceptsFirstResponder: Bool { isEnabled }
-    override var canBecomeKeyView: Bool { isEnabled }
+    override var acceptsFirstResponder: Bool { isEnabled && onKey != nil }
+    override var canBecomeKeyView: Bool { isEnabled && onKey != nil }
     override func keyDown(with event: NSEvent) {
         guard let onKey, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
             super.keyDown(with: event)
@@ -2351,7 +2351,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             bar.present = { [weak self] menu, sender in
                 guard let self else { return }
                 let observers = self.holdOpen(while: menu)
-                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -3), in: sender)
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 3), in: sender)
                 observers.forEach { NotificationCenter.default.removeObserver($0) }
             }
             content.addSubview(bar)
@@ -3053,7 +3053,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         picked = .thread(id: m.threadID)
         target = picked!
         chip?.isHidden = true
-        modelBar?.isHidden = true
+        modelBar?.hide()
         gear?.isHidden = true
         sendButton?.isHidden = true
         divider?.isHidden = true
@@ -3682,7 +3682,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func showNotice(_ text: String, toolTip: String? = nil) {
         sent = true
         chip?.isHidden = true
-        modelBar?.isHidden = true
+        modelBar?.hide()
         gear?.isHidden = true
         sendButton?.isHidden = true
         divider?.isHidden = true

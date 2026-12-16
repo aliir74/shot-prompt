@@ -7,6 +7,7 @@ final class ModelBar: NSView {
     private let effort = ChipButton(frame: .zero)
     private let reset = FirstMouseButton(frame: .zero)
     private var lookup: SearchRequest?
+    private var loadError: String?
     private var root: String?
     private(set) var catalog: ThreadModels?
     var present: ((NSMenu, NSButton) -> Void)?
@@ -20,7 +21,7 @@ final class ModelBar: NSView {
             button.refusesFirstResponder = true
             button.font = .systemFont(ofSize: 12, weight: .medium)
             button.target = self
-            button.lineBreakMode = .byTruncatingTail
+            button.lineBreakMode = .byTruncatingMiddle
             button.imagePosition = .imageLeading
             addSubview(button)
         }
@@ -35,9 +36,17 @@ final class ModelBar: NSView {
     required init?(coder: NSCoder) { nil }
     deinit { lookup?.cancel() }
 
+    func hide() {
+        isHidden = true
+        lookup?.cancel()
+        lookup = nil
+        catalog = nil
+        root = nil
+    }
+
     func update(for target: SendTarget) {
         guard case .newThread(let folder) = target else {
-            isHidden = true
+            hide()
             return
         }
         isHidden = false
@@ -50,12 +59,14 @@ final class ModelBar: NSView {
     private func load(_ folder: String) {
         lookup?.cancel()
         let request = SearchRequest()
+        loadError = nil
         lookup = request
         render()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let response = runDispatcher(executable: config.dispatchBin, arguments: ["--list-models", "--cwd", folder],
                                          environment: config.environment, home: config.home, search: request)
-            let parsed = response.ok ? try? JSONDecoder().decode(ThreadModels.self, from: Data(response.output.utf8)) : nil
+            let json = response.output.split(separator: "\n").last { $0.hasPrefix("{") } ?? ""
+            let parsed = response.ok ? try? JSONDecoder().decode(ThreadModels.self, from: Data(json.utf8)) : nil
             DispatchQueue.main.async {
                 guard let self, self.lookup === request else { return }
                 self.lookup = nil
@@ -63,6 +74,8 @@ final class ModelBar: NSView {
                 if var refreshed = parsed {
                     refreshed.restore(self.catalog?.selection)
                     self.catalog = refreshed
+                } else {
+                    self.loadError = response.ok || response.output.isEmpty ? "Check T3 and update t3-dispatch." : String(response.output.suffix(300))
                 }
                 self.render()
             }
@@ -72,14 +85,15 @@ final class ModelBar: NSView {
     private func render() {
         let selected = catalog?.current
         let automatic = choice?.isEmpty != false
-        let title = selected?.name ?? (lookup == nil ? "Retry loading models" : "Loading T3 models…")
+        let placeholder = catalog != nil ? "Choose a model" : "Retry loading models"
+        let title = selected?.name ?? (lookup == nil ? placeholder : "Loading T3 models…")
         let duplicate = catalog?.models.filter { $0.name == title }.count ?? 0
         let provider = selected?.provider ?? ""
         let display = duplicate > 1 && !title.hasPrefix(provider + " ") ? provider + " · " + title : title
         model.title = " " + display + "  ▾"
         model.image = NSImage(systemSymbolName: "cpu", accessibilityDescription: nil)
         model.setAccessibilityLabel("Model, " + display)
-        model.toolTip = selected.map { $0.provider + " · " + $0.name } ?? title
+        model.toolTip = loadError ?? selected.map { $0.provider + " · " + $0.name } ?? title
         model.isEnabled = enabled && lookup == nil
         effort.isHidden = selected?.efforts.isEmpty != false
         effort.isEnabled = enabled && lookup == nil
@@ -88,7 +102,7 @@ final class ModelBar: NSView {
         effort.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: nil)
         effort.setAccessibilityLabel("Reasoning effort, " + level)
         effort.toolTip = "Reasoning effort"
-        reset.title = automatic ? "T3 default" : " Reset"
+        reset.title = automatic ? (selected == nil ? "" : "T3 default") : " Reset"
         reset.image = automatic ? nil : NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
         reset.font = .systemFont(ofSize: 11)
         reset.contentTintColor = automatic ? .secondaryLabelColor : .controlAccentColor
@@ -110,7 +124,7 @@ final class ModelBar: NSView {
     }
 
     @objc private func showModels() {
-        guard let catalog, catalog.current != nil else {
+        guard let catalog else {
             if let root { load(root) }
             return
         }
@@ -128,7 +142,7 @@ final class ModelBar: NSView {
                     menu.addItem(withTitle: entry.provider, action: nil, keyEquivalent: "")
                 }
             }
-            let checked = catalog.current?.instance == entry.instance && catalog.current?.id == entry.id
+            let checked = !catalog.selection.isEmpty && catalog.current?.instance == entry.instance && catalog.current?.id == entry.id
             menu.addItem(item(entry.name, #selector(selectModel(_:)), i, checked))
         }
         present?(menu, model)
@@ -137,7 +151,8 @@ final class ModelBar: NSView {
     @objc private func showEfforts() {
         guard let catalog, let selected = catalog.current else { return }
         let menu = NSMenu()
-        menu.addItem(item("Model default", #selector(selectEffort(_:)), -1, catalog.overrideEffort == nil))
+        let level = selected.efforts.first { $0.id == selected.effort }
+        menu.addItem(item(level.map { "Model default · " + $0.label } ?? "Model default", #selector(selectEffort(_:)), -1, catalog.overrideEffort == nil))
         menu.addItem(.separator())
         for (i, level) in selected.efforts.enumerated() {
             menu.addItem(item(level.label, #selector(selectEffort(_:)), i, catalog.overrideEffort == level.id))
