@@ -93,13 +93,17 @@ final class LayoutTests: XCTestCase {
 
     func testPopupHeight() {
         let item = PopupRow.item(PopupItem(target: .thread(id: "1"), title: "t", detail: "", toolTip: ""))
-        // 40 search + (2 headers × 22 + 3 rows × 26) + 8 padding. Plain literals: CI's
+        // 54 search + (2 headers × 28 + 3 rows × 48) + 8 padding. Plain literals: CI's
         // compiler times out type-checking the sum next to the enum array.
         let rows: [PopupRow] = [.header("a"), item, item, .header("b"), item]
-        XCTAssertEqual(popupHeight(rows), 170)
-        XCTAssertEqual(popupHeight([]), 48)
-        XCTAssertEqual(popupHeight(Array(repeating: item, count: 20)), 488, "40 + 440 cap + 8: the list caps and scrolls")
-        XCTAssertLessThanOrEqual(2 * PopupMetrics.headerHeight + 15 * PopupMetrics.rowHeight, PopupMetrics.maxListHeight)
+        XCTAssertEqual(popupHeight(rows), 262)
+        XCTAssertEqual(popupHeight([]), 62)
+        XCTAssertEqual(popupHeight(Array(repeating: item, count: 20)), 514, "54 + 452 cap + 8: the list caps and scrolls")
+        XCTAssertEqual(popupHeight([.addFolder]), 96)
+        let project = PopupRow.item(PopupItem(target: .newThread(root: "/"), title: "p", detail: "", toolTip: ""))
+        let initial = [.header("Threads")] + Array(repeating: item, count: maxThreads)
+            + [.header("Projects")] + Array(repeating: project, count: maxPopupProjects) + [.addFolder]
+        XCTAssertLessThanOrEqual(initial.map(PopupMetrics.height).reduce(0, +), PopupMetrics.maxListHeight)
         XCTAssertEqual(PopupMetrics.padding, 8)
         XCTAssertEqual(PopupMetrics.gap, 4)
     }

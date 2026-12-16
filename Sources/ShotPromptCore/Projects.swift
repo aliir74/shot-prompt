@@ -71,8 +71,11 @@ public func pickerEntries(projects: [Project], defaultRoot: String) -> [PickerEn
     }
 }
 
-// A thread open in T3, for adding a capture to it instead of starting a new one.
+// Status shown alongside a thread in the picker.
+public enum ThreadState: String { case active, snoozed, settled }
+
 public struct OpenThread: Equatable {
+    public let state: ThreadState
     public let id: String
     public let title: String
     // The title of its project.
@@ -83,7 +86,8 @@ public struct OpenThread: Equatable {
     public let environment: LinkedEnvironment?
 
     public init(id: String, title: String, project: String, updatedAt: Date? = nil,
-                environment: LinkedEnvironment? = nil) {
+                environment: LinkedEnvironment? = nil, state: ThreadState = .active) {
+        self.state = state
         self.id = id
         self.title = title
         self.project = project
@@ -126,12 +130,14 @@ public func linkedThreads(dispatchOutput: String) -> [OpenThread] {
         let title: String
         let project: String
         let updatedAt: String
+        let state: String?
     }
     for line in dispatchOutput.split(separator: "\n").reversed() where line.hasPrefix("[") {
         guard let rows = try? JSONDecoder().decode([Row].self, from: Data(line.utf8)) else { continue }
         return rows.map {
             OpenThread(id: $0.id, title: $0.title, project: $0.project, updatedAt: parseT3Date($0.updatedAt),
-                       environment: LinkedEnvironment(id: $0.environmentId, label: $0.environment))
+                       environment: LinkedEnvironment(id: $0.environmentId, label: $0.environment),
+                       state: ThreadState(rawValue: $0.state ?? "") ?? .active)
         }
     }
     return []
@@ -153,42 +159,51 @@ public func mergedThreads(local: [OpenThread], linked: [OpenThread]) -> [OpenThr
 }
 
 // How many threads the picker lists.
-public let maxThreads = 10
+public let maxThreads = 4
 
 // How many open threads the picker reads, so a search finds old ones too.
 public let maxLoadedThreads = 2000
 
-// T3's open threads, most recently active first: not archived, deleted or
-// settled, and not a subagent's thread or a side chat. These are the threads
-// T3's sidebar shows as open. Any error gives an empty list.
-public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads) -> [OpenThread] {
+// Recent destinations exclude settled threads. Search includes them but still
+// omits deleted and archived rows, side chats and subagents.
+public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false) -> [OpenThread] {
     var db: OpaquePointer?
     defer { sqlite3_close(db) }
     let uri = "file:\(databasePath)?mode=ro"
     guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return [] }
     sqlite3_busy_timeout(db, 500)
     let sql = """
-        SELECT t.thread_id, t.title, p.title, coalesce(t.updated_at, '') FROM orchestration_v2_projection_threads t
+        SELECT t.thread_id, t.title, p.title, coalesce(t.updated_at, ''),
+               json_extract(t.payload_json, '$.settledAt') IS NOT NULL,
+               julianday(json_extract(t.payload_json, '$.snoozedUntil')) > julianday('now')
+        FROM orchestration_v2_projection_threads t
         JOIN projection_projects p ON p.project_id = t.project_id
         WHERE t.thread_id IS NOT NULL AND t.title IS NOT NULL AND p.title IS NOT NULL
           AND t.deleted_at IS NULL AND t.archived_at IS NULL
           AND p.deleted_at IS NULL AND p.archived_at IS NULL
           AND json_valid(t.payload_json)
-          AND json_extract(t.payload_json, '$.settledAt') IS NULL
+          AND (? OR json_extract(t.payload_json, '$.settledAt') IS NULL)
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
           AND coalesce(json_extract(t.payload_json, '$.lineage.sideChat'), 0) = 0
+          AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+          AND json_type(t.payload_json, '$.delegatedFrom') IS NOT 'object'
+          AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
         ORDER BY t.updated_at DESC
         LIMIT ?
         """
     var stmt: OpaquePointer?
     defer { sqlite3_finalize(stmt) }
     guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
-    sqlite3_bind_int(stmt, 1, Int32(limit))
+    sqlite3_bind_int(stmt, 1, includeSettled ? 1 : 0)
+    sqlite3_bind_int(stmt, 2, Int32(limit))
     var rows: [OpenThread] = []
-    // The query leaves out NULLs, so every column has text.
+    // The first four columns always contain text.
     func text(_ column: Int32) -> String { String(cString: sqlite3_column_text(stmt, column)) }
     while sqlite3_step(stmt) == SQLITE_ROW {
-        rows.append(OpenThread(id: text(0), title: text(1), project: text(2), updatedAt: parseT3Date(text(3))))
+        let settled = sqlite3_column_int(stmt, 4) != 0
+        let snoozed = sqlite3_column_int(stmt, 5) != 0
+        rows.append(OpenThread(id: text(0), title: text(1), project: text(2), updatedAt: parseT3Date(text(3)),
+                               state: settled ? .settled : snoozed ? .snoozed : .active))
     }
     return rows
 }

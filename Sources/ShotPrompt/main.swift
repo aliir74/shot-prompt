@@ -712,7 +712,7 @@ final class PopupRowView: NSTableRowView {
     }
 }
 
-// One row: a thread's title with its project and time ago on the right, a
+// One row: a thread's title above its project, state and time, a
 // project's name, a section header, or the add-folder row. A table cell view passes the selected
 // row's style to its labels, so they turn light on the accent colour.
 final class PopupCell: NSTableCellView {
@@ -725,7 +725,7 @@ final class PopupCell: NSTableCellView {
     private static func icon(_ name: String) -> NSImageView {
         let v = NSImageView()
         v.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-        v.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        v.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         v.imageScaling = .scaleNone
         return v
     }
@@ -740,29 +740,38 @@ final class PopupCell: NSTableCellView {
             icon = nil
         case .item(let item):
             title = NSTextField(labelWithString: item.title)
-            title.font = .systemFont(ofSize: 13)
+            title.font = .systemFont(ofSize: 13, weight: .medium)
             if item.detail.isEmpty {
                 detail = nil
             } else {
                 let d = NSTextField(labelWithString: item.detail)
                 d.font = .systemFont(ofSize: 11)
                 d.textColor = .secondaryLabelColor
-                d.alignment = .right
+                d.lineBreakMode = .byTruncatingTail
                 detail = d
             }
-            if case .thread = item.target { icon = Self.icon("bubble.left") } else { icon = Self.icon("folder") }
+            switch item.target {
+            case .newThread: icon = Self.icon("folder.badge.plus")
+            case .thread:
+                switch item.state {
+                case .settled: icon = Self.icon("checkmark.circle")
+                case .snoozed: icon = Self.icon("moon.zzz")
+                case .active: icon = Self.icon(item.linked ? "desktopcomputer" : "bubble.left.and.bubble.right")
+                }
+            }
         case .addFolder:
             title = NSTextField(labelWithString: addFolderTitle)
-            title.font = .systemFont(ofSize: 13)
+            title.font = .systemFont(ofSize: 13, weight: .medium)
             title.textColor = .secondaryLabelColor
             detail = nil
-            icon = Self.icon("plus")
+            icon = Self.icon("plus.circle")
         }
         title.lineBreakMode = .byTruncatingTail
         super.init(frame: .zero)
         addSubview(title)
         textField = title
         if let i = icon {
+            i.contentTintColor = .controlAccentColor
             addSubview(i)
             // As the cell's image view it turns white on the selected row, like the text.
             imageView = i
@@ -776,20 +785,21 @@ final class PopupCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let h = bounds.height, inset: CGFloat = 14
-        var right = bounds.width - inset
-        if let d = detail {
-            let w = ceil(d.fittingSize.width)
-            d.frame = NSRect(x: right - w, y: (h - d.fittingSize.height) / 2, width: w, height: d.fittingSize.height)
-            right -= w + 8
-        }
-        var x = inset
-        if let i = icon {
-            i.frame = NSRect(x: x, y: (h - 16) / 2, width: 16, height: 16)
-            x += 16 + 6
-        }
+        let h = bounds.height
+        let x: CGFloat = icon == nil ? 18 : 48
+        let width = max(0, bounds.width - x - 18)
+        icon?.frame = NSRect(x: 17, y: (h - 22) / 2, width: 22, height: 22)
         let th = title.fittingSize.height
-        title.frame = NSRect(x: x, y: (h - th) / 2, width: max(right - x, 0), height: th)
+        title.frame = NSRect(x: x, y: detail == nil ? (h - th) / 2 : h - th - 7, width: width, height: th)
+        if let detail {
+            detail.frame = NSRect(x: x, y: 7, width: width, height: detail.fittingSize.height)
+        }
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            icon?.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .controlAccentColor
+        }
     }
 }
 
@@ -807,6 +817,90 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     var onResize: () -> Void = {}
     private(set) var rows: [PopupRow] = []
     private var selected: Int?
+    private var navigated = false
+    private let spinner = NSProgressIndicator()
+    var onSearch: ((String) -> Void)?
+    var results: [OpenThread]?
+    private var generation = 0
+    private var pending = 0
+    private var requests: [SearchRequest] = []
+    private var catalog: [OpenThread]?
+    private var localHits: [OpenThread]?
+    private var remoteHits: [OpenThread] = []
+
+    func destinationsChanged(current: SendTarget) {
+        catalog = nil
+        if !search.stringValue.isEmpty { onSearch?(search.stringValue) }
+        refresh(current: current)
+    }
+
+    func cancelSearch() {
+        generation += 1
+        requests.forEach { $0.cancel() }
+        requests.removeAll()
+        pending = 0
+        spinner.stopAnimation(nil)
+    }
+
+    // Coalesce rapid typing. Only this popup's latest query can update its rows.
+    func searchT3(_ query: String, recent: [OpenThread]) {
+        cancelSearch()
+        let request = generation
+        localHits = nil
+        remoteHits = []
+        let previous = Array((results ?? []).prefix(50))
+        results = nil
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        // Keep matching rows from the previous page while T3 searches.
+        if !previous.isEmpty {
+            results = localSearchResults(query: term, catalog: previous + recent.prefix(maxThreads), ids: [])
+        }
+        let live = (2...200).contains(term.unicodeScalars.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
+        pending = live ? 2 : 1
+        spinner.startAnimation(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            guard let self, self.generation == request else { return }
+            for linked in live ? [false, true] : [false] {
+                let cached = self.catalog
+                let lookup = SearchRequest()
+                self.requests.append(lookup)
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
+                    let response = live ? runDispatcher(executable: config.dispatchBin, arguments: args,
+                                                         environment: config.environment, home: config.home, search: lookup) : nil
+                    let output = response?.ok == true ? response?.output ?? "" : ""
+                    let hits: [OpenThread]
+                    let loaded: [OpenThread]?
+                    if linked {
+                        loaded = nil
+                        hits = linkedThreads(dispatchOutput: output)
+                    } else {
+                        let ids = (try? JSONDecoder().decode([String].self, from: Data(output.utf8))) ?? []
+                        let all = cached ?? loadThreads(databasePath: config.t3Database, limit: -1, includeSettled: true)
+                        loaded = all
+                        let threads = all.isEmpty ? recent : all + recent.filter { $0.environment != nil }
+                        hits = Array(localSearchResults(query: term, catalog: threads, ids: ids).prefix(50))
+                    }
+                    DispatchQueue.main.async {
+                        guard let self, self.generation == request else { return }
+                        self.pending -= 1
+                        if self.pending == 0 { self.spinner.stopAnimation(nil) }
+                        if linked {
+                            self.remoteHits = hits
+                        } else {
+                            self.catalog = loaded
+                            self.localHits = hits
+                        }
+                        // A faster peer must not displace the visible local matches.
+                        guard let local = self.localHits else { return }
+                        self.results = combinedSearchResults(local: local, remote: self.remoteHits, query: term)
+                        self.refresh(current: nil)
+                    }
+                }
+            }
+        }
+    }
 
     override init() {
         let width = PanelMetrics.width, height: CGFloat = 200
@@ -819,35 +913,41 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         window.isOpaque = false
         window.hasShadow = true
 
-        let content = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        content.material = .hudWindow
-        content.state = .active
-        content.maskImage = roundedMask(size: NSSize(width: 25, height: 25), radius: 12)
+        let content = PanelSurface(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        content.wantsLayer = true
+        content.layer?.cornerRadius = 14
+        content.layer?.masksToBounds = true
         window.contentView = content
 
         let sh = PopupMetrics.searchHeight
         // A rounded field with a magnifier, like Spotlight's. It is a plain
         // text field inside, so Esc and the arrows still reach the delegate.
-        let well = NSView(frame: NSRect(x: 8, y: height - 8 - 26, width: width - 16, height: 26))
+        let well = NSView(frame: NSRect(x: 8, y: height - 10 - 36, width: width - 16, height: 36))
         well.wantsLayer = true
-        well.layer?.cornerRadius = 7
+        well.layer?.cornerRadius = 10
         well.autoresizingMask = [.width, .minYMargin]
         content.addSubview(well)
         searchWell = well
-        let glass = NSImageView(frame: NSRect(x: 8, y: 5, width: 16, height: 16))
+        let glass = NSImageView(frame: NSRect(x: 11, y: 9, width: 18, height: 18))
         glass.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        glass.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        glass.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
         glass.contentTintColor = .secondaryLabelColor
         well.addSubview(glass)
-        search = NSTextField(frame: NSRect(x: 28, y: 3, width: well.bounds.width - 36, height: 20))
+        search = NSTextField(frame: NSRect(x: 36, y: 7, width: well.bounds.width - 70, height: 22))
         search.isBordered = false
         search.drawsBackground = false
         search.focusRingType = .none
-        search.font = .systemFont(ofSize: 13)
+        search.font = .systemFont(ofSize: 15)
         search.cell?.isScrollable = true
         search.cell?.wraps = false
         search.autoresizingMask = [.width]
         well.addSubview(search)
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.frame = NSRect(x: well.bounds.width - 26, y: 10, width: 16, height: 16)
+        spinner.autoresizingMask = [.minXMargin]
+        well.addSubview(spinner)
 
         let pad = PopupMetrics.padding
         let sv = NSScrollView(frame: NSRect(x: 0, y: pad / 2, width: width, height: height - sh - pad))
@@ -890,6 +990,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private func paintWell() {
         guard let well = searchWell else { return }
         well.effectiveAppearance.performAsCurrentDrawingAppearance {
+            window.contentView?.layer?.borderColor = NSColor.separatorColor.cgColor
+            window.contentView?.layer?.borderWidth = 0.75
             well.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
             well.layer?.borderWidth = 0.5
             well.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor
@@ -901,6 +1003,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         self.rows = rows
         self.selected = selected
         table.reloadData()
+        onResize()
+        window.contentView?.layoutSubtreeIfNeeded()
         select()
     }
 
@@ -911,25 +1015,33 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     // The rows again for the same search, as when the list behind them grew.
-    func refresh(current: SendTarget) {
-        let r = rowsFor(search.stringValue)
-        show(r, selected: popupSelection(r, current: search.stringValue.isEmpty ? current : nil))
-        onResize()
+    func refresh(current: SendTarget?) {
+        var r = rowsFor(search.stringValue)
+        if pending > 0, r.first == .header("No match") { r[0] = .header("Searching…") }
+        let keep = navigated ? popupTarget(rows, at: selected) : nil
+        let folder = navigated && popupChoice(rows, at: selected) == .addFolder
+        // Return must not silently pick a provisional match during a search.
+        let selection = folder ? r.lastIndex(of: .addFolder) :
+            popupSelection(r, current: keep ?? (search.stringValue.isEmpty ? current : nil))
+        let provisional = pending > 0 && localHits?.isEmpty != false
+        show(r, selected: provisional && !navigated ? nil : selection)
     }
 
     // Typing filters the rows and selects the first match.
     func controlTextDidChange(_ obj: Notification) {
-        let r = rowsFor(search.stringValue)
-        show(r, selected: popupSelection(r, current: nil))
-        onResize()
+        navigated = false
+        onSearch?(search.stringValue)
+        refresh(current: nil)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch popupCommand(NSStringFromSelector(selector)) {
         case .up:
+            navigated = true
             selected = movedSelection(rows, from: selected, by: -1)
             select()
         case .down:
+            navigated = true
             selected = movedSelection(rows, from: selected, by: 1)
             select()
         case .pick:
@@ -955,8 +1067,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { PopupRowView() }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if case .header = rows[row] { return PopupMetrics.headerHeight }
-        return PopupMetrics.rowHeight
+        PopupMetrics.height(of: rows[row])
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -1003,7 +1114,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
     private var target: SendTarget = .newThread(root: defaultFolder())
-    private var picked: SendTarget?
+    private var picked: SendTarget? {
+        didSet {
+            if let hit = searchPick, picked != .thread(id: hit.id) {
+                searchPick = nil
+                threads = mergedThreads(local: localThreads, linked: linkedThreadCache)
+            }
+        }
+    }
     private var detectedRoot: String?
     // Where the last send went. It outlives the panel, in memory only.
     private var lastTarget: LastTarget?
@@ -2328,8 +2446,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         guard field === opened, mirror == nil else { return }
         threads = mergedThreads(local: localThreads, linked: linkedThreadCache)
         // A remembered thread on another Mac can only be found now.
+        retainSearchPick()
         if picked == nil { retarget() }
-        popup?.refresh(current: target)
+        popup?.destinationsChanged(current: target)
     }
 
     // The picker's data, read again after the panel opened on what was read
@@ -2341,18 +2460,25 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         localThreads = local
         threads = app.addsToThreads ? mergedThreads(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
+        retainSearchPick()
         if picked == nil { retarget() }
-        popup?.refresh(current: target)
+        popup?.destinationsChanged(current: target)
     }
 
     private func openPopup() {
         guard let p = panel, chip != nil, let f = field, f.isEditable, let app else { return }
         idleTimer?.invalidate()
         let pop = TargetPopup()
-        pop.rowsFor = { [weak self] query in
+        if app.addsToThreads {
+            pop.onSearch = { [weak self, weak pop] query in
+                guard let self else { return }
+                pop?.searchT3(query, recent: self.threads)
+            }
+        }
+        pop.rowsFor = { [weak self, weak pop] query in
             guard let self else { return [] }
             return popupRows(threads: self.threads, entries: self.entries, detectedRoot: self.detectedRoot,
-                             current: self.target, query: query, now: Date(), app: app)
+                             current: self.target, query: query, now: Date(), app: app, results: pop?.results)
         }
         pop.search.placeholderString = popupPlaceholder(app: app)
         pop.onPick = { [weak self] choice in
@@ -2364,11 +2490,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         pop.onClose = { [weak self] in self?.closePopup(refocus: true) }
         pop.onResize = { [weak self] in self?.placePopup() }
         let rows = pop.rowsFor("")
-        pop.show(rows, selected: popupSelection(rows, current: target))
         // Before the popup takes the keys: the panel's resign-key observer
         // fires at once, and dismissIfEmpty() must see the popup by then.
         popup = pop
-        placePopup()
+        pop.show(rows, selected: popupSelection(rows, current: target))
         p.addChildWindow(pop.window, ordered: .above)
         pop.window.makeKey()
         pop.window.makeFirstResponder(pop.search)
@@ -2381,9 +2506,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // its rows. `panelFrame` is where the panel is going, when it is animating.
     private func placePopup(panelFrame: CGRect? = nil) {
         guard let pop = popup, let p = panel else { return }
-        let screen = p.screen ?? NSScreen.main!
-        pop.window.setFrame(popupFrame(panel: panelFrame ?? p.frame, height: popupHeight(pop.rows),
-                                       visible: screen.visibleFrame), display: true)
+        let visible = (p.screen ?? NSScreen.main!).visibleFrame
+        let frame = panelFrame ?? p.frame
+        let room = max(visible.maxY - frame.maxY, frame.minY - visible.minY) - PopupMetrics.gap - 8
+        let height = min(popupHeight(pop.rows), max(160, room))
+        pop.window.setFrame(popupFrame(panel: frame, height: height, visible: visible), display: true)
     }
 
     private func closePopup(refocus again: Bool) {
@@ -2391,6 +2518,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let o = popupObserver { NotificationCenter.default.removeObserver(o) }
         popupObserver = nil
         panel?.removeChildWindow(pop.window)
+        pop.cancelSearch()
         pop.window.orderOut(nil)
         popup = nil
         if again { refocus() }
@@ -2408,8 +2536,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
+    // A search-only thread must survive late project and linked-Mac refreshes
+    // so dispatch still has its correct title and environment.
+    private var searchPick: OpenThread?
+    private func retainSearchPick() {
+        if let t = searchPick, !threads.contains(where: { $0.id == t.id }) { threads.append(t) }
+    }
+
     private func pick(_ choice: SendTarget) {
         picked = choice
+        if case .thread(let id) = choice, let hit = popup?.results?.first(where: { $0.id == id }) {
+            searchPick = hit
+            retainSearchPick()
+        }
         if let s = status, statusTone == .error {
             showFailureAction(nil)
             setStatus(targetHint(hasPicker: true, app: app ?? .command, target: choice))
@@ -3656,7 +3795,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
         prefetchGen += 1; prefetched = nil
-        threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
+        searchPick = nil; threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1
         window = nil; serverFolder = nil; context = CaptureContext(); removedKinds = []; extraImages = []

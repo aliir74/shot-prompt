@@ -86,12 +86,16 @@ public func grownFrame(_ frame: CGRect, height: CGFloat, visible: CGRect?) -> CG
 }
 
 public enum PopupMetrics {
-    public static let rowHeight: CGFloat = 26
-    public static let headerHeight: CGFloat = 22
-    // The rounded search field (26 high) with 8 above it and 6 below.
-    public static let searchHeight: CGFloat = 40
-    // Fits 2 headers and 15 items, the unfiltered list, without scrolling.
-    public static let maxListHeight: CGFloat = 440
+    public static let rowHeight: CGFloat = 34
+    public static let headerHeight: CGFloat = 28
+    public static func height(of row: PopupRow) -> CGFloat {
+        if case .header = row { return headerHeight }
+        if case .item(let item) = row, case .thread = item.target { return 48 }
+        return rowHeight
+    }
+    public static let searchHeight: CGFloat = 54
+    // Keep the search field visible while scrolling long result lists.
+    public static let maxListHeight: CGFloat = 452
     public static let padding: CGFloat = 8
     // Space between the panel and the popup.
     public static let gap: CGFloat = 4
@@ -100,8 +104,7 @@ public enum PopupMetrics {
 // The search field, the rows (scrolling past maxListHeight) and padding.
 public func popupHeight(_ rows: [PopupRow]) -> CGFloat {
     let list = rows.reduce(CGFloat(0)) { sum, row in
-        if case .header = row { return sum + PopupMetrics.headerHeight }
-        return sum + PopupMetrics.rowHeight
+        sum + PopupMetrics.height(of: row)
     }
     return PopupMetrics.searchHeight + min(list, PopupMetrics.maxListHeight) + PopupMetrics.padding
 }

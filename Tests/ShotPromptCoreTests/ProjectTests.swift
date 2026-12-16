@@ -174,7 +174,7 @@ final class ThreadTests: XCTestCase {
 
     func testOpenThreadsNewestFirst() throws {
         let path = try makeDB(schema + [
-            thread("old", "Old one", updated: "2026-01-01"),
+            thread("old", "Old one", updated: "2026-01-01", payload: #"{"snoozedUntil":"2099-01-01"}"#),
             thread("new", "New one", updated: "2026-03-01"),
             thread("fork", "A fork", updated: "2026-02-01",
                    payload: #"{"lineage":{"relationshipToParent":"fork"},"settledAt":null}"#),
@@ -182,6 +182,9 @@ final class ThreadTests: XCTestCase {
             thread("settled", "Settled", updated: "2027-01-01", payload: #"{"settledAt":"2026-01-02"}"#),
             thread("sub", "Subagent", updated: "2027-01-01",
                    payload: #"{"lineage":{"relationshipToParent":"subagent"}}"#),
+            thread("child", "Delegated", updated: "2027-01-01", payload: #"{"delegatedFrom":{}}"#),
+            thread("step", "Workflow", updated: "2027-01-01", payload: #"{"lineage":{"workflowStep":true}}"#),
+            thread("gone", "Moved", updated: "2027-01-01", payload: #"{"handoff":{"state":"departed"}}"#),
             thread("side", "Side chat", updated: "2027-01-01", payload: #"{"lineage":{"sideChat":true}}"#),
             thread("arch", "Archived", updated: "2027-01-01", archived: true),
             thread("del", "Deleted", updated: "2027-01-01", deleted: true),
@@ -190,6 +193,9 @@ final class ThreadTests: XCTestCase {
             thread("untitled", nil, updated: "2027-01-01"),
         ])
         let threads = loadThreads(databasePath: path)
+        let catalog = loadThreads(databasePath: path, limit: -1, includeSettled: true)
+        XCTAssertEqual(catalog.map(\.id), ["settled", "new", "fork", "old"])
+        XCTAssertEqual(catalog.map(\.state), [.settled, .active, .active, .snoozed])
         XCTAssertEqual(threads.map(\.id), ["new", "fork", "old"])
         XCTAssertEqual(threads.first, OpenThread(id: "new", title: "New one", project: "app"))
         XCTAssertEqual(loadThreads(databasePath: path, limit: 1).map(\.id), ["new"])

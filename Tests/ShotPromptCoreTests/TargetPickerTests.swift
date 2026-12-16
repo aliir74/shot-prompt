@@ -77,13 +77,50 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertEqual(rankedMatches(items, query: "") { [$0] }, items)
     }
 
+    func testNativeMessageSearchKeepsClosedAndLinkedDestinations() {
+        let closed = OpenThread(id: "a", title: "Receipt", project: "Shop", state: .settled)
+        let later = OpenThread(id: "b", title: "Checkout", project: "Shop", state: .snoozed)
+        let mac = LinkedEnvironment(id: "peer", label: "Home")
+        let peer = OpenThread(id: "c", title: "Cart", project: "Shop", environment: mac)
+        let hits = localSearchResults(query: "checkout", catalog: [closed, later, closed],
+                                      ids: ["missing", "a", "b", "a"])
+        XCTAssertEqual(hits, [later, closed])
+        let merged = combinedSearchResults(local: hits, remote: [peer, later])
+        XCTAssertEqual(merged, [later, peer, closed])
+        let rows = popupRows(threads: [], entries: [], detectedRoot: nil, current: .thread(id: "b"),
+                             query: "checkout", now: now, results: merged)
+        XCTAssertEqual(threadDetail(later, now: now), "Snoozed · Shop")
+        XCTAssertEqual(threadDetail(closed, now: now), "Settled · Shop")
+        XCTAssertEqual(popupTarget(rows, at: 3), .thread(id: "a"))
+        XCTAssertEqual(threadEnvironment(popupTarget(rows, at: 2)!, threads: merged), mac)
+    }
+
+    func testDirectMatchesSurviveMessageLimitAndReopening() {
+        let noise = (1...50).map { OpenThread(id: String($0), title: "Message", project: "Demo") }
+        let hit = OpenThread(id: "older", title: "Redesign the destination picker", project: "App", state: .settled)
+        let all = noise + [hit]
+        for query in ["picker  redesign", "app picker"] {
+            XCTAssertEqual(localSearchResults(query: query, catalog: all, ids: noise.map(\.id)).first, hit)
+        }
+        let current = SendTarget.thread(id: hit.id)
+        let reopened = rows(threads: all, current: current)
+        XCTAssertEqual(popupTarget(reopened, at: popupSelection(reopened, current: current)), current)
+        let mac = LinkedEnvironment(id: "peer", label: "Home")
+        let peer = OpenThread(id: "p", title: "Review", project: "", environment: mac)
+        XCTAssertEqual(threadDetail(peer, now: now), "Home")
+        XCTAssertEqual(combinedSearchResults(local: [noise[0], hit, hit], remote: [peer], query: "picker app"),
+                       [hit, noise[0], peer])
+        let cached = OpenThread(id: "p", title: "Review", project: "App", updatedAt: now, environment: mac)
+        XCTAssertEqual(combinedSearchResults(local: [hit, cached], remote: [peer]), [hit, cached])
+    }
+
     func testPopupSearchesBeyondTheShownThreads() {
         let many = (1...15).map { OpenThread(id: "\($0)", title: "Thread \($0)", project: "app") }
             + [OpenThread(id: "old", title: "Urgent: Review the proposal", project: "Vault26")]
         XCTAssertEqual(rows(threads: many).filter { if case .item(let i) = $0, case .thread = i.target { true } else { false } }.count,
                        maxThreads, "before typing, only the most recent")
         XCTAssertEqual(rows(threads: many, query: "urgnet").prefix(2),
-                       [.header("Add to an open thread"), threadItem(many.last!)])
+                       [.header("Continue a thread"), threadItem(many.last!)])
     }
 
     // 8 projects; the default folder is gamma's, so it comes first.
@@ -123,7 +160,7 @@ final class TargetPickerTests: XCTestCase {
 
     func testPopupRowsUnfiltered() {
         XCTAssertEqual(rows(), [
-            .header("Add to an open thread"),
+            .header("Continue a thread"),
             threadItem(threads[0]),
             threadItem(threads[1]),
             .header("New thread in"),
@@ -152,9 +189,9 @@ final class TargetPickerTests: XCTestCase {
         ].map(projectItem) + [.addFolder])
         XCTAssertEqual(projectNames(rows(query: "ETA")), ["eta", "zeta", "beta", "theta"])
         XCTAssertEqual(rows(query: "app picker"),
-                       [.header("Add to an open thread"), threadItem(threads[0]), .addFolder])
+                       [.header("Continue a thread"), threadItem(threads[0]), .addFolder])
         XCTAssertEqual(rows(query: "notes write"),
-                       [.header("Add to an open thread"), threadItem(threads[1]), .addFolder])
+                       [.header("Continue a thread"), threadItem(threads[1]), .addFolder])
         XCTAssertEqual(rows(query: "zzz"), [.header("No match"), .addFolder], "a folder can still be added")
     }
 
@@ -172,7 +209,7 @@ final class TargetPickerTests: XCTestCase {
                            + [.addFolder])
         XCTAssertEqual(projectsHeader(app: .command), "New thread in")
         XCTAssertEqual(projectsHeader(app: .claudeCode), "Start Claude Code in")
-        XCTAssertEqual(popupPlaceholder(app: .command), "Search threads and projects")
+        XCTAssertEqual(popupPlaceholder(app: .command), "Search threads, messages and projects")
         XCTAssertEqual(popupPlaceholder(app: .cursorAgent), "Search projects")
     }
 

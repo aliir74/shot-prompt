@@ -11,6 +11,21 @@ final class DispatchTests: XCTestCase {
 
     let home = URL(fileURLWithPath: "/Users/someone")
 
+    func testSearchCancellationTimeoutAndWarnings() throws {
+        let request = SearchRequest()
+        request.cancel()
+        let bin = try script("echo warning >&2; echo '[]'")
+        func run(_ path: String, _ search: SearchRequest) -> (ok: Bool, output: String) {
+            runDispatcher(executable: path, arguments: [], environment: [:], home: home, search: search)
+        }
+        XCTAssertFalse(run(bin, request).ok)
+        XCTAssertEqual(run(bin, SearchRequest()).output, "[]")
+        let slow = try script("exec /bin/sleep 10")
+        let start = Date()
+        XCTAssertFalse(run(slow, SearchRequest(timeout: 0.1)).ok)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
     func testArgumentsEnvironmentAndSuccess() throws {
         let bin = try script("""
             for a in "$@"; do echo "arg:$a"; done
