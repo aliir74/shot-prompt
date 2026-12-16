@@ -52,7 +52,7 @@ final class DispatchTests: XCTestCase {
     func testThreadGoesFirst() throws {
         let bin = try script("for a in \"$@\"; do echo \"$a\"; done\n")
         let r = dispatch(executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
-                         cwd: "/c", environment: [:], home: home, thread: "t-1")
+                         cwd: "/c", environment: [:], home: home, thread: "t-1", modelChoice: ["model":"ignored"])
         XCTAssertTrue(r.ok)
         XCTAssertEqual(r.output, "--thread\nt-1\n--cwd\n/c\n--image\n/i.png\np")
     }

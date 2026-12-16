@@ -17,9 +17,10 @@ public func sendablePrompt(_ text: String) -> String? {
 // Returns whether it exited 0, and its trimmed stdout and stderr.
 public func dispatch(executable: String, prompt: String, images: [URL], cwd: String,
                      environment: [String: String], home: URL, thread: String? = nil,
-                     threadEnvironment: String? = nil) -> (ok: Bool, output: String) {
+                     threadEnvironment: String? = nil, modelChoice: [String: String]? = nil) -> (ok: Bool, output: String) {
     runDispatcher(executable: executable,
-                  arguments: threadArguments(thread: thread, environment: threadEnvironment) + ["--cwd", cwd]
+                  arguments: modelArguments(modelChoice, thread: thread, executable: executable)
+                      + threadArguments(thread: thread, environment: threadEnvironment) + ["--cwd", cwd]
                       + images.flatMap { ["--image", $0.path] } + [prompt],
                   environment: environment, home: home)
 }
@@ -74,7 +75,7 @@ public func runDispatcher(executable: String, arguments: [String], environment: 
     task.environment = childEnv
     let pipe = Pipe()
     task.standardOutput = pipe
-    if search != nil { task.standardError = FileHandle.nullDevice } else { task.standardError = pipe }
+    if search != nil && arguments.first != "--list-models" { task.standardError = FileHandle.nullDevice } else { task.standardError = pipe }
     do {
         if let search { try search.start(task) } else { try task.run() }
     } catch { return (false, error.localizedDescription) }

@@ -438,6 +438,9 @@ final class TargetPickerTests: XCTestCase {
     func testSendFailure() {
         XCTAssertEqual(sendFailure(output: "T3 is not running", t3Installed: false),
                        SendFailure(message: "Couldn\u{2019}t send \u{00B7} \u{21A9} retry", action: .copyError))
+        for field in ["Model", "Effort"] {
+            XCTAssertEqual(sendFailure(output: "t3-dispatch: \(field) unavailable.").message, "Refresh models and reselect")
+        }
         XCTAssertEqual(sendFailure(output: accessibilityFailure),
                        SendFailure(message: "Allow ShotPrompt in Accessibility, then \u{21A9}", action: .openAccessibility))
         XCTAssertEqual(sendFailure(output: "Codex is not installed"),

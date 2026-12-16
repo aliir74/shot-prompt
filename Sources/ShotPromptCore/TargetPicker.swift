@@ -612,6 +612,9 @@ public let accessibilityFailure = "allow ShotPrompt in Privacy & Security > Acce
 // output goes in the tooltip and behind Copy error; the prompt and captures stay.
 public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure {
     let retry = " \u{00B7} \u{21A9} retry"
+    if output.contains("Model unavailable.") || output.contains("Effort unavailable.") {
+        return SendFailure(message: "Refresh models and reselect", action: .copyError)
+    }
     if output == accessibilityFailure {
         return SendFailure(message: "Allow ShotPrompt in Accessibility, then \u{21A9}", action: .openAccessibility)
     }
