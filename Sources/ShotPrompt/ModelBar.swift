@@ -1,0 +1,161 @@
+import AppKit
+import ShotPromptCore
+
+// Scoped to one compose panel. No model preference is written back to T3.
+final class ModelBar: NSView {
+    private let model = ChipButton(frame: .zero)
+    private let effort = ChipButton(frame: .zero)
+    private let reset = FirstMouseButton(frame: .zero)
+    private var lookup: SearchRequest?
+    private var root: String?
+    private(set) var catalog: ThreadModels?
+    var present: ((NSMenu, NSButton) -> Void)?
+    var enabled = true { didSet { render() } }
+    var choice: [String: String] { catalog?.selection ?? [:] }
+
+    init(width: CGFloat) {
+        super.init(frame: NSRect(x: 14, y: PanelMetrics.footerHeight, width: width - 28, height: 38))
+        for button in [model, effort, reset] {
+            button.isBordered = false
+            button.refusesFirstResponder = true
+            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.target = self
+            button.lineBreakMode = .byTruncatingTail
+            button.imagePosition = .imageLeading
+            addSubview(button)
+        }
+        model.contentTintColor = .labelColor
+        effort.contentTintColor = .labelColor
+        model.action = #selector(showModels)
+        effort.action = #selector(showEfforts)
+        reset.action = #selector(useDefault)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+    deinit { lookup?.cancel() }
+
+    func update(for target: SendTarget) {
+        guard case .newThread(let folder) = target else {
+            isHidden = true
+            return
+        }
+        isHidden = false
+        guard folder != root else { return }
+        root = folder
+        catalog = nil
+        load(folder)
+    }
+
+    private func load(_ folder: String) {
+        lookup?.cancel()
+        let request = SearchRequest()
+        lookup = request
+        render()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let response = runDispatcher(executable: config.dispatchBin, arguments: ["--list-models", "--cwd", folder],
+                                         environment: config.environment, home: config.home, search: request)
+            let parsed = response.ok ? try? JSONDecoder().decode(ThreadModels.self, from: Data(response.output.utf8)) : nil
+            DispatchQueue.main.async {
+                guard let self, self.lookup === request else { return }
+                self.lookup = nil
+                self.catalog = parsed
+                self.render()
+            }
+        }
+    }
+
+    private func render() {
+        let selected = catalog?.current
+        let automatic = choice.isEmpty
+        let title = selected?.name ?? (lookup == nil ? "Retry loading models" : "Loading T3 models…")
+        let duplicate = catalog?.models.filter { $0.name == title }.count ?? 0
+        let provider = selected?.provider ?? ""
+        let display = duplicate > 1 && !title.hasPrefix(provider + " ") ? provider + " · " + title : title
+        model.title = " " + display + "  ▾"
+        model.image = NSImage(systemSymbolName: "cpu", accessibilityDescription: nil)
+        model.setAccessibilityLabel("Model, " + display)
+        model.toolTip = selected.map { $0.provider + " · " + $0.name } ?? title
+        model.isEnabled = enabled && lookup == nil
+        effort.isHidden = selected?.efforts.isEmpty != false
+        effort.isEnabled = enabled
+        let level = catalog?.effortLabel ?? "Default"
+        effort.title = " " + level + "  ▾"
+        effort.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: nil)
+        effort.setAccessibilityLabel("Reasoning effort, " + level)
+        effort.toolTip = "Reasoning effort"
+        reset.title = automatic ? "T3 default" : " Reset"
+        reset.image = automatic ? nil : NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
+        reset.font = .systemFont(ofSize: 11)
+        reset.contentTintColor = automatic ? .secondaryLabelColor : .controlAccentColor
+        reset.isEnabled = enabled && !automatic
+        reset.toolTip = "Use T3’s default model and effort for this project"
+        reset.frame = NSRect(x: bounds.width - 78, y: 6, width: 78, height: 26)
+        let ew = effort.isHidden ? 0 : min(145, ceil(effort.chipWidth) + 6)
+        let mw = min(ceil(model.chipWidth) + 6, reset.frame.minX - ew - 14)
+        model.frame = NSRect(x: 0, y: 6, width: mw, height: 26)
+        effort.frame = NSRect(x: mw + 7, y: 6, width: ew, height: 26)
+    }
+
+    private func item(_ title: String, _ action: Selector, _ tag: Int, _ checked: Bool) -> NSMenuItem {
+        let option = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        option.tag = tag
+        option.target = self
+        option.state = checked ? .on : .off
+        return option
+    }
+
+    @objc private func showModels() {
+        guard let catalog, catalog.current != nil else {
+            if let root { load(root) }
+            return
+        }
+        let menu = NSMenu()
+        menu.addItem(item("Use T3 default", #selector(useDefault), -1, choice.isEmpty))
+        var provider = ""
+        for (i, entry) in catalog.models.enumerated() {
+            if provider != entry.instance {
+                provider = entry.instance
+                menu.addItem(.separator())
+                if #available(macOS 14, *) {
+                    menu.addItem(.sectionHeader(title: entry.provider))
+                } else {
+                    menu.addItem(withTitle: entry.provider, action: nil, keyEquivalent: "")
+                }
+            }
+            let checked = catalog.current?.instance == entry.instance && catalog.current?.id == entry.id
+            menu.addItem(item(entry.name, #selector(selectModel(_:)), i, checked))
+        }
+        present?(menu, model)
+    }
+
+    @objc private func showEfforts() {
+        guard let catalog, let selected = catalog.current else { return }
+        let menu = NSMenu()
+        menu.addItem(item("Model default", #selector(selectEffort(_:)), -1, catalog.overrideEffort == nil))
+        menu.addItem(.separator())
+        for (i, level) in selected.efforts.enumerated() {
+            menu.addItem(item(level.label, #selector(selectEffort(_:)), i, catalog.overrideEffort == level.id))
+        }
+        present?(menu, effort)
+    }
+
+    @objc private func useDefault() {
+        catalog?.chooseModel(nil)
+        render()
+    }
+
+    @objc private func selectModel(_ item: NSMenuItem) {
+        guard let items = catalog?.models, items.indices.contains(item.tag) else { return }
+        let entry = items[item.tag]
+        catalog?.chooseModel(entry)
+        render()
+    }
+
+    @objc private func selectEffort(_ item: NSMenuItem) {
+        guard let levels = catalog?.current?.efforts, item.tag == -1 || levels.indices.contains(item.tag) else { return }
+        let value = item.tag < 0 ? nil : levels[item.tag].id
+        catalog?.chooseEffort(value)
+        render()
+    }
+}

@@ -17,9 +17,10 @@ public func sendablePrompt(_ text: String) -> String? {
 // Returns whether it exited 0, and its trimmed stdout and stderr.
 public func dispatch(executable: String, prompt: String, images: [URL], cwd: String,
                      environment: [String: String], home: URL, thread: String? = nil,
-                     threadEnvironment: String? = nil) -> (ok: Bool, output: String) {
+                     threadEnvironment: String? = nil, modelChoice: [String: String]? = nil) -> (ok: Bool, output: String) {
     runDispatcher(executable: executable,
-                  arguments: threadArguments(thread: thread, environment: threadEnvironment) + ["--cwd", cwd]
+                  arguments: modelArguments(modelChoice, thread: thread, executable: executable)
+                      + threadArguments(thread: thread, environment: threadEnvironment) + ["--cwd", cwd]
                       + images.flatMap { ["--image", $0.path] } + [prompt],
                   environment: environment, home: home)
 }

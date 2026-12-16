@@ -1087,6 +1087,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var gear: NSButton?
     private weak var sendButton: NSButton?
     private weak var divider: NSBox?
+    private weak var modelBar: ModelBar?
 
     @objc private func sendClicked() {
         send(shift: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
@@ -1620,6 +1621,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         target = resolveTarget(picked: picked, remembered: remembered, detectedRoot: detectedRoot,
                                entries: entries, defaultRoot: defaultFolder())
         guard let b = chip else { return }
+        modelBar?.update(for: target)
         let c = targetChip(target, threads: threads, entries: entries, app: app ?? .command)
         // One look for both kinds; the icon (folder or speech bubble) tells them apart.
         let fill = NSColor.labelColor.withAlphaComponent(0.09)
@@ -2344,6 +2346,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.addSubview(line)
         divider = line
 
+        if app == .command, listsLinkedThreads(dispatchBin: config.dispatchBin) {
+            let bar = ModelBar(width: width)
+            bar.present = { [weak self] menu, sender in
+                guard let self else { return }
+                let observers = self.holdOpen(while: menu)
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -3), in: sender)
+                observers.forEach { NotificationCenter.default.removeObserver($0) }
+            }
+            content.addSubview(bar)
+            modelBar = bar
+        }
+
         let label = app == .clipboard ? "Copy to clipboard" : "Send prompt"
         let symbol = app == .clipboard ? "doc.on.doc.fill" : "arrow.up.circle.fill"
         let button = FirstMouseButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!,
@@ -2684,7 +2698,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // No short label tells this thread apart in the room left: the
         // destination takes its own row above the status, whole and wrapped,
         // and the status keeps the full width for the error and its button.
-        var row: CGFloat = 0
+        var row: CGFloat = modelBar.flatMap { $0.isHidden ? nil : $0.frame.height } ?? 0
         if case .thread(let id) = target, let t = threads.first(where: { $0.id == id }), let bc = b.cell,
            bc.cellSize.width + 6 > b.frame.width, let content = s.superview {
             // Lined up with the prompt and the context chips above it.
@@ -2913,6 +2927,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: defaultFolder())
         f.isEditable = false
         updateSendButton()
+        let modelChoice = modelBar?.choice
+        modelBar?.enabled = false
         chip?.isEnabled = false
         chipViews.forEach { $0.isEnabled = false }
         showFailureAction(nil)
@@ -2923,7 +2939,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         DispatchQueue.global().async {
             let (ok, out) = Self.deliver(app, prompt: prompt, images: images, cwd: cwd, thread: thread,
-                                         threadEnvironment: otherMac?.id)
+                                         threadEnvironment: otherMac?.id, modelChoice: modelChoice)
             trace("deliver done ok=\(ok)")
             DispatchQueue.main.async {
                 let outcome = sendOutcome(ok: ok, output: out, target: sentTo, threads: self.threads,
@@ -2968,6 +2984,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     self.actedSinceNote = false
                     f.isEditable = true
                     self.updateSendButton()
+                    self.modelBar?.enabled = true
                     self.chip?.isEnabled = true
                     self.chipViews.forEach { $0.isEnabled = true }
                     self.status?.toolTip = out
@@ -3036,6 +3053,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         picked = .thread(id: m.threadID)
         target = picked!
         chip?.isHidden = true
+        modelBar?.isHidden = true
         gear?.isHidden = true
         sendButton?.isHidden = true
         divider?.isHidden = true
@@ -3664,6 +3682,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func showNotice(_ text: String, toolTip: String? = nil) {
         sent = true
         chip?.isHidden = true
+        modelBar?.isHidden = true
         gear?.isHidden = true
         sendButton?.isHidden = true
         divider?.isHidden = true
@@ -3713,13 +3732,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Sends to the target, off the main thread. A terminal or chat app gets
     // copies of the images, since the window shot is deleted when the panel goes.
     private static func deliver(_ target: Target, prompt: String, images: [URL], cwd: String,
-                                thread: String?, threadEnvironment: String? = nil)
+                                thread: String?, threadEnvironment: String? = nil, modelChoice: [String: String]? = nil)
         -> (ok: Bool, output: String) {
         switch target {
         case .command:
             return dispatch(executable: config.dispatchBin, prompt: prompt, images: images, cwd: cwd,
                             environment: config.environment, home: config.home, thread: thread,
-                            threadEnvironment: threadEnvironment)
+                            threadEnvironment: threadEnvironment, modelChoice: modelChoice)
         case .clipboard:
             let copied = DispatchQueue.main.sync { copyToClipboard(images: images, prompt: prompt) }
             return copied ? (true, "") : (false, "cannot read the screenshot")
@@ -3792,7 +3811,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         preview = nil
         failButton = nil; failureAction = nil; failureOutput = nil; failureText = nil
         panel?.orderOut(nil)
-        panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; image = nil
+        panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; modelBar = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
         prefetchGen += 1; prefetched = nil
         searchPick = nil; threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
