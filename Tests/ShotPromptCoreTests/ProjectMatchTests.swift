@@ -97,6 +97,6 @@ final class ProjectMatchTests: XCTestCase {
         XCTAssertEqual(l.height, 46)
         // A chip never runs past maxX, even alone on its row.
         XCTAssertEqual(chipLayout(widths: [500], x: 0, maxX: 100).frames, [CGRect(x: 0, y: 0, width: 100, height: 18)])
-        XCTAssertEqual(fitPrompt(usedHeight: 0, lineHeight: 18, maxLines: 6, chips: 46).panelHeight, 130)
+        XCTAssertEqual(fitPrompt(usedHeight: 0, lineHeight: 18, maxLines: 6, chips: 46).panelHeight, 146)
     }
 }

@@ -32,28 +32,28 @@ final class LayoutTests: XCTestCase {
         let icon = CGRect(x: 408, y: 336, width: 56, height: 56)
         XCTAssertEqual(panelOrigin(iconFrame: icon, panelHeight: 84, visible: screen), CGPoint(x: 408, y: 308))
         let corner = CGRect(x: 936, y: 8, width: 56, height: 56)
-        XCTAssertEqual(panelOrigin(iconFrame: corner, panelHeight: 84, visible: screen), CGPoint(x: 572, y: 8))
-        XCTAssertEqual(PanelMetrics.width, 420)
-        XCTAssertEqual(PanelMetrics.minHeight, 84)
+        XCTAssertEqual(panelOrigin(iconFrame: corner, panelHeight: 84, visible: screen), CGPoint(x: 512, y: 8))
+        XCTAssertEqual(PanelMetrics.width, 480)
+        XCTAssertEqual(PanelMetrics.minHeight, 126)
         // Composing, the prompt sits beside the thumbnail; in a reply panel
         // it lines up with the reply, which starts 12 pt in.
-        XCTAssertEqual(PanelMetrics.inputX(mirroring: false), PanelMetrics.thumb + 20)
+        XCTAssertEqual(PanelMetrics.inputX(mirroring: false), PanelMetrics.thumb + 28)
         XCTAssertEqual(PanelMetrics.inputX(mirroring: true), 12)
     }
 
     func testFitPrompt() {
         // Empty prompt: one line, panel at its minimum.
         XCTAssertEqual(fitPrompt(usedHeight: 0, lineHeight: 17.6, maxLines: 6),
-                       PromptFit(height: 18, scrolls: false, panelHeight: 84))
+                       PromptFit(height: 18, scrolls: false, panelHeight: 126))
         // Three lines: the panel grows past its minimum.
         XCTAssertEqual(fitPrompt(usedHeight: 53.2, lineHeight: 17.6, maxLines: 6),
-                       PromptFit(height: 54, scrolls: false, panelHeight: 120))
+                       PromptFit(height: 54, scrolls: false, panelHeight: 136))
         // Exactly at the cap: no scroller yet.
         XCTAssertEqual(fitPrompt(usedHeight: 108, lineHeight: 18, maxLines: 6),
-                       PromptFit(height: 108, scrolls: false, panelHeight: 174))
+                       PromptFit(height: 108, scrolls: false, panelHeight: 190))
         // Past the cap: capped and scrolling.
         XCTAssertEqual(fitPrompt(usedHeight: 300, lineHeight: 18, maxLines: 6),
-                       PromptFit(height: 108, scrolls: true, panelHeight: 174))
+                       PromptFit(height: 108, scrolls: true, panelHeight: 190))
     }
 
     func testGrownFrame() {
@@ -106,7 +106,7 @@ final class LayoutTests: XCTestCase {
 
     func testTargetLayout() {
         XCTAssertEqual(targetLayout(containerWidth: 420, labelWidth: 60.2, hintMinX: 104, hintWidth: 110),
-                       TargetLayout(chipFrame: CGRect(x: 331, y: 9, width: 77, height: 20), hintWidth: 219))
+                       TargetLayout(chipFrame: CGRect(x: 331, y: 10, width: 77, height: 26), hintWidth: 219))
         let wide = targetLayout(containerWidth: 420, labelWidth: 500, hintMinX: 104, hintWidth: 110)
         XCTAssertEqual(wide.chipFrame.width, 186)
         XCTAssertEqual(wide.hintWidth, 110, "the hint keeps its full width")
@@ -116,7 +116,7 @@ final class LayoutTests: XCTestCase {
         let tiny = targetLayout(containerWidth: 100, labelWidth: 60.2, hintMinX: 104, hintWidth: 110)
         XCTAssertEqual(tiny.chipFrame.width, 60)
         XCTAssertEqual(tiny.hintWidth, 0, "never negative")
-        XCTAssertEqual(TargetChipMetrics.height, 20)
+        XCTAssertEqual(TargetChipMetrics.height, 26)
         XCTAssertEqual(TargetChipMetrics.padding, 16)
         XCTAssertEqual(TargetChipMetrics.minWidth, 60)
         XCTAssertEqual(TargetChipMetrics.gap, 8)
