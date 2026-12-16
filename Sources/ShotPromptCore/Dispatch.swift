@@ -35,10 +35,37 @@ public func settleArguments(thread: String) -> [String] {
     ["--thread", thread, "--settle"]
 }
 
+// One read-only lookup. Serialize cancellation with launch so closing the
+// picker also stops a request that has not yet started on its worker queue.
+public final class SearchRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+    private let timeout: TimeInterval
+
+    public init(timeout: TimeInterval = 6) { self.timeout = timeout }
+
+    public func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        cancelled = true
+        if let process, process.isRunning { process.terminate() }
+    }
+
+    fileprivate func start(_ task: Process) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if cancelled { throw CancellationError() }
+        try task.run()
+        process = task
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.cancel() }
+    }
+}
+
 // Runs the dispatch command with these arguments and waits. Returns whether
 // it exited 0, and its trimmed stdout and stderr.
 public func runDispatcher(executable: String, arguments: [String], environment: [String: String],
-                          home: URL) -> (ok: Bool, output: String) {
+                          home: URL, search: SearchRequest? = nil) -> (ok: Bool, output: String) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: executable)
     task.arguments = arguments
@@ -47,8 +74,10 @@ public func runDispatcher(executable: String, arguments: [String], environment: 
     task.environment = childEnv
     let pipe = Pipe()
     task.standardOutput = pipe
-    task.standardError = pipe
-    do { try task.run() } catch { return (false, error.localizedDescription) }
+    if search != nil { task.standardError = FileHandle.nullDevice } else { task.standardError = pipe }
+    do {
+        if let search { try search.start(task) } else { try task.run() }
+    } catch { return (false, error.localizedDescription) }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     task.waitUntilExit()
     let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

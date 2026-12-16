@@ -95,7 +95,7 @@ public enum PopupMetrics {
     }
     public static let searchHeight: CGFloat = 54
     // Keep the search field visible while scrolling long result lists.
-    public static let maxListHeight: CGFloat = 440
+    public static let maxListHeight: CGFloat = 452
     public static let padding: CGFloat = 8
     // Space between the panel and the popup.
     public static let gap: CGFloat = 4

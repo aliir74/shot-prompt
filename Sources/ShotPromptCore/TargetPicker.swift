@@ -146,6 +146,7 @@ public struct PopupItem: Equatable {
     public let detail: String
     public let toolTip: String
     public var state: ThreadState = .active
+    public var linked = false
 }
 
 public enum PopupRow: Equatable {
@@ -197,7 +198,7 @@ public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoo
     let shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
     let threadRows = shownThreads.prefix(blank ? maxThreads : 50).map {
         PopupRow.item(PopupItem(target: .thread(id: $0.id), title: $0.title, detail: threadDetail($0, now: now),
-                                toolTip: "\($0.title) · \($0.project)", state: $0.state))
+                                toolTip: "\($0.title) · \($0.project)", state: $0.state, linked: $0.environment != nil))
     }
     var currentRoot: String?
     if case .newThread(let root) = current { currentRoot = root }

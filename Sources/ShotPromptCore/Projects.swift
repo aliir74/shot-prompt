@@ -157,7 +157,7 @@ public func mergedThreads(local: [OpenThread], linked: [OpenThread]) -> [OpenThr
 }
 
 // How many threads the picker lists.
-public let maxThreads = 10
+public let maxThreads = 4
 
 // How many open threads the picker reads, so a search finds old ones too.
 public let maxLoadedThreads = 2000

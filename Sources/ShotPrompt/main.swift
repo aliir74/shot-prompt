@@ -756,7 +756,7 @@ final class PopupCell: NSTableCellView {
                 switch item.state {
                 case .settled: icon = Self.icon("checkmark.circle")
                 case .snoozed: icon = Self.icon("moon.zzz")
-                case .active: icon = Self.icon("bubble.left.and.bubble.right")
+                case .active: icon = Self.icon(item.linked ? "desktopcomputer" : "bubble.left.and.bubble.right")
                 }
             }
         case .addFolder:
@@ -823,26 +823,35 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     var results: [OpenThread]?
     private var generation = 0
     private var pending = 0
+    private var requests: [SearchRequest] = []
+
+    func cancelSearch() {
+        generation += 1
+        requests.forEach { $0.cancel() }
+        requests.removeAll()
+        pending = 0
+        spinner.stopAnimation(nil)
+    }
 
     // Coalesce rapid typing. Only this popup's latest query can update its rows.
     func searchT3(_ query: String, recent: [OpenThread]) {
-        generation += 1
+        cancelSearch()
         let request = generation
         results = nil
-        pending = 0
-        spinner.stopAnimation(nil)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
-        let live = (2...200).contains(term.utf16.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
+        let live = (2...200).contains(term.unicodeScalars.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
         pending = live ? 2 : 1
         spinner.startAnimation(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, self.generation == request else { return }
             for linked in live ? [false, true] : [false] {
+                let lookup = SearchRequest()
+                self.requests.append(lookup)
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
                     let output = live ? runDispatcher(executable: config.dispatchBin, arguments: args,
-                                                       environment: config.environment, home: config.home).output : ""
+                                                       environment: config.environment, home: config.home, search: lookup).output : ""
                     let hits: [OpenThread]
                     if linked {
                         hits = linkedThreads(dispatchOutput: output)
@@ -980,8 +989,11 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         if pending > 0, r.first == .header("No match") { r[0] = .header("Searching…") }
         let keep = navigated ? popupTarget(rows, at: selected) : nil
         let folder = navigated && popupChoice(rows, at: selected) == .addFolder
-        show(r, selected: folder ? r.lastIndex(of: .addFolder) :
-            popupSelection(r, current: keep ?? (search.stringValue.isEmpty ? current : nil)))
+        // Return must not silently pick a provisional match during a search.
+        let selection = folder ? r.lastIndex(of: .addFolder) :
+            popupSelection(r, current: keep ?? (search.stringValue.isEmpty ? current : nil))
+        let provisional = pending > 0 && (results?.first == nil || results?.first?.environment != nil)
+        show(r, selected: provisional && !navigated ? nil : selection)
         onResize()
     }
 
@@ -1072,7 +1084,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
     private var target: SendTarget = .newThread(root: defaultFolder())
-    private var picked: SendTarget?
+    private var picked: SendTarget? {
+        didSet {
+            if let hit = searchPick, picked != .thread(id: hit.id) {
+                searchPick = nil
+                threads = mergedThreads(local: localThreads, linked: linkedThreadCache)
+            }
+        }
+    }
     private var detectedRoot: String?
     // Where the last send went. It outlives the panel, in memory only.
     private var lastTarget: LastTarget?
@@ -2470,6 +2489,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let o = popupObserver { NotificationCenter.default.removeObserver(o) }
         popupObserver = nil
         panel?.removeChildWindow(pop.window)
+        pop.cancelSearch()
         pop.window.orderOut(nil)
         popup = nil
         if again { refocus() }
@@ -2495,11 +2515,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func pick(_ choice: SendTarget) {
+        picked = choice
         if case .thread(let id) = choice, let hit = popup?.results?.first(where: { $0.id == id }) {
             searchPick = hit
             retainSearchPick()
         }
-        picked = choice
         if let s = status, statusTone == .error {
             showFailureAction(nil)
             setStatus(targetHint(hasPicker: true, app: app ?? .command, target: choice))

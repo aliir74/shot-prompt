@@ -98,8 +98,12 @@ final class LayoutTests: XCTestCase {
         let rows: [PopupRow] = [.header("a"), item, item, .header("b"), item]
         XCTAssertEqual(popupHeight(rows), 262)
         XCTAssertEqual(popupHeight([]), 62)
-        XCTAssertEqual(popupHeight(Array(repeating: item, count: 20)), 502, "54 + 440 cap + 8: the list caps and scrolls")
+        XCTAssertEqual(popupHeight(Array(repeating: item, count: 20)), 514, "54 + 452 cap + 8: the list caps and scrolls")
         XCTAssertEqual(popupHeight([.addFolder]), 96)
+        let project = PopupRow.item(PopupItem(target: .newThread(root: "/"), title: "p", detail: "", toolTip: ""))
+        let initial = [.header("Threads")] + Array(repeating: item, count: maxThreads)
+            + [.header("Projects")] + Array(repeating: project, count: maxPopupProjects) + [.addFolder]
+        XCTAssertLessThanOrEqual(initial.map(PopupMetrics.height).reduce(0, +), PopupMetrics.maxListHeight)
         XCTAssertEqual(PopupMetrics.padding, 8)
         XCTAssertEqual(PopupMetrics.gap, 4)
     }
