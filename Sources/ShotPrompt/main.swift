@@ -1598,7 +1598,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                              width: f.width, height: f.height)
             content.addSubview(b)
         }
-        chipsHeight = layout.height + destRow
+        chipsHeight = layout.height
         // Rebuilt while a send is in flight (the prompt is locked): what is
         // being sent can't be removed, whatever path rebuilt the chips.
         if field?.isEditable == false { chipViews.forEach { $0.isEnabled = false } }
@@ -2215,7 +2215,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         gear.toolTip = "What each capture sends, and other settings"
         content.addSubview(gear)
 
-        let line = NSBox(frame: NSRect(x: 14, y: 46, width: width - 28, height: 1))
+        let line = NSBox(frame: NSRect(x: 14, y: PanelMetrics.footerHeight, width: width - 28, height: 1))
         line.boxType = .separator
         content.addSubview(line)
         divider = line
@@ -2553,8 +2553,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             bc.lineBreakMode = .byWordWrapping
             let h = max(ceil(bc.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 400)).height) + 4,
                         TargetChipMetrics.height)
-            b.frame = NSRect(x: x, y: PanelMetrics.composeBottom - 10, width: w, height: h)
-            row = h + 4
+            b.frame = NSRect(x: x, y: PanelMetrics.footerHeight, width: w, height: h)
+            row = h + 10
             hintWidth = available - 12 - s.frame.minX
             // The status has the row to itself now: the failure's whole text comes back.
             if let full = failureText, failButton != nil { setStatus(full, tone: statusTone) }
@@ -2585,7 +2585,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let delta = row - destRow
         destRow = row
         chipViews.forEach { $0.frame.origin.y += delta }
-        chipsHeight += delta
+        divider?.frame.origin.y = PanelMetrics.footerHeight + row
         fitPrompt()
     }
 
@@ -2682,12 +2682,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         lm.ensureLayout(for: tc)
         let fit = ShotPromptCore.fitPrompt(usedHeight: lm.usedRect(for: tc).height,
                                            lineHeight: lm.defaultLineHeight(for: font),
-                                           maxLines: maxPromptLines, chips: chipsHeight)
+                                           maxLines: maxPromptLines, chips: chipsHeight,
+                                           destinationRow: destRow)
         // A scroller only past the cap, so it does not flash on each new line.
         sv.hasVerticalScroller = fit.scrolls
         (sv.contentView as? TopClipView)?.pinTop = !fit.scrolls
         let x = PanelMetrics.inputX(mirroring: mirror != nil)
-        sv.frame = NSRect(x: x, y: PanelMetrics.composeBottom + chipsHeight,
+        sv.frame = NSRect(x: x, y: fit.promptY,
                           width: PanelMetrics.width - x - 12, height: fit.height)
         var height = fit.panelHeight
         if mirror != nil, let box = followUpBox {

@@ -24,7 +24,8 @@ public enum PanelMetrics {
     // Space above the prompt (the transparent title bar) and below it (the status row).
     public static let top: CGFloat = 16
     public static let bottom: CGFloat = 42
-    public static let composeBottom: CGFloat = 66
+    public static let footerHeight: CGFloat = 46
+    public static let composeBottom: CGFloat = footerHeight + 20
     public static let minHeight: CGFloat = composeBottom + top + 44
     public static let sendSize: CGFloat = 30
     public static let sendSpace: CGFloat = sendSize + 10
@@ -61,16 +62,18 @@ public struct PromptFit: Equatable {
     public let scrolls: Bool
     // The panel's height for that prompt.
     public let panelHeight: CGFloat
+    // The minimum panel height can leave extra room below a short prompt.
+    public var promptY: CGFloat { panelHeight - PanelMetrics.top - height }
 }
 
 // The prompt grows to fit the text, at least one line and at most maxLines;
 // past that it scrolls. `chips` is the height of the context chips under it.
 public func fitPrompt(usedHeight: CGFloat, lineHeight: CGFloat, maxLines: CGFloat,
-                      chips: CGFloat = 0) -> PromptFit {
+                      chips: CGFloat = 0, destinationRow: CGFloat = 0) -> PromptFit {
     let line = ceil(lineHeight), used = ceil(usedHeight), cap = line * maxLines
     let h = min(max(used, line), cap)
     let height = max(PanelMetrics.minHeight, PanelMetrics.composeBottom + chips + h + PanelMetrics.top)
-    return PromptFit(height: h, scrolls: used > cap, panelHeight: height)
+    return PromptFit(height: h, scrolls: used > cap, panelHeight: height + destinationRow)
 }
 
 // The panel grows downward from its top edge, but not below the visible screen.

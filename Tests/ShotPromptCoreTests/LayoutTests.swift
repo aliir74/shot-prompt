@@ -56,6 +56,18 @@ final class LayoutTests: XCTestCase {
                        PromptFit(height: 108, scrolls: true, panelHeight: 190))
     }
 
+    func testPromptStaysTopAlignedAsTheComposerGrows() {
+        for lines in 1...7 {
+            for chips: CGFloat in [0, 24, 46] {
+                let fit = fitPrompt(usedHeight: CGFloat(lines * 18), lineHeight: 18,
+                                    maxLines: 6, chips: chips, destinationRow: 42)
+                XCTAssertEqual(fit.panelHeight - fit.promptY - fit.height, 16)
+                XCTAssertGreaterThanOrEqual(fit.promptY, PanelMetrics.composeBottom + chips + 42)
+                XCTAssertGreaterThanOrEqual(fit.panelHeight, PanelMetrics.minHeight + 42)
+            }
+        }
+    }
+
     func testGrownFrame() {
         let f = CGRect(x: 100, y: 500, width: 420, height: 84)
         XCTAssertEqual(grownFrame(f, height: 120, visible: screen), CGRect(x: 100, y: 464, width: 420, height: 120))
