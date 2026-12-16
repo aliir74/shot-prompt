@@ -17,6 +17,7 @@ jobs:
     # Job-level, so a step's `if` can read it (a step's own env is set too late).
     env:
       HAS_DEVELOPER_ID: ${{ secrets.DEVELOPER_ID_P12 != '' }}
+      HAS_TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Tests and 100% line coverage of ShotPromptCore
@@ -49,9 +50,18 @@ jobs:
           DMG="dist/ShotPrompt-${GITHUB_REF_NAME#v}.dmg"
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          # The cask with this release's version and checksum, ready to copy to the tap.
-          SHA="$(shasum -a 256 "$DMG" | cut -d' ' -f1)"
-          sed -e "s/^  version \".*\"/  version \"${GITHUB_REF_NAME#v}\"/" \
-              -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" Casks/shotprompt.rb > dist/shotprompt.rb
-          grep -q "$SHA" dist/shotprompt.rb
+          # The cask with this release's version and checksum.
+          NO_PUSH=1 scripts/publish-cask.sh "${GITHUB_REF_NAME#v}" "$DMG"
           gh release upload "$GITHUB_REF_NAME" "$DMG" dist/shotprompt.rb --clobber
+      # HOMEBREW_TAP_DEPLOY_KEY: private half of a write deploy key on
+      # aliir74/homebrew-tap. Pre-release tags (v1.0.0-beta) skip the tap.
+      - name: Update the Homebrew tap
+        if: env.HAS_TAP_KEY == 'true' && !contains(github.ref_name, '-')
+        env:
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+        run: |
+          KEY="$RUNNER_TEMP/tap_key"
+          printf '%s\n' "$TAP_KEY" > "$KEY"
+          chmod 600 "$KEY"
+          export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          scripts/publish-cask.sh "${GITHUB_REF_NAME#v}" "dist/ShotPrompt-${GITHUB_REF_NAME#v}.dmg"
