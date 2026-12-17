@@ -117,6 +117,7 @@ struct ComposerView: View {
                     HStack(spacing: 10) {
                         ForEach(Array(composer.draft.images.enumerated()), id: \.offset) { i, data in
                             PhotoThumbnail(data: data)
+                                .id(data)
                                 .frame(width: 90, height: 116).clipShape(RoundedRectangle(cornerRadius: 12))
                                 .overlay(alignment: .topTrailing) {
                                     Button { composer.draft.images.remove(data, at: i) } label: {
@@ -315,7 +316,7 @@ private struct PhotoThumbnail: View {
     var body: some View {
         Color.secondary.opacity(0.08).overlay {
             if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFill() }
-        }.task(id: data) {
+        }.task {
             let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 480, height: 480))
             if !Task.isCancelled { thumbnail = preview }
         }
