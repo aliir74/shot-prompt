@@ -1,0 +1,203 @@
+import SwiftUI
+
+struct ConnectionSheet: View {
+    @ObservedObject var composer: Composer
+    @Environment(\.dismiss) var dismiss
+    @State private var address = ""
+    @State private var token = ""
+    @State private var checking = false
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("https://your-mac.ts.net:8444", text: $address)
+                        .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
+                        .autocorrectionDisabled().accessibilityLabel("Receiver URL")
+                    SecureField("Receiver token", text: $token)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                } header: {
+                    Text("Mac receiver")
+                } footer: {
+                    Text("Use the HTTPS address and token from ShotPrompt on your Mac. Keep Tailscale connected on both devices.")
+                }
+                if let problem { Text(problem).foregroundStyle(.red) }
+                Button {
+                    checking = true
+                    problem = nil
+                    Task {
+                        defer { checking = false }
+                        do {
+                            let client = try Receiver(address: address, token: token)
+                            _ = try await client.destinations()
+                            try client.save()
+                            composer.connect(client)
+                            dismiss()
+                        } catch { problem = error.localizedDescription }
+                    }
+                } label: {
+                    if checking { ProgressView("Checking connection…") }
+                    else { Text("Test and connect").bold() }
+                }
+                .disabled(address.isEmpty || token.isEmpty || checking)
+                if composer.receiver != nil {
+                    Button("Disconnect", role: .destructive) {
+                        do {
+                            try Receiver.forget()
+                            composer.connect(nil)
+                            dismiss()
+                        } catch { problem = error.localizedDescription }
+                    }
+                }
+                Link("Mac setup guide", destination: URL(string: "https://github.com/aliir74/shot-prompt/tree/main/ios")!)
+            }
+            .disabled(checking)
+            .navigationTitle("Connection")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Cancel") { dismiss() }.disabled(checking) }
+            .interactiveDismissDisabled(checking)
+            .onAppear {
+                address = composer.receiver?.url.absoluteString ?? ""
+                token = composer.receiver?.token ?? ""
+            }
+            .onChange(of: address) { _, new in
+                if let old = composer.receiver, old.url.absoluteString != new && token == old.token { token = "" }
+            }
+        }
+    }
+}
+
+struct TargetLabel: View {
+    let target: Destination
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: target.thread == nil ? "folder" : "bubble.left.and.bubble.right")
+                .frame(width: 24).foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(target.title).font(.body.weight(.medium)).lineLimit(2)
+                Text(target.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+        }
+        .contentShape(Rectangle())
+        .multilineTextAlignment(.leading)
+    }
+}
+
+struct TargetSheet: View {
+    @ObservedObject var composer: Composer
+    @Environment(\.dismiss) var dismiss
+    @State private var query = ""
+    @State private var results: [Destination] = []
+    @State private var fetching = false
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if fetching { ProgressView("Searching…") }
+                if let problem { Text(problem).foregroundStyle(.red) }
+                let rows = query.isEmpty ? composer.rows : results
+                if rows.isEmpty && !fetching && problem == nil {
+                    ContentUnavailableView.search(text: query)
+                }
+                let threads = rows.filter { $0.thread != nil }
+                section("Continue a thread", Array(threads.prefix(5)))
+                section("New thread in", rows.filter { $0.thread == nil })
+                section("More threads", Array(threads.dropFirst(5)))
+            }
+            .navigationTitle("Send to")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Cancel") { dismiss() } }
+            .searchable(text: $query, prompt: "Threads and projects")
+            .task(id: query) {
+                problem = nil
+                results = []
+                guard !query.isEmpty, let receiver = composer.receiver else { fetching = false; return }
+                fetching = true
+                defer { if !Task.isCancelled { fetching = false } }
+                do {
+                    try await Task.sleep(for: .milliseconds(300))
+                    let matches = try await receiver.destinations(query)
+                    if !Task.isCancelled { results = matches }
+                } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+            }
+        }
+    }
+
+    @ViewBuilder func section(_ title: String, _ targets: [Destination]) -> some View {
+        if !targets.isEmpty {
+            Section(title) {
+                ForEach(targets) { target in
+                    Button {
+                        composer.select(target)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            TargetLabel(target: target)
+                            if composer.draft.target?.id == target.id {
+                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+struct SavedSheet: View {
+    @ObservedObject var composer: Composer
+    @Environment(\.dismiss) var dismiss
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let problem { Text(problem).foregroundStyle(.red) }
+                if composer.files.isEmpty { ContentUnavailableView("No saved prompts", systemImage: "tray") }
+                ForEach(composer.files, id: \.self) { url in
+                    Button {
+                        do { try composer.load(url); dismiss() }
+                        catch { problem = error.localizedDescription }
+                    } label: {
+                        SavedRow(file: url)
+                    }
+                    .buttonStyle(.plain)
+                    .swipeActions {
+                        Button("Delete", role: .destructive) {
+                            do { try FileManager.default.removeItem(at: url); composer.loadFiles() }
+                            catch { problem = error.localizedDescription }
+                        }
+                    }
+                }
+            }
+            .onAppear { composer.loadFiles() }
+            .navigationTitle("Saved")
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+private struct SavedRow: View {
+    let file: URL
+    @State private var title = ""
+    @State private var detail = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).lineLimit(2)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+        }.task {
+            let summary = await Task.detached(priority: .utility) { [file] in
+                guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
+                let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
+                let detail = [draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
+                              file.modified.formatted(date: .abbreviated, time: .shortened)]
+                    .compactMap { $0 }.joined(separator: " · ")
+                return (title, detail)
+            }.value
+            if !Task.isCancelled { (title, detail) = summary }
+        }
+    }
+}

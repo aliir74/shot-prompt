@@ -18,11 +18,15 @@ public func sendablePrompt(_ text: String) -> String? {
 public func dispatch(executable: String, prompt: String, images: [URL], cwd: String,
                      environment: [String: String], home: URL, thread: String? = nil,
                      threadEnvironment: String? = nil, modelChoice: [String: String]? = nil) -> (ok: Bool, output: String) {
-    runDispatcher(executable: executable,
-                  arguments: modelArguments(modelChoice, thread: thread, executable: executable)
-                      + threadArguments(thread: thread, environment: threadEnvironment) + ["--cwd", cwd]
-                      + images.flatMap { ["--image", $0.path] } + [prompt],
-                  environment: environment, home: home)
+    var arguments = modelArguments(modelChoice, thread: thread, executable: executable)
+    arguments += threadArguments(thread: thread, environment: threadEnvironment)
+    arguments += ["--cwd", cwd]
+    for image in images { arguments += ["--image", image.path] }
+    if prompt.hasPrefix("-") && listsLinkedThreads(dispatchBin: executable) {
+        arguments.append("--")
+    }
+    arguments.append(prompt)
+    return runDispatcher(executable: executable, arguments: arguments, environment: environment, home: home)
 }
 
 // `--thread <id>`, with `--environment <env>` for a thread on another Mac.

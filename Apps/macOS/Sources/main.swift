@@ -4389,6 +4389,7 @@ let settingsWindow = SettingsWindow()
 var receiver: ReceiverServer?
 if let settings = receiverSettings(port: UserDefaults.standard.integer(forKey: receiverPortKey),
                                    token: UserDefaults.standard.string(forKey: receiverTokenKey)) {
+    let phone = makePhoneReceiver(config)
     let context = ReceiverContext(
         token: settings.token, defaultRoot: config.threadCwd,
         projects: { allProjects() },
@@ -4410,7 +4411,7 @@ if let settings = receiverSettings(port: UserDefaults.standard.integer(forKey: r
         }) { request in
             // Logged on arrival too, so a dispatch that hangs still leaves a trace.
             if request.path == "/shot" { NSLog("ShotPrompt receiver: %@ %@ arrived", request.method, request.path) }
-            return handle(request, context)
+            return handle(request, context, phone: phone)
         }
         receiver?.start { error in
             NSLog("ShotPrompt receiver on 127.0.0.1:%d: %@", Int(settings.port), error ?? "listening")

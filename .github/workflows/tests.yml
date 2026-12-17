@@ -11,7 +11,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
-      - name: Tests and 100% line coverage of ShotPromptCore
+      - name: Tests and 100% line coverage of ShotPromptCore and ShotPromptKit
         run: scripts/coverage.sh
-      - name: Release build of the app
+      - name: Release build of the Mac app
         run: swift build -c release --product ShotPrompt
+      - name: Build the iPhone app and Share Extension
+        run: |
+          xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme ShotPrompt \
+            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Test the iPhone composer and share inputs
+        shell: bash
+        run: |
+          swift scripts/check-share.swift
+          # Hosts can have runtimes for several Xcode versions. Use the selected SDK's iOS family.
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          simulator=$(xcrun simctl list devices available --json | jq -r --arg major "${sdk%%.*}" '
+            [.devices | to_entries[]
+             | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-\($major)-"))
+             | .value[] | select(.deviceTypeIdentifier | contains(".iPhone-"))]
+            | sort_by(.state != "Booted") | .[0].udid // empty')
+          if [[ -z "$simulator" ]]; then
+            echo "::error::No available iPhone simulator for the iOS $sdk SDK"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Running PhoneTests on $simulator with the iOS $sdk SDK"
+          xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme PhoneTests \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$simulator" \
+            -parallel-testing-enabled NO test

@@ -1,3 +1,4 @@
+import ShotPromptKit
 import Foundation
 
 // The phone receiver: an opt-in HTTP endpoint on 127.0.0.1 that an iPhone
@@ -19,7 +20,7 @@ public let receiverPeersKey = "receiverPeers"
 public let receiverOnlyKey = "receiverOnly"
 
 // Largest request body accepted. An iPhone 16 Pro Max screenshot is about 5 MB.
-public let maxReceiverBody = 25 * 1024 * 1024
+public let maxReceiverBody = PhoneShot.maxBytes
 // Largest header block accepted before the blank line.
 let maxHeaderBytes = 64 * 1024
 
@@ -308,13 +309,15 @@ func route(_ request: HTTPRequest, _ ctx: ReceiverContext) -> HTTPResponse {
     return HTTPResponse(status: 200, message: "Sending to \(live).", extra: ["url": live])
 }
 
-public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext) -> HTTPResponse {
+public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext, phone: PhoneReceiver? = nil) -> HTTPResponse {
+    let native = PhoneRoute(rawValue: request.path)
     let routes = ["/projects": "GET", "/shot": "POST", "/route": "GET"]
-    guard let method = routes[request.path] else { return HTTPResponse(status: 404, message: "not found") }
+    guard let method = native != nil && phone != nil ? "POST" : routes[request.path] else { return HTTPResponse(status: 404, message: "not found") }
     guard constantTimeEqual(request.headers["authorization"] ?? "", "Bearer \(ctx.token)") else {
         return HTTPResponse(status: 401, message: "wrong or missing token")
     }
     guard request.method == method else { return HTTPResponse(status: 405, message: "use \(method)") }
+    if let native, let phone { return phone.handle(native, request.body, ctx) }
     if request.path == "/route" { return route(request, ctx) }
     let entries = pickerEntries(projects: ctx.projects(), defaultRoot: ctx.defaultRoot)
     if request.path == "/projects" {

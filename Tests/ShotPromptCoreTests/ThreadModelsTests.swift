@@ -1,3 +1,4 @@
+import ShotPromptKit
 import XCTest
 @testable import ShotPromptCore
 
