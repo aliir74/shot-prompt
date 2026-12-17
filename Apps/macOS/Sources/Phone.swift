@@ -12,7 +12,7 @@ func makePhoneReceiver(_ config: Config) -> PhoneReceiver? {
     }
     let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ShotPrompt/Receipts")
-    return PhoneReceiver(directory: storage, machine: ProcessInfo.processInfo.hostName, threads: { query in
+    return PhoneReceiver(directory: storage, threads: { query in
         let search = query.unicodeScalars.count >= 2
         let args = search ? ["--search-threads=" + query] : []
         let linked = linkedThreads(dispatchOutput: lookup(listThreadsArguments + args))

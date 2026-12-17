@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import ShotPromptKit
 
@@ -18,11 +19,19 @@ public final class PhoneReceiver {
         let receipt: PhoneReceipt
     }
 
-    public init(directory: URL, machine: String, threads: @escaping (String) -> [OpenThread],
+    // ProcessInfo.hostName can wait on DNS before the receiver starts listening.
+    // Keep the lowercase spelling used by existing signed destinations.
+    static func localMachine(read: (UnsafeMutablePointer<CChar>, Int) -> Int32 = gethostname) -> String {
+        var name = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
+        guard read(&name, name.count - 1) == 0, name[0] != 0 else { return UUID().uuidString }
+        return String(cString: name).lowercased()
+    }
+
+    public init(directory: URL, machine: String? = nil, threads: @escaping (String) -> [OpenThread],
                 models: @escaping (String) -> String,
                 send: @escaping (PhoneShot, [URL], String) -> (ok: Bool, output: String)) {
         self.directory = directory
-        self.machine = machine
+        self.machine = machine ?? Self.localMachine()
         self.threads = threads
         self.models = models
         self.send = send

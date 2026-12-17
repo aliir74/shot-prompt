@@ -9,7 +9,7 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 mkdir -p "$APP/Contents/MacOS"
 swift build -c release --product ShotPrompt
 cp "$(swift build -c release --show-bin-path)/ShotPrompt" "$APP/Contents/MacOS/ShotPrompt"
-cp Apps/macOS/Info.plist "$APP/Contents/Info.plist"
+scripts/write-mac-info.sh "$APP/Contents/Info.plist" "${1:-}"
 mkdir -p "$APP/Contents/Resources"
 cp Apps/macOS/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Ad-hoc signing pins TCC grants to the cdhash, which changes on every build,

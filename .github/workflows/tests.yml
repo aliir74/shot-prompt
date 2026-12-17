@@ -14,7 +14,11 @@ jobs:
       - name: Tests and 100% line coverage of ShotPromptCore and ShotPromptKit
         run: scripts/coverage.sh
       - name: Release build of the Mac app
-        run: swift build -c release --product ShotPrompt
+        run: |
+          swift build -c release --product ShotPrompt
+          scripts/write-mac-info.sh "$RUNNER_TEMP/Info.plist"
+          scripts/write-mac-info.sh "$RUNNER_TEMP/Info.plist" 1.2.3
+          test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/Info.plist")" = 1.2.3
       - name: Build the iPhone app and Share Extension
         run: |
           xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme ShotPrompt \
