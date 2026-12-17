@@ -2,3 +2,7 @@
 .swiftpm/
 __pycache__/
 dist/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+Apps/iOS/Local.xcconfig

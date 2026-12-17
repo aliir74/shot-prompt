@@ -1,5 +1,33 @@
 # ShotPrompt on iPhone
 
+## Native app and Share Extension
+
+Use iOS 18 or later, a Mac running this version of ShotPrompt with a compatible `t3-dispatch`, and Tailscale on both devices. The [Mac setup](#mac-turn-on-the-receiver) below also applies to the app. If you already use the Shortcut, keep the same URL and token.
+
+1. Open [ShotPrompt.xcodeproj](../Apps/iOS/ShotPrompt.xcodeproj) in Xcode. Select the ShotPrompt scheme. The simulator needs no developer account.
+2. For an iPhone, use an Apple development team that supports App Groups and Keychain Sharing. Create an untracked `Apps/iOS/Local.xcconfig` with the two settings below. Xcode derives the extension ID, App Group and shared Keychain group from the same bundle ID.
+3. Select the phone and run. In **Set up connection**, enter the Mac’s HTTPS address including its port and the receiver token. Tap **Test and connect**. The app stores the connection in the device Keychain shared with its extension.
+4. In Photos, the screenshot preview, Safari or Files, choose **Share → ShotPrompt**. Under **More** you can add it to Favorites. You can also start in ShotPrompt with a typed or dictated prompt.
+
+```xcconfig
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+SHOT_BUNDLE = com.example.shotprompt
+```
+
+The composer accepts up to four images, web URLs, UTF-8 text and selectable PDF text. It downsamples photos to at most 3000 pixels on the long side and sends JPEGs without location metadata. Tap the text icon on an image to extract text on the device. Shared web links omit credentials, query and fragment. Shared plain text is sent as supplied. Review each item before sending. The prompt plus context is limited to 64 KB and the encoded request to 25 MB.
+
+Tap the destination to search threads or projects. New threads use project defaults unless you choose a model and effort. Existing threads keep their settings. The last destination is suggested for 15 minutes when available. The app connects to one receiver. It can reach threads on Macs linked through T3. New threads start on the configured Mac.
+
+**Save for later** keeps a protected local draft in **Saved**. Sending saves a copy first and removes it on confirmation. If the connection drops, open the draft and use **Check or retry** with the same Mac. Its receipt prevents repeat dispatch for that request ID. If the Mac quit during dispatch, check T3 before starting a fresh prompt. Open a confirmed conversation from the app with **Open in T3**. The extension returns to the source app with **Done**.
+
+For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. The app opens for review. It does not send automatically.
+
+### Receiver API
+
+All native endpoints use authenticated JSON POSTs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store the outcome and optional T3 link. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
+
+## Original Shortcut
+
 Take a screenshot on the iPhone, type a prompt, and a new T3 Code thread opens on your Mac with the screenshot and the prompt. The Mac app's receiver takes the request; the phone reaches it over Tailscale.
 
 ```

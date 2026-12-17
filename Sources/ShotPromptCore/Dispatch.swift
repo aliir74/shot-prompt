@@ -21,7 +21,8 @@ public func dispatch(executable: String, prompt: String, images: [URL], cwd: Str
     runDispatcher(executable: executable,
                   arguments: modelArguments(modelChoice, thread: thread, executable: executable)
                       + threadArguments(thread: thread, environment: threadEnvironment) + ["--cwd", cwd]
-                      + images.flatMap { ["--image", $0.path] } + [prompt],
+                      + images.flatMap { ["--image", $0.path] }
+                      + (prompt.hasPrefix("-") && listsLinkedThreads(dispatchBin: executable) ? ["--"] : []) + [prompt],
                   environment: environment, home: home)
 }
 

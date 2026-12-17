@@ -11,7 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
-      - name: Tests and 100% line coverage of ShotPromptCore
+      - name: Tests and 100% line coverage of ShotPromptCore and ShotPromptKit
         run: scripts/coverage.sh
-      - name: Release build of the app
+      - name: Release build of the Mac app
         run: swift build -c release --product ShotPrompt
+      - name: Build the iPhone app and Share Extension
+        run: |
+          xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme ShotPrompt \
+            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

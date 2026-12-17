@@ -1,3 +1,4 @@
+import ShotPromptKit
 import AppKit
 import ShotPromptCore
 

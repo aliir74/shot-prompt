@@ -19,10 +19,10 @@ rm -rf "$DIST"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swift build -c release --product ShotPrompt --arch arm64 --arch x86_64
 cp "$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/ShotPrompt" "$APP/Contents/MacOS/ShotPrompt"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Apps/macOS/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 sed -e "s|<key>CFBundleShortVersionString</key><string>[^<]*</string>|<key>CFBundleShortVersionString</key><string>$VERSION</string>|" \
     -e "s|<key>CFBundleVersion</key><string>[^<]*</string>|<key>CFBundleVersion</key><string>$VERSION</string>|" \
-    Info.plist > "$APP/Contents/Info.plist"
+    Apps/macOS/Info.plist > "$APP/Contents/Info.plist"
 lipo -archs "$APP/Contents/MacOS/ShotPrompt"
 
 if [ -n "${DEVELOPER_ID:-}" ]; then

@@ -49,6 +49,13 @@ final class DispatchTests: XCTestCase {
             """)
     }
 
+    func testPromptCannotBecomeAFlag() throws {
+        let bin = try script("for a in \"$@\"; do echo \"$a\"; done")
+        let result = dispatch(executable: bin, prompt: "--list-threads", images: [], cwd: "/",
+                              environment: [:], home: home)
+        XCTAssertEqual(result.output, "--cwd\n/\n--\n--list-threads")
+    }
+
     func testThreadGoesFirst() throws {
         let bin = try script("for a in \"$@\"; do echo \"$a\"; done\n")
         let r = dispatch(executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],

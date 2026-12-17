@@ -1,7 +1,8 @@
 // Draws the app icon (a viewfinder on an indigo squircle) into an .iconset.
-// Run: swift scripts/make-icon.swift Resources/AppIcon.iconset && iconutil -c icns Resources/AppIcon.iconset
+// Run: swift scripts/make-icon.swift Apps/macOS/Resources/AppIcon.iconset && iconutil -c icns Apps/macOS/Resources/AppIcon.iconset
 import AppKit
 
+let ios = CommandLine.arguments.contains("--ios")
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
@@ -13,9 +14,9 @@ func draw(_ px: Int) -> Data {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let s = CGFloat(px)
     // Apple's icon grid: the shape fills about 80% of the canvas.
-    let inset = s * 0.1
+    let inset = ios ? 0 : s * 0.1
     let box = NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
-    let shape = NSBezierPath(roundedRect: box, xRadius: box.width * 0.225, yRadius: box.width * 0.225)
+    let shape = NSBezierPath(roundedRect: box, xRadius: inset * 1.8, yRadius: inset * 1.8)
     NSGradient(colors: [NSColor(red: 0.42, green: 0.40, blue: 0.95, alpha: 1),
                         NSColor(red: 0.27, green: 0.25, blue: 0.75, alpha: 1)])!.draw(in: shape, angle: -90)
     let config = NSImage.SymbolConfiguration(pointSize: box.width * 0.5, weight: .medium)
@@ -27,7 +28,13 @@ func draw(_ px: Int) -> Data {
         sym.draw(in: r)
     }
     NSGraphicsContext.restoreGraphicsState()
+    if ios { rep.hasAlpha = false }
     return rep.representation(using: .png, properties: [:])!
+}
+
+if ios {
+    try draw(1024).write(to: out.appendingPathComponent("AppIcon.png"))
+    exit(0)
 }
 
 for base in [16, 32, 128, 256, 512] {

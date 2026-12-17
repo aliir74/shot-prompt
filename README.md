@@ -98,7 +98,19 @@ Window title, address, element and project need Accessibility (System Settings >
 
 ## iPhone
 
-The app can also take screenshots from your iPhone: an iOS Shortcuts automation sends each screenshot with a prompt over Tailscale to an opt-in receiver in the app, which opens the thread the same way. Setup: [ios/README.md](ios/README.md).
+The [iPhone companion and Share Extension](ios/README.md) send screenshots, web links and text to the Mac over Tailscale. Pick a project for a new T3 thread or search for a conversation to continue. The existing Shortcuts still work.
+
+### Repository layout
+
+| Directory | Contents |
+| --- | --- |
+| `Apps/macOS` | Menu bar app, resources and launch agent |
+| `Apps/iOS` | Xcode project, iPhone app, Share Extension and App Intent |
+| `Shared/ShotPromptKit` | Swift request types, receipts and model selection shared by both apps |
+| `Sources/ShotPromptCore` | Mac capture, routing, thread search and HTTP receiver |
+| `ios` | Phone setup guide and signed legacy Shortcuts |
+
+Run `swift build` and `scripts/coverage.sh` from the root. Open `Apps/iOS/ShotPrompt.xcodeproj` in Xcode to build the phone targets.
 
 ## Paste into T3
 
@@ -164,7 +176,7 @@ The code is a Swift package with two targets:
 
 - `Sources/ShotPromptCore`: everything that decides something. Capture detection (the screen-capture tag, the folders, the native capture's on-screen rect) and the wait for the file to be fully written, the T3 project list from SQLite (ordering, archived/deleted and missing-folder filtering), the picker list (default project first, parent folder on duplicate titles, T3 projects merged with your other folders), the Send to targets (which ones take a project or a thread) and their terminal scripts, the open threads and their time-ago label, the search popup's rows, word search, selection and keys, the add-folder row, the remembered target and its expiry, the target chip and its layout, the send confirmation, what Esc, Cmd/Ctrl, Tab, Enter and app switches do, panel and prompt sizing, the scroll fade, running the dispatch command, for the paste into T3: which app a capture was taken in, finding T3's composer in its accessibility tree, and the capture as PNG; and the reply mirror: the thread id from the dispatch output, the reply snapshot read from SQLite, the status line, the markdown blocks and inline spans, the reply layout and the scroll follow. `scripts/coverage.sh` requires every line here to be covered.
 Core also holds the capture context: the settings and their defaults, URL and title cleaning, the `<capture-context>` block, the chips and their layout, the project match, the capture's place from the drag, the element description, the window pick and the red outline, and the `Images:` line. Core also holds the iPhone receiver: HTTP and multipart parsing, the `/projects` and `/shot` routes, the `@project` prefix, and the loopback listener (tested over real sockets).
-- `Sources/ShotPrompt/main.swift`: the AppKit shell, excluded from the threshold. It holds the panel and view subclasses, the window setup and teardown in `Controller`, the key monitor, timers, notification observers, the Accessibility calls (Cmd+V for the paste into T3, and reading the captured window), the chips, the target chip and the search popup window, the reply view, its poller and the copy buttons, the settings menu, and the run loop. Each of these needs a window server and real AppKit events, so it calls into Core for every decision and only applies the result to windows and views.
+- `Apps/macOS/Sources/main.swift`: the AppKit shell, excluded from the threshold. It holds the panel and view subclasses, the window setup and teardown in `Controller`, the key monitor, timers, notification observers, the Accessibility calls (Cmd+V for the paste into T3, and reading the captured window), the chips, the target chip and the search popup window, the reply view, its poller and the copy buttons, the settings menu, and the run loop. Each of these needs a window server and real AppKit events, so it calls into Core for every decision and only applies the result to windows and views.
 
 CI (`.github/workflows/tests.yml`) runs `scripts/coverage.sh` and a release build of the app on every pull request.
 
