@@ -37,6 +37,16 @@ final class PhoneReceiverTests: XCTestCase {
         try decoder.decode([Destination].self, from: post(.destinations, query).body)
     }
 
+    func testSharedLinkKeepsPageIDsOnly() {
+        XCTAssertEqual(sharedWebLink(URL(string: "https://me:pw@www.youtube.com/watch?v=ABC&t=90&token=hidden#abc")!),
+                       "https://www.youtube.com/watch?v=ABC&t=90")
+        XCTAssertEqual(sharedWebLink(URL(string: "https://news.ycombinator.com/item?id=42&utm_campaign=abc")!),
+                       "https://news.ycombinator.com/item?id=42")
+        XCTAssertEqual(sharedWebLink(URL(string: "https://example.org/?secret=123")!), "https://example.org/")
+        XCTAssertEqual(sharedWebLink(URL(string: "https://example.org/news")!), "https://example.org/news")
+        XCTAssertNil(sharedWebLink(URL(fileURLWithPath: "/path")))
+    }
+
     func testLookupAndValidation() throws {
         XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/v1/destinations"), ctx, phone: receiver).status, 401)
         XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/v1/destinations"), ctx).status, 404)
@@ -100,6 +110,41 @@ final class PhoneReceiverTests: XCTestCase {
         let shot = PhoneShot(id: UUID(), target: row, prompt: "Hello", images: [], model: nil)
         XCTAssertEqual(post(.send, shot).status, 202)
         wait(for: [finished], timeout: 2)
+    }
+
+    func testInterruptedSendAndChangedPayload() throws {
+        let gate = DispatchSemaphore(value: 0)
+        let queued = expectation(description: "dispatched")
+        let live = receiver!
+        let row = try targets()[0]
+        let shot = PhoneShot(id: UUID(), target: row, prompt: "First", images: [], model: nil)
+        receiver = PhoneReceiver(directory: directory, machine: "Mac", threads: { _ in [] }, models: { _ in "" },
+                                 send: { _, _, _ in
+            queued.fulfill()
+            _ = gate.wait(timeout: .now() + 3)
+            return (true, "")
+        })
+        XCTAssertEqual(post(.send, shot).status, 202)
+        wait(for: [queued], timeout: 2)
+        XCTAssertEqual(post(.send, shot).status, 202)
+        let running = receiver!
+        receiver = live
+        let interrupted = try decoder.decode(PhoneReceipt.self, from: post(.status, shot.id).body)
+        XCTAssertEqual(interrupted.state, .failed)
+        gate.signal()
+        receiver = running
+        spin { self.post(.status, shot.id).status == 200 }
+        receiver = PhoneReceiver(directory: directory, machine: "Renamed Mac", threads: { _ in [] }, models: { _ in "" },
+                                 send: { _, _, _ in XCTFail("Second dispatch"); return (false, "") })
+        XCTAssertEqual(try decoder.decode(PhoneReceipt.self, from: post(.send, shot).body).state, .sent)
+        let changed = PhoneShot(id: shot.id, target: row, prompt: "Edited", images: [], model: nil)
+        XCTAssertEqual(post(.send, changed).status, 400)
+        let bad = PhoneShot(id: UUID(), target: try targets()[0], prompt: "Test", images: [image], model: nil)
+        ctx = ReceiverContext(token: "secret", defaultRoot: "/work", projects: { [] },
+                              saveImage: { _, _ in throw CocoaError(.fileWriteUnknown) }, dispatch: { _, _, _ in (false, "") })
+        XCTAssertEqual(post(.send, bad).status, 202)
+        spin { self.post(.status, bad.id).status == 200 }
+        XCTAssertEqual(try decoder.decode(PhoneReceipt.self, from: post(.status, bad.id).body).state, .failed)
     }
 
     func testWriteFailures() throws {

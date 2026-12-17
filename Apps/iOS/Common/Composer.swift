@@ -109,6 +109,15 @@ final class Composer: ObservableObject {
         }
     }
 
+    private func unlockForEditing() throws {
+        var copy = draft
+        copy.id = UUID()
+        copy.submittedTo = nil
+        try copy.save()
+        try draft.remove()
+        draft = copy
+    }
+
     func send() async {
         guard let receiver, let target = draft.target, canSend else { return }
         error = nil
@@ -139,10 +148,7 @@ final class Composer: ObservableObject {
                 notice = "The Mac has your request. Check again here or in Saved."
             case .failed:
                 self.error = result.message
-                try draft.remove()
-                draft.id = UUID()
-                draft.submittedTo = nil
-                try draft.save()
+                try unlockForEditing()
             case .sent:
                 Draft.defaults.set(["id": target.id, "date": Date()], forKey: "recent")
                 receipt = result
@@ -150,9 +156,10 @@ final class Composer: ObservableObject {
             }
         } catch {
             if let rejection = error as? Rejection {
-                draft.submittedTo = nil
-                try? draft.save()
-                self.error = rejection.message
+                do {
+                    try unlockForEditing()
+                    self.error = rejection.message
+                } catch { self.error = error.localizedDescription }
             } else {
                 self.error = error.localizedDescription + " Saved on this iPhone. Retry uses the same request."
             }

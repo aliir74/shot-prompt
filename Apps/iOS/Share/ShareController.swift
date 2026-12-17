@@ -41,13 +41,8 @@ final class ShareController: UIViewController {
                   !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             let data = try await payload(item, .url)
             guard let link = URL(dataRepresentation: data, relativeTo: nil),
-                  var parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
-                  ["https", "http"].contains(parts.scheme) else { throw Problem("Only web links can be shared.") }
-            parts.user = nil
-            parts.password = nil
-            parts.query = nil
-            parts.fragment = nil
-            try add(parts.string ?? "")
+                  let text = sharedWebLink(link) else { throw Problem("Only web links can be shared.") }
+            try add(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
             let data = try await payload(item, .plainText)
             guard let text = String(data: data, encoding: .utf8) else { throw Problem("Share UTF-8 text or an image.") }

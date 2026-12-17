@@ -14,7 +14,7 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 SHOT_BUNDLE = com.example.shotprompt
 ```
 
-The composer accepts up to four images, web URLs, UTF-8 text and selectable PDF text. It downsamples photos to at most 3000 pixels on the long side and sends JPEGs without location metadata. Tap the text icon on an image to extract text on the device. Shared web links omit credentials, query and fragment. Shared plain text is sent as supplied. Review each item before sending. The prompt plus context is limited to 64 KB and the encoded request to 25 MB.
+The composer accepts up to four images, web URLs, UTF-8 text and selectable PDF text. It downsamples photos to at most 3000 pixels on the long side and sends JPEGs without location metadata. Tap the text icon on an image to extract text on the device. Shared web links keep page IDs (`id` and `page`) and YouTube video, playlist and time parameters. They omit credentials, other query parameters and fragments. Shared plain text is sent as supplied. Review each item before sending. The prompt plus context is limited to 64 KB and the encoded request to 25 MB.
 
 Tap the destination to search threads or projects. New threads use project defaults unless you choose a model and effort. Existing threads keep their settings. The last destination is suggested for 15 minutes when available. The app connects to one receiver. It can reach threads on Macs linked through T3. New threads start on the configured Mac.
 
@@ -24,7 +24,7 @@ For automatic capture, make a Shortcut with **Take Screenshot → Compose in Sho
 
 ### Receiver API
 
-All native endpoints use authenticated JSON POSTs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store the outcome and optional T3 link. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
+All native endpoints use authenticated JSON POSTs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary images after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
 
 ## Original Shortcut
 

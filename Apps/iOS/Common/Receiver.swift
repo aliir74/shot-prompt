@@ -89,7 +89,10 @@ struct Receiver: Codable, Equatable {
         let (body, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Problem("The receiver did not answer.") }
         guard (200...299).contains(http.statusCode) else {
-            if http.statusCode == 400 && route == .send { throw Rejection(message: "Select the destination again and check your attachments.") }
+            if http.statusCode == 400 && route == .send {
+                throw Rejection(message: (try? JSONDecoder().decode(Failure.self, from: body))?.message
+                                ?? "Select the destination again and check your attachments.")
+            }
             if http.statusCode == 401 { throw Problem("The Mac rejected the token. Check Connection.") }
             if http.statusCode == 404 && route != .status {
                 throw Problem("Update ShotPrompt on the Mac and check that it uses t3-dispatch.")
