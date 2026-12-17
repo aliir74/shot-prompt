@@ -29,22 +29,22 @@ final class ShareController: UIViewController {
 
     private func read(_ item: NSItemProvider) async throws {
         if item.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-            let image = try await payload(item, .image)
+            let image = try await SharePayload.load(item, .image)
             try composer.draft.addImage(image)
         } else if item.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
-            let data = try await payload(item, .pdf)
+            let data = try await SharePayload.load(item, .pdf)
             guard let pdf = PDFDocument(data: data), let text = pdf.string, !text.isEmpty else {
                 throw Problem("No selectable text in this PDF. Share a screenshot instead.")
             }
             try add(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.url.identifier),
                   !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            let data = try await payload(item, .url)
+            let data = try await SharePayload.load(item, .url)
             guard let link = URL(dataRepresentation: data, relativeTo: nil),
                   let text = sharedWebLink(link) else { throw Problem("Only web links can be shared.") }
             try add(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-            let data = try await payload(item, .plainText)
+            let data = try await SharePayload.load(item, .plainText)
             guard let text = String(data: data, encoding: .utf8) else { throw Problem("Share UTF-8 text or an image.") }
             try add(text)
         } else {
@@ -57,17 +57,5 @@ final class ShareController: UIViewController {
             throw Problem("Shared text was empty or too long. Select a shorter excerpt.")
         }
         composer.draft.context.append(text)
-    }
-
-    private func payload(_ item: NSItemProvider, _ type: UTType) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            item.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
-                if let data, data.count <= PhoneShot.maxBytes {
-                    continuation.resume(returning: data)
-                } else {
-                    continuation.resume(throwing: error ?? Problem("Could not load this attachment. Use a file under 25 MB."))
-                }
-            }
-        }
     }
 }

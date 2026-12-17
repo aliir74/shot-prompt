@@ -189,11 +189,15 @@ private struct SavedRow: View {
             Text(title).lineLimit(2)
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }.task {
-            if let draft = try? Draft.read(file) {
-                title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
-                detail = [draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
-                          file.modified.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · ")
-            } else { title = "Unreadable draft" }
+            let summary = await Task.detached(priority: .utility) { [file] in
+                guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
+                let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
+                let detail = [draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
+                              file.modified.formatted(date: .abbreviated, time: .shortened)]
+                    .compactMap { $0 }.joined(separator: " · ")
+                return (title, detail)
+            }.value
+            if !Task.isCancelled { (title, detail) = summary }
         }
     }
 }

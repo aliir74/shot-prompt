@@ -24,8 +24,6 @@
 	<string>Connect to your ShotPrompt receiver on your Mac.</string>
 	<key>ShotGroup</key>
 	<string>group.$(SHOT_BUNDLE)</string>
-	<key>ShotKeychain</key>
-	<string>$(AppIdentifierPrefix)$(SHOT_BUNDLE)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

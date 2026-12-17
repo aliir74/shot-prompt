@@ -19,3 +19,12 @@ jobs:
         run: |
           xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme ShotPrompt \
             -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Test the iPhone composer and share inputs
+        run: |
+          swift scripts/check-share.swift
+          project=Apps/iOS/ShotPrompt.xcodeproj
+          simulator=$(xcodebuild -project "$project" -scheme PhoneTests -showdestinations |
+            sed -nE '/platform:iOS Simulator.*name:iPhone/s/.* id:([^,]+),.*/\1/p' | sed -n '1p')
+          test -n "$simulator"
+          xcodebuild -project "$project" -scheme PhoneTests -destination "platform=iOS Simulator,id=$simulator" \
+            -parallel-testing-enabled NO test

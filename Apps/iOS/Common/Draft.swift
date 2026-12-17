@@ -9,6 +9,7 @@ struct Draft: Codable, Identifiable {
     var context: [String] = []
     var target: Destination?
     var model: [String: String]?
+    var selectedOn: URL?
     var submittedTo: URL?
     var isEmpty: Bool { prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && context.isEmpty }
 
@@ -84,5 +85,14 @@ struct Draft: Codable, Identifiable {
 extension URL {
     var modified: Date {
         (try? resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+    }
+}
+
+
+// SwiftUI may still deliver actions for views from a previous render.
+extension Array where Element: Equatable {
+    mutating func remove(_ value: Element, at index: Int) {
+        guard indices.contains(index), self[index] == value else { return }
+        remove(at: index)
     }
 }

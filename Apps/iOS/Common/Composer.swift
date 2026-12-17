@@ -16,6 +16,8 @@ final class Composer: ObservableObject {
     @Published var importing = false
     @Published var files: [URL] = []
 
+    @Published private(set) var modelRevision = UUID()
+
     var canSend: Bool {
         receiver != nil && draft.target != nil && !busy && !importing
         && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -50,25 +52,28 @@ final class Composer: ObservableObject {
 
     func select(_ target: Destination?) {
         guard target?.id != draft.target?.id else { return }
+        modelRevision = UUID()
         draft.target = target
+        draft.selectedOn = receiver?.url
         draft.model = nil
         models = nil
         modelError = nil
     }
 
     func loadModels() async {
+        let request = modelRevision
         guard let receiver, let target = draft.target, target.thread == nil else { return }
         modelError = nil
         do {
             var catalog: ThreadModels = try await receiver.call(.models, target.id)
-            guard draft.target?.id == target.id else { return }
+            guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
             catalog.restore(draft.model)
             models = catalog
             if draft.submittedTo == nil {
                 draft.model = catalog.selection.isEmpty ? nil : catalog.selection
             }
         } catch {
-            if !Task.isCancelled { modelError = error.localizedDescription }
+            if !Task.isCancelled, request == modelRevision { modelError = error.localizedDescription }
         }
     }
 
@@ -82,7 +87,9 @@ final class Composer: ObservableObject {
         if receipt == nil && !draft.isEmpty && draft.id != saved.id { try draft.save() }
         models = nil
         modelError = nil
+        modelRevision = UUID()
         draft = saved
+        if draft.submittedTo == nil && draft.selectedOn != receiver?.url { select(nil) }
         if draft.target == nil { select(rows.first { $0.thread == nil }) }
         receipt = nil
         notice = nil
@@ -90,10 +97,12 @@ final class Composer: ObservableObject {
     }
 
     func reset() {
-        let target = draft.target
+        let sameMac = receiver != nil && (draft.submittedTo ?? draft.selectedOn) == receiver?.url
+        let target = sameMac ? draft.target : rows.first { $0.thread == nil }
         draft = Draft()
-        draft.target = target
-        models?.chooseModel(nil)
+        models = nil
+        modelError = nil
+        select(target)
         receipt = nil
         notice = nil
         error = nil
@@ -109,13 +118,17 @@ final class Composer: ObservableObject {
         }
     }
 
-    private func unlockForEditing() throws {
-        var copy = draft
-        copy.id = UUID()
-        copy.submittedTo = nil
-        try copy.save()
-        try draft.remove()
-        draft = copy
+    private func unlockForEditing(_ message: String) {
+        let old = draft
+        draft.id = UUID()
+        draft.submittedTo = nil
+        error = message
+        do {
+            try draft.save()
+            try old.remove()
+        } catch {
+            self.error = message + " Could not update Saved. " + error.localizedDescription
+        }
     }
 
     func send() async {
@@ -147,8 +160,7 @@ final class Composer: ObservableObject {
             case .pending:
                 notice = "The Mac has your request. Check again here or in Saved."
             case .failed:
-                self.error = result.message
-                try unlockForEditing()
+                unlockForEditing(result.message)
             case .sent:
                 Draft.defaults.set(["id": target.id, "date": Date()], forKey: "recent")
                 receipt = result
@@ -156,10 +168,7 @@ final class Composer: ObservableObject {
             }
         } catch {
             if let rejection = error as? Rejection {
-                do {
-                    try unlockForEditing()
-                    self.error = rejection.message
-                } catch { self.error = error.localizedDescription }
+                unlockForEditing(rejection.message)
             } else {
                 self.error = error.localizedDescription + " Saved on this iPhone. Retry uses the same request."
             }

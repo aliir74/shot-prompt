@@ -43,11 +43,12 @@ struct Receiver: Codable, Equatable {
 
     // The app and extension share a single Keychain item. Do not keep a
     // second copy in the app group, clipboard, draft files or diagnostics.
+    // Both targets use the same first keychain-access-groups entitlement.
+    // Let Security resolve its signed prefix, which Info.plist cannot supply.
     private static var item: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrAccount as String: "receiver",
-         kSecAttrService as String: "ShotPrompt",
-         kSecAttrAccessGroup as String: Bundle.main.object(forInfoDictionaryKey: "ShotKeychain") as! String]
+         kSecAttrService as String: "ShotPrompt"]
     }
 
     static func load() -> Receiver? {

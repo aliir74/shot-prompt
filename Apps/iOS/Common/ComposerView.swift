@@ -76,7 +76,7 @@ struct ComposerView: View {
                 }
             }
             .task { await composer.refresh() }
-            .task(id: composer.draft.target?.id) { await composer.loadModels() }
+            .task(id: composer.modelRevision) { await composer.loadModels() }
         }
     }
 
@@ -115,35 +115,32 @@ struct ComposerView: View {
             if !composer.draft.images.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
-                        ForEach(composer.draft.images.indices, id: \.self) { i in
-                            let data = composer.draft.images[i]
-                            if let image = UIImage(data: data) {
-                                Image(uiImage: image).resizable().scaledToFill()
-                                    .frame(width: 90, height: 116).clipShape(RoundedRectangle(cornerRadius: 12))
-                                    .overlay(alignment: .topTrailing) {
-                                        Button { composer.draft.images.remove(at: i) } label: {
-                                            Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                                .foregroundStyle(.white, .black.opacity(0.65)).padding(6)
-                                        }.accessibilityLabel("Remove image \(i+1)")
-                                    }
-                                    .overlay(alignment: .bottomTrailing) {
-                                        Button { extract(data) } label: {
-                                            Image(systemName: "text.viewfinder").padding(6)
-                                                .background(.regularMaterial, in: Circle()).padding(5)
-                                        }.accessibilityLabel("Extract text from image \(i+1)")
-                                    }
-                            }
+                        ForEach(Array(composer.draft.images.enumerated()), id: \.offset) { i, data in
+                            PhotoThumbnail(data: data)
+                                .frame(width: 90, height: 116).clipShape(RoundedRectangle(cornerRadius: 12))
+                                .overlay(alignment: .topTrailing) {
+                                    Button { composer.draft.images.remove(data, at: i) } label: {
+                                        Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, .black.opacity(0.65)).padding(6)
+                                    }.accessibilityLabel("Remove image \(i+1)")
+                                }
+                                .overlay(alignment: .bottomTrailing) {
+                                    Button { extract(data) } label: {
+                                        Image(systemName: "text.viewfinder").padding(6)
+                                            .background(.regularMaterial, in: Circle()).padding(5)
+                                    }.accessibilityLabel("Extract text from image \(i+1)")
+                                }
                         }
                     }
                 }
             }
-            ForEach(composer.draft.context.indices, id: \.self) { index in
+            ForEach(Array(composer.draft.context.enumerated()), id: \.offset) { index, text in
                 HStack {
                     Image(systemName: "doc.text").foregroundStyle(.secondary)
-                    Text(composer.draft.context[index]).font(.footnote).lineLimit(3)
+                    Text(text).font(.footnote).lineLimit(3)
                         .textSelection(.enabled)
                     Spacer()
-                    Button { composer.draft.context.remove(at: index) } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { composer.draft.context.remove(text, at: index) } label: { Image(systemName: "xmark.circle.fill") }
                         .accessibilityLabel("Remove shared text \(index + 1)")
                 }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
             }
@@ -166,12 +163,14 @@ struct ComposerView: View {
         .card()
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
+            let draftID = composer.draft.id
             composer.importing = true
             Task {
                 defer { photos = []; composer.importing = false }
                 do {
                     for item in items {
                         guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
+                        guard draftID == composer.draft.id else { return }
                         try composer.draft.addImage(data)
                     }
                 } catch { composer.error = error.localizedDescription }
@@ -180,6 +179,7 @@ struct ComposerView: View {
     }
 
     private func extract(_ data: Data) {
+        let draftID = composer.draft.id
         composer.importing = true
         Task {
             defer { composer.importing = false }
@@ -189,6 +189,7 @@ struct ComposerView: View {
                     try VNImageRequestHandler(data: data).perform([request])
                     return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n") ?? ""
                 }.value
+                guard draftID == composer.draft.id else { return }
                 if text.isEmpty { throw Problem("No text found in this image.") }
                 composer.draft.context.append(text)
             } catch { composer.error = error.localizedDescription }
@@ -304,6 +305,20 @@ struct ComposerView: View {
             }
             if let error = composer.error { Text(error).font(.caption).foregroundStyle(.red) }
         }.frame(maxWidth: .infinity).padding(.vertical, 32).card()
+    }
+}
+
+private struct PhotoThumbnail: View {
+    let data: Data
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        Color.secondary.opacity(0.08).overlay {
+            if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFill() }
+        }.task(id: data) {
+            let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 480, height: 480))
+            if !Task.isCancelled { thumbnail = preview }
+        }
     }
 }
 

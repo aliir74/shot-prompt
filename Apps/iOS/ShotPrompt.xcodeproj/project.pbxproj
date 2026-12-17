@@ -47,6 +47,12 @@
 			path = "Share/ShareController.swift";
 			sourceTree = "<group>";
 		};
+		128D2CDCB6E68393AA12C83D = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Share/SharePayload.swift";
+			sourceTree = "<group>";
+		};
 		B1E00D49A94CC19FA9192C11 = {
 			isa = PBXFileReference;
 			lastKnownFileType = "text.plist.xml";
@@ -55,7 +61,7 @@
 		};
 		3A72DA6CD2AECA489F56D273 = {
 			isa = PBXGroup;
-			children = (9099080B3F33F7B58B5AC6C3, B1E00D49A94CC19FA9192C11, );
+			children = (9099080B3F33F7B58B5AC6C3, 128D2CDCB6E68393AA12C83D, B1E00D49A94CC19FA9192C11, );
 			name = Share;
 			sourceTree = "<group>";
 		};
@@ -111,6 +117,18 @@
 			isa = PBXGroup;
 			children = (3842F81AE11FBC1003AC5304, 65224519908E9B2F1339A280, );
 			name = ShotPromptKit;
+			sourceTree = "<group>";
+		};
+		7FF2D06880602B141DE867DA = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Tests/PhoneTests.swift";
+			sourceTree = "<group>";
+		};
+		BC7EB76B251822782DA55566 = {
+			isa = PBXGroup;
+			children = (7FF2D06880602B141DE867DA, );
+			name = Tests;
 			sourceTree = "<group>";
 		};
 		2AB32B6672D69B66A0CB4A10 = {
@@ -240,6 +258,10 @@
 			isa = PBXBuildFile;
 			fileRef = 9099080B3F33F7B58B5AC6C3;
 		};
+		C29DABC9BF464C4BCF41B9AB = {
+			isa = PBXBuildFile;
+			fileRef = 128D2CDCB6E68393AA12C83D;
+		};
 		467FFD98FA7CDF5B91EACE8F = {
 			isa = PBXBuildFile;
 			fileRef = 342CB0DDC550850F6B7E64E7;
@@ -270,7 +292,7 @@
 		};
 		52DCB663ED0166EA36972184 = {
 			isa = PBXSourcesBuildPhase;
-			files = (4699C0D7CAE944DA2C00DB1B, 467FFD98FA7CDF5B91EACE8F, 0B0E8CD853873B7654BE6D87, F09B283EE676383F964F656C, A4307A6706B1D5FC75F036FE, B734501F834A730F6EDE0452, 0AB9AA120B5C8ED6F36D673D, 107BDC2C7F98F0057AF118E6, );
+			files = (4699C0D7CAE944DA2C00DB1B, C29DABC9BF464C4BCF41B9AB, 467FFD98FA7CDF5B91EACE8F, 0B0E8CD853873B7654BE6D87, F09B283EE676383F964F656C, A4307A6706B1D5FC75F036FE, B734501F834A730F6EDE0452, 0AB9AA120B5C8ED6F36D673D, 107BDC2C7F98F0057AF118E6, );
 			buildActionMask = 2147483647;
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -311,9 +333,86 @@
 			dependencies = ();
 			buildConfigurationList = 939ED2310849FF69FE54B042;
 		};
+		E9EF4BBC41A5A0151958F2DF = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.cfbundle";
+			path = "PhoneTests.xctest";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		868F947B5F334E2D89A5B0E7 = {
+			isa = PBXBuildFile;
+			fileRef = 7FF2D06880602B141DE867DA;
+		};
+		129AD8C93A4B281FEB21031C = {
+			isa = PBXBuildFile;
+			fileRef = 128D2CDCB6E68393AA12C83D;
+		};
+		0A39DE57883342D4CC0DD45C = {
+			isa = PBXBuildFile;
+			fileRef = 342CB0DDC550850F6B7E64E7;
+		};
+		426907BD37D755E903513489 = {
+			isa = PBXBuildFile;
+			fileRef = 8BC4659D9B2E1CFB10D742E7;
+		};
+		CAB14B076974CF6AE2C27218 = {
+			isa = PBXBuildFile;
+			fileRef = 8028BACB9863757164D5EB3D;
+		};
+		9E42616F39289911FC5DC95E = {
+			isa = PBXBuildFile;
+			fileRef = 3842F81AE11FBC1003AC5304;
+		};
+		CC4F76B9D6940BB59188727D = {
+			isa = PBXBuildFile;
+			fileRef = 65224519908E9B2F1339A280;
+		};
+		BB25B397FFB60B21EADEF581 = {
+			isa = PBXSourcesBuildPhase;
+			files = (868F947B5F334E2D89A5B0E7, 129AD8C93A4B281FEB21031C, 0A39DE57883342D4CC0DD45C, 426907BD37D755E903513489, CAB14B076974CF6AE2C27218, 9E42616F39289911FC5DC95E, CC4F76B9D6940BB59188727D, );
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		81CF0C51E46292B34AE742BB = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SHOT_BUNDLE).tests";
+				SKIP_INSTALL = YES;
+			};
+		};
+		D5D5D1BD52CD9C5CEFB60172 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SHOT_BUNDLE).tests";
+				SKIP_INSTALL = YES;
+			};
+		};
+		A0AEF324D75C28B8B04D51A4 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (81CF0C51E46292B34AE742BB, D5D5D1BD52CD9C5CEFB60172, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2C021A003B237CA7B0F60E5 = {
+			isa = PBXNativeTarget;
+			name = PhoneTests;
+			productName = PhoneTests;
+			productReference = E9EF4BBC41A5A0151958F2DF;
+			productType = "com.apple.product-type.bundle.unit-test";
+			buildPhases = (BB25B397FFB60B21EADEF581, );
+			buildRules = ();
+			dependencies = ();
+			buildConfigurationList = A0AEF324D75C28B8B04D51A4;
+		};
 		D83A561CD747EDCF660E3076 = {
 			isa = PBXGroup;
-			children = (2AB32B6672D69B66A0CB4A10, B550101932A106D660B97DAC, );
+			children = (2AB32B6672D69B66A0CB4A10, B550101932A106D660B97DAC, E9EF4BBC41A5A0151958F2DF, );
 			name = Products;
 			sourceTree = "<group>";
 		};
@@ -345,7 +444,7 @@
 		};
 		42D9A2F9933198D67B99F50D = {
 			isa = PBXGroup;
-			children = (9551FD71EAB9797AC7F42B03, 683A1215478021F7403A688C, 49FD95CD032EF842D70FF423, 3A72DA6CD2AECA489F56D273, 6BD0DDCEE051D498817B5632, 9E2B90A89CF89684EBF7CD9B, D83A561CD747EDCF660E3076, );
+			children = (9551FD71EAB9797AC7F42B03, 683A1215478021F7403A688C, 49FD95CD032EF842D70FF423, 3A72DA6CD2AECA489F56D273, 6BD0DDCEE051D498817B5632, 9E2B90A89CF89684EBF7CD9B, BC7EB76B251822782DA55566, D83A561CD747EDCF660E3076, );
 			name = ShotPrompt;
 			sourceTree = "<group>";
 		};
@@ -362,7 +461,7 @@
 			productRefGroup = D83A561CD747EDCF660E3076;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (DB63F459AFF0F2C3A391D3BC, F94E0DD872148C05C80CF6F3, );
+			targets = (DB63F459AFF0F2C3A391D3BC, F94E0DD872148C05C80CF6F3, B2C021A003B237CA7B0F60E5, );
 		};
 	};
 	rootObject = DC76E9F0C0006E8F919E0C51;
