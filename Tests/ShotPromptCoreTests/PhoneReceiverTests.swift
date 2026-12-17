@@ -151,6 +151,8 @@ final class PhoneReceiverTests: XCTestCase {
         spin { self.post(.status, shot.id).status == 200 }
         receiver = PhoneReceiver(directory: directory, machine: "Renamed Mac", threads: { _ in [] }, models: { _ in "" },
                                  send: { _, _, _ in XCTFail("Second dispatch"); return (false, "") })
+        let unsent = PhoneShot(id: UUID(), target: row, prompt: "Unsent", images: [], model: nil)
+        XCTAssertEqual(post(.send, unsent).status, 400)
         XCTAssertEqual(try decoder.decode(PhoneReceipt.self, from: post(.send, shot).body).state, .sent)
         let changed = PhoneShot(id: shot.id, target: row, prompt: "Edited", images: [], model: nil)
         XCTAssertEqual(post(.send, changed).status, 400)
