@@ -20,6 +20,8 @@ Tap the destination to search threads or projects. New threads use project defau
 
 **Save for later** keeps a protected local draft in **Saved**. Sending saves a copy first and removes it on confirmation. If the connection drops, open the draft and use **Check or retry** with the same Mac. Its receipt prevents repeat dispatch for that request ID. If the Mac quit during dispatch, check T3 before starting a fresh prompt. Open a confirmed conversation from the app with **Open in T3**. The extension returns to the source app with **Done**.
 
+If your Mac’s name changes, including after a receiver update, you may need to pick the destination again for an unsent draft. For a send awaiting confirmation, use **Check or retry** on the original Mac first.
+
 For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. The app opens for review. It does not send automatically.
 
 ### Receiver API

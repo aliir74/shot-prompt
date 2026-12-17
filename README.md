@@ -157,6 +157,8 @@ brew install --cask aliir74/tap/shotprompt
 SHOT_PROMPT_CWD=~/my/project SHOT_PROMPT_DISPATCH=~/bin/t3-dispatch ./build.sh
 ```
 
+Local builds use the nearest reachable version tag. If the checkout has no tags, the version is `0.0.0`. To set it explicitly, run `./build.sh 0.17.0`.
+
 This builds `~/Applications/ShotPrompt.app` and loads the `io.github.aliir74.shot-prompt` LaunchAgent (starts at login, restarts if it dies). A rebuild keeps the installed agent's `SHOT_PROMPT_CWD` and `SHOT_PROMPT_DISPATCH` unless you set them again. First-install defaults: `SHOT_PROMPT_CWD=$HOME`, no `SHOT_PROMPT_DISPATCH` (Enter sends to the target picked in the menu), `SHOT_PROMPT_CAPTURE_DIR=~/Pictures` (Shottr's folder; macOS's own is always watched too). Log: `/tmp/shot-prompt.log`.
 
 The app is ad-hoc signed with a designated requirement of just its bundle ID, so macOS keeps folder-access grants (for example Downloads, when the dispatch command lives there) across rebuilds. The tradeoff: any ad-hoc binary with the same bundle ID would match those grants too.

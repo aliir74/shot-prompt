@@ -37,6 +37,21 @@ final class PhoneReceiverTests: XCTestCase {
         try decoder.decode([Destination].self, from: post(.destinations, query).body)
     }
 
+    func testReceiverUsesTheLocalHostNameWithoutResolvingIt() throws {
+        var name = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
+        XCTAssertEqual(gethostname(&name, name.count - 1), 0)
+        receiver = PhoneReceiver(directory: directory, threads: { _ in [] },
+                                 models: { _ in "" }, send: { _, _, _ in (false, "") })
+        XCTAssertEqual(try targets().first?.detail, String(cString: name).lowercased())
+        let local = PhoneReceiver.localMachine { buffer, _ in
+            _ = strcpy(buffer, "Home-Mac.local")
+            return 0
+        }
+        XCTAssertEqual(local, "home-mac.local")
+        // Two Macs with an unavailable name must not sign destinations under a common fallback.
+        XCTAssertNotEqual(PhoneReceiver.localMachine { _, _ in -1 }, PhoneReceiver.localMachine { _, _ in -1 })
+    }
+
     func testSharedLinkKeepsPageIDsOnly() {
         XCTAssertEqual(sharedWebLink(URL(string: "https://me:pw@www.youtube.com/watch?v=ABC&t=90&token=hidden#abc")!),
                        "https://www.youtube.com/watch?v=ABC&t=90")
@@ -136,6 +151,8 @@ final class PhoneReceiverTests: XCTestCase {
         spin { self.post(.status, shot.id).status == 200 }
         receiver = PhoneReceiver(directory: directory, machine: "Renamed Mac", threads: { _ in [] }, models: { _ in "" },
                                  send: { _, _, _ in XCTFail("Second dispatch"); return (false, "") })
+        let unsent = PhoneShot(id: UUID(), target: row, prompt: "Unsent", images: [], model: nil)
+        XCTAssertEqual(post(.send, unsent).status, 400)
         XCTAssertEqual(try decoder.decode(PhoneReceipt.self, from: post(.send, shot).body).state, .sent)
         let changed = PhoneShot(id: shot.id, target: row, prompt: "Edited", images: [], model: nil)
         XCTAssertEqual(post(.send, changed).status, 400)
