@@ -119,10 +119,14 @@ struct ComposerView: View {
                             PhotoThumbnail(data: data)
                                 .id(data)
                                 .frame(width: 90, height: 116).clipShape(RoundedRectangle(cornerRadius: 12))
+                                // The scaled image can extend over the adjacent photo's controls.
+                                .allowsHitTesting(false)
                                 .overlay(alignment: .topTrailing) {
                                     Button { composer.draft.images.remove(data, at: i) } label: {
                                         Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .black.opacity(0.65)).padding(6)
+                                            .foregroundStyle(.white, .black.opacity(0.65))
+                                            .frame(width: 32, height: 32)
+                                            .padding([.leading, .bottom], 12).contentShape(Rectangle())
                                     }.accessibilityLabel("Remove image \(i+1)")
                                 }
                                 .overlay(alignment: .bottomTrailing) {
