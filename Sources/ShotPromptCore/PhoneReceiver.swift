@@ -114,6 +114,8 @@ public final class PhoneReceiver {
             key(["thread", id, environment ?? ""], ctx.token)
         }
         switch route {
+        case .environments:
+            return HTTPResponse(status: 200, json: try! JSONEncoder().encode(ctx.peers))
         case .destinations:
             guard let query = try? decoder.decode(String.self, from: body),
                   query.unicodeScalars.count <= 200, !query.contains("\0") else { return invalid }

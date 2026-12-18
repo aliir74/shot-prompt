@@ -51,6 +51,7 @@ public struct PhoneReceipt: Codable {
 }
 
 public enum PhoneRoute: String, CaseIterable {
+    case environments = "/v1/environments"
     case destinations = "/v1/destinations"
     case models = "/v1/models"
     case send = "/v1/send"

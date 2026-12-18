@@ -3,7 +3,29 @@ import PhotosUI
 
 @MainActor
 final class Composer: ObservableObject {
-    @Published var receiver = Receiver.load()
+    @Published var connection = Receiver.load()
+    @Published var receiver: Receiver?
+    @Published var environments: [Receiver] = []
+    @Published private(set) var discovery = UUID()
+    @Published private var preference: String?
+
+    var defaultReceiver: Receiver? {
+        connection?.preferred(in: environments, saved: preference) ?? receiver
+    }
+
+    func setDefault(_ value: Receiver, defaults: UserDefaults = Draft.defaults) {
+        guard environments.contains(value) else { return }
+        defaults.set(value.url.absoluteString, forKey: "defaultReceiver")
+        syncDefault(defaults: defaults)
+    }
+
+    func syncDefault(defaults: UserDefaults = Draft.defaults) {
+        let saved = defaults.string(forKey: "defaultReceiver")
+        guard preference != saved else { return }
+        preference = saved
+        if draft.isEmpty, let next = defaultReceiver { choose(next) }
+    }
+
     @Published var draft = Draft()
     @Published var rows: [Destination] = []
     @Published var models: ThreadModels?
@@ -24,29 +46,80 @@ final class Composer: ObservableObject {
     }
 
     func connect(_ value: Receiver?) {
+        connection = value
+        environments = []
+        receiver = nil
+        rows = []
+        if draft.submittedTo == nil {
+            select(nil)
+            draft.selectedOn = nil
+        }
+        discovery = UUID()
+    }
+
+    func discover(defaults: UserDefaults = Draft.defaults) async {
+        guard let connection else { return }
+        let revision = discovery
+        loading = true
+        // Older receivers have no peer list and still work as a single Mac.
+        var directory = connection
+        if directory.peers == nil {
+            let peers: [String]? = try? await connection.call(.environments, "")
+            guard !Task.isCancelled, revision == discovery else { return }
+            if let peers, !peers.isEmpty {
+                directory.peers = peers
+                if Receiver.load() == connection {
+                    do {
+                        try directory.save()
+                        self.connection = directory
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+        environments = directory.environments(directory.peers ?? [])
+        preference = defaults.string(forKey: "defaultReceiver")
+        restoreReceiver()
+    }
+
+    private func restoreReceiver() {
+        let saved = draft.submittedTo ?? draft.selectedOn
+        let match = environments.first { $0.url == saved }
+        let next = match ?? defaultReceiver
+        if next != receiver { rows = [] }
+        receiver = next
+        if draft.submittedTo == nil && draft.selectedOn != next?.url {
+            select(nil)
+            draft.selectedOn = next?.url
+        }
+        if draft.target == nil { select(rows.first { $0.thread == nil }) }
+    }
+
+    func choose(_ value: Receiver) {
+        guard draft.submittedTo == nil, !busy, value != receiver, environments.contains(value) else { return }
         receiver = value
         rows = []
-        if draft.submittedTo == nil { select(nil) }
-        Draft.defaults.removeObject(forKey: "recent")
-        Task { await refresh() }
+        error = nil
+        select(nil)
+        draft.selectedOn = value.url
     }
 
     func refresh() async {
         guard let receiver else { return }
         loading = true
-        defer { loading = false }
+        defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
         do {
             let results = try await receiver.destinations()
-            guard receiver == self.receiver else { return }
+            guard !Task.isCancelled, receiver == self.receiver else { return }
             rows = results
             if draft.target == nil {
-                let last = Draft.defaults.dictionary(forKey: "recent")
-                let recent = (last?["date"] as? Date)?.timeIntervalSinceNow ?? -.infinity
-                let pick = recent > -900 ? results.first { $0.id == last?["id"] as? String } : nil
-                select(pick ?? results.first { $0.thread == nil })
+                let recent = Draft.defaults.dictionary(forKey: "recent")
+                let date = recent?["date"] as? Date ?? .distantPast
+                let last = date.timeIntervalSinceNow > -900 && recent?["receiver"] as? String == receiver.url.absoluteString
+                    ? results.first { $0.thread == nil && $0.id == recent?["id"] as? String } : nil
+                select(last ?? results.first { $0.thread == nil })
             }
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled, receiver == self.receiver { self.error = error.localizedDescription }
         }
     }
 
@@ -62,7 +135,8 @@ final class Composer: ObservableObject {
 
     func loadModels() async {
         let request = modelRevision
-        guard let receiver, let target = draft.target, target.thread == nil else { return }
+        guard let receiver, let target = draft.target, target.thread == nil,
+              draft.submittedTo == nil, draft.selectedOn == receiver.url else { return }
         modelError = nil
         do {
             var catalog: ThreadModels = try await receiver.call(.models, target.id)
@@ -82,6 +156,16 @@ final class Composer: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
+    // The intent opens the app before its screenshot is ready. Never
+    // replace text entered while waiting. The intent already saved the file.
+    func receiveCapture(_ url: URL) throws {
+        guard receipt != nil || draft.isEmpty else {
+            notice = "New screenshot in Saved. Your current prompt is still here."
+            return
+        }
+        try load(url)
+    }
+
     func load(_ url: URL) throws {
         let saved = try Draft.read(url)
         if receipt == nil && !draft.isEmpty && draft.id != saved.id { try draft.save() }
@@ -89,20 +173,18 @@ final class Composer: ObservableObject {
         modelError = nil
         modelRevision = UUID()
         draft = saved
-        if draft.submittedTo == nil && draft.selectedOn != receiver?.url { select(nil) }
-        if draft.target == nil { select(rows.first { $0.thread == nil }) }
+        if receiver != nil { restoreReceiver() }
         receipt = nil
         notice = nil
         error = nil
     }
 
     func reset() {
-        let sameMac = receiver != nil && (draft.submittedTo ?? draft.selectedOn) == receiver?.url
-        let target = sameMac ? draft.target : rows.first { $0.thread == nil }
         draft = Draft()
         models = nil
         modelError = nil
-        select(target)
+        modelRevision = UUID()
+        restoreReceiver()
         receipt = nil
         notice = nil
         error = nil
@@ -162,7 +244,10 @@ final class Composer: ObservableObject {
             case .failed:
                 unlockForEditing(result.message)
             case .sent:
-                Draft.defaults.set(["id": target.id, "date": Date()], forKey: "recent")
+                if target.thread == nil {
+                    Draft.defaults.set(["id": target.id, "date": Date(), "receiver": receiver.url.absoluteString],
+                                       forKey: "recent")
+                }
                 receipt = result
                 try draft.remove()
             }

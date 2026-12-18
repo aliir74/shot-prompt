@@ -22,6 +22,39 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(URL(dataRepresentation: url, relativeTo: nil), link)
     }
 
+    @MainActor func testFileBackedScreenshot() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 60)).pngData { _ in }
+        try png.write(to: url)
+        let file = NSItemProvider()
+        file.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) { reply in
+            reply(url, false, nil)
+            return nil
+        }
+        let payload = try await SharePayload.load(file, .image)
+        XCTAssertNoThrow(try Draft.jpeg(payload))
+
+        let item = NSItemProvider(item: url as NSURL, typeIdentifier: UTType.png.identifier)
+        let fromURL = try await SharePayload.load(item, .image)
+        XCTAssertNoThrow(try Draft.jpeg(fromURL))
+    }
+
+    @MainActor func testScreenshotWithMultipleRepresentations() async throws {
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 60)).pngData { _ in }
+        let item = NSItemProvider()
+        item.registerDataRepresentation(forTypeIdentifier: UTType.image.identifier, visibility: .all) { reply in
+            reply(Data(), nil)
+            return nil
+        }
+        item.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { reply in
+            reply(png, nil)
+            return nil
+        }
+        let payload = try await SharePayload.load(item, .image)
+        XCTAssertNoThrow(try Draft.jpeg(payload))
+    }
+
     func testDataProvider() async throws {
         let note = NSItemProvider()
         note.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { reply in
@@ -30,6 +63,62 @@ final class PhoneTests: XCTestCase {
         }
         let value = try await SharePayload.load(note, .plainText)
         XCTAssertEqual(value, Data("Hello".utf8))
+    }
+
+    @MainActor func testEnvironmentSwitchAndReset() async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var home = try Receiver(address: "home-mac.example.ts.net:8444", token: "test")
+        home.peers = ["https://work-mac.example.ts.net:8444", "https://home-mac.example.ts.net:8444/",
+                      "https://other.different.ts.net:8444", "http://wrong.example.ts.net",
+                      "https://bad.example.ts.net/path", "https://office-mac.example.ts.net:8444"]
+        let composer = Composer()
+        composer.connect(home)
+        await composer.discover(defaults: defaults)
+        XCTAssertEqual(composer.environments.map(\.name), ["Home Mac", "Work Mac", "Office Mac"])
+        XCTAssertEqual(composer.receiver?.name, "Work Mac")
+        let project = Destination(id: "a", title: "One", detail: "Work")
+        composer.rows = [project]
+        composer.select(project)
+        composer.draft.prompt = "Keep this text"
+        composer.draft.images = [Data([1])]
+        composer.draft.model = ["model": "test"]
+        composer.choose(home)
+        XCTAssertNil(composer.draft.target)
+        XCTAssertNil(composer.draft.model)
+        XCTAssertTrue(composer.rows.isEmpty)
+        XCTAssertEqual(composer.draft.prompt, "Keep this text")
+        XCTAssertEqual(composer.draft.images, [Data([1])])
+        XCTAssertFalse(composer.canSend)
+        composer.reset()
+        XCTAssertEqual(composer.receiver?.name, "Work Mac")
+        composer.setDefault(home, defaults: defaults)
+        let share = Composer()
+        share.connect(home)
+        await share.discover(defaults: defaults)
+        XCTAssertEqual(share.receiver, home)
+        share.draft.submittedTo = home.url
+        share.choose(share.environments[1])
+        XCTAssertEqual(share.receiver, home)
+    }
+
+    @MainActor func testLateCaptureDoesNotReplaceTyping() throws {
+        let composer = Composer()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var incoming = Draft()
+        incoming.images = [Data([1])]
+        try PropertyListEncoder().encode(incoming).write(to: url)
+        let id = composer.draft.id
+        composer.draft.prompt = "Keep typing"
+        try composer.receiveCapture(url)
+        XCTAssertEqual(composer.draft.prompt, "Keep typing")
+        XCTAssertEqual(composer.draft.id, id)
+        XCTAssertNotNil(composer.notice)
+        composer.reset()
+        try composer.receiveCapture(url)
+        XCTAssertEqual(composer.draft.id, incoming.id)
     }
 
     func testStaleRemoveCannotRemoveAnotherPhoto() {

@@ -16,17 +16,21 @@ SHOT_BUNDLE = com.example.shotprompt
 
 The composer accepts up to four images, web URLs, UTF-8 text and selectable PDF text. It downsamples photos to at most 3000 pixels on the long side and sends JPEGs without location metadata. Tap the text icon on an image to extract text on the device. Shared web links keep page IDs (`id` and `page`) and YouTube video, playlist and time parameters. They omit credentials, other query parameters and fragments. Shared plain text is sent as supplied. Review each item before sending. The prompt plus context is limited to 64 KB and the encoded request to 25 MB.
 
-Tap the destination to search threads or projects. New threads use project defaults unless you choose a model and effort. Existing threads keep their settings. The last destination is suggested for 15 minutes when available. The app connects to one receiver. It can reach threads on Macs linked through T3. New threads start on the configured Mac.
+Use **Environment** to choose a Mac for this prompt. **Settings → Default environment** applies to new prompts in both the app and the Share Extension. The initial choice is **Work Mac** (the host named `work-mac`) when listed, otherwise the connected Mac. Switching Macs keeps your text and attachments and loads that Mac’s projects and models. A retry stays on the original Mac.
+
+For multiple environments, configure [receiverPeers](#several-macs-fall-back-when-one-is-off) on the Mac in Settings. Each Mac needs a current receiver with the same token. The app accepts HTTPS peers on that Mac’s Tailscale network and caches the list in the shared Keychain. Tap **Test and connect** again after changing the list. Older receivers and connections without peers work as a single Mac.
+
+Tap the destination to search threads or projects. New threads use project defaults unless you choose a model and effort. The last project is suggested for 15 minutes on the same Mac. Select an existing thread explicitly to continue it, including a thread on a linked Mac. It keeps its own environment and model.
 
 **Save for later** keeps a protected local draft in **Saved**. Sending saves a copy first and removes it on confirmation. If the connection drops, open the draft and use **Check or retry** with the same Mac. Its receipt prevents repeat dispatch for that request ID. If the Mac quit during dispatch, check T3 before starting a fresh prompt. Open a confirmed conversation from the app with **Open in T3**. The extension returns to the source app with **Done**.
 
 If your Mac’s name changes, including after a receiver update, you may need to pick the destination again for an unsent draft. For a send awaiting confirmation, use **Check or retry** on the original Mac first.
 
-For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. The app opens for review. It does not send automatically.
+For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. The app opens for review. If you have already started a prompt, the new capture waits in **Saved**. It does not send automatically.
 
 ### Receiver API
 
-All native endpoints use authenticated JSON POSTs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary images after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
+All native endpoints use authenticated JSON POSTs. `/v1/environments` returns the configured receiver URLs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary images after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
 
 ## Original Shortcut
 
