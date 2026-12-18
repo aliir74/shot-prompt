@@ -180,11 +180,21 @@ final class PromptPanel: NSPanel {
     }
 }
 
+// Only the transparent shadow padding may extend past the menu bar.
+// AppKit would otherwise shift the whole glow away from the thumbnail.
+private final class CaptureGlowPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 // Keep the glow outside the clickable panel so it never intercepts a click.
 private func animateCapture(_ panel: NSPanel, visible: NSRect) {
     let rest = panel.frame
-    let glow = NSWindow(contentRect: rest.insetBy(dx: -28, dy: -28),
-                        styleMask: .borderless, backing: .buffered, defer: false)
+    let glow = CaptureGlowPanel(contentRect: rest.insetBy(dx: -28, dy: -28),
+                                styleMask: [.nonactivatingPanel, .borderless],
+                                backing: .buffered, defer: false)
+    glow.hidesOnDeactivate = false
     glow.level = panel.level
     glow.collectionBehavior = panel.collectionBehavior
     glow.isOpaque = false
@@ -213,6 +223,9 @@ private func animateCapture(_ panel: NSPanel, visible: NSRect) {
         let t = CACurrentMediaTime() - start
         guard let panel, panel.isVisible, t < 1.6 else {
             timer.invalidate()
+            if let panel, panel.isVisible, panel.frame.origin != rest.origin {
+                panel.setFrameOrigin(rest.origin)
+            }
             panel?.removeChildWindow(glow)
             glow.orderOut(nil)
             return
