@@ -35,7 +35,6 @@ struct ComposerView: View {
                             if !images.isEmpty {
                                 gallery
                                     .frame(height: max(206, space.size.height - editorHeight - 168))
-                                    .disabled(locked)
                             } else if composer.connection != nil && !typing && composer.draft.context.isEmpty {
                                 empty
                             }
@@ -69,9 +68,8 @@ struct ComposerView: View {
         .task(id: composer.discovery) { await composer.discover() }
         .task(id: composer.receiver) { await composer.refresh() }
         .task(id: composer.modelRevision) { await composer.loadModels() }
-        .onChange(of: composer.draft.id) { page = 0 }
-        .onChange(of: images.count) { old, count in
-            if count > old || page >= count { page = max(0, count - 1) }
+        .onChange(of: composer.draft.gallery) { old, gallery in
+            page = gallery.page(after: old, current: page)
         }
         .onChange(of: photos) { _, items in importPhotos(items) }
     }
@@ -157,11 +155,12 @@ struct ComposerView: View {
                 VStack(spacing: 10) {
                     Button("Remove image \(index + 1)", systemImage: "xmark") {
                         composer.draft.images.remove(data, at: index)
-                    }
+                    }.disabled(locked)
                     Spacer(minLength: 0)
                     Button("Expand", systemImage: "arrow.up.left.and.arrow.down.right") { sheet = .preview }
                     Button("Extract text from image \(index + 1)", systemImage: "text.viewfinder") { extract(data) }
-                    if images.count < PhoneShot.maxImages { addPhotos(symbol: "plus") }
+                        .disabled(locked)
+                    if images.count < PhoneShot.maxImages { addPhotos(symbol: "plus").disabled(locked) }
                 }
                 .buttonStyle(CircleControl()).labelStyle(.iconOnly)
             }
@@ -172,7 +171,9 @@ struct ComposerView: View {
         NavigationStack {
             TabView(selection: $page) {
                 ForEach(Array(images.enumerated()), id: \.offset) { index, data in
-                    PhotoPreview(data: data, expanded: true).tag(index)
+                    // Only the visible page needs a larger bitmap in the extension.
+                    PhotoPreview(data: data, expanded: index == page)
+                        .id(index == page).tag(index)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .always : .never))
@@ -407,12 +408,15 @@ struct ComposerView: View {
 }
 
 private struct CircleControl: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.body.weight(.medium))
             .foregroundStyle(.white)
             .frame(width: 44, height: 44)
             .background(.white.opacity(configuration.isPressed ? 0.22 : 0.09), in: Circle())
             .contentShape(Circle())
+            .opacity(isEnabled ? 1 : 0.4)
     }
 }
 
@@ -438,7 +442,7 @@ private struct PhotoPreview: View {
             } else { ProgressView() }
         }.task(id: data) {
             thumbnail = nil
-            let size: CGFloat = expanded ? 3000 : 1600
+            let size: CGFloat = expanded ? 2048 : 1024
             let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
             if !Task.isCancelled { thumbnail = preview }
         }

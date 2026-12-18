@@ -233,6 +233,21 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(composer.draft.target, other)
     }
 
+    func testGalleryResetsOnLoadAndFollowsChangesWithinDraft() {
+        var draft = Draft()
+        let empty = draft.gallery
+        draft.images = [Data([1]), Data([2]), Data([3])]
+        let three = draft.gallery
+        XCTAssertEqual(three.page(after: empty, current: 0), 2)
+        XCTAssertEqual(three.page(after: Draft().gallery, current: 0), 0)
+        draft.images.removeLast()
+        XCTAssertEqual(draft.gallery.page(after: three, current: 2), 1)
+        XCTAssertEqual(draft.gallery.page(after: three, current: 0), 0)
+        XCTAssertEqual(empty.page(after: three, current: 2), 0)
+        draft.id = UUID()
+        XCTAssertEqual(draft.gallery.page(after: three, current: 2), 0)
+    }
+
     func testStaleRemoveCannotRemoveAnotherPhoto() {
         var images = [Data([0]), Data([1])]
         images.remove(Data([0]), at: 0)
