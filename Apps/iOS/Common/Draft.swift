@@ -39,7 +39,9 @@ struct Draft: Codable, Identifiable {
 
     var file: URL { get throws { try Self.folder.appendingPathComponent(id.uuidString) } }
 
-    func save() throws {
+    func save() throws { try save(to: file) }
+
+    func save(to file: URL) throws {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         try encoder.encode(self).write(to: file, options: [.atomic, .completeFileProtection])

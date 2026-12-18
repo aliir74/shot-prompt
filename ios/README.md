@@ -26,7 +26,7 @@ Tap the destination to search threads or projects. New threads use project defau
 
 If your Mac’s name changes, including after a receiver update, you may need to pick the destination again for an unsent draft. For a send awaiting confirmation, use **Check or retry** on the original Mac first.
 
-For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. The app opens for review. If you have already started a prompt, the new capture waits in **Saved**. It does not send automatically.
+For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. The app opens for review. If you start typing before the capture arrives, the screenshot joins your prompt. If the draft already has four images or is awaiting confirmation, the capture waits in **Saved**. It does not send automatically.
 
 ### Receiver API
 

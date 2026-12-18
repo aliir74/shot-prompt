@@ -55,6 +55,26 @@ final class PhoneTests: XCTestCase {
         XCTAssertNoThrow(try Draft.jpeg(payload))
     }
 
+    @MainActor func testConcreteImageObjectWithEmptyGenericData() async throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 30)).image { _ in }
+        let item = NSItemProvider(item: image, typeIdentifier: UTType.png.identifier)
+        item.registerDataRepresentation(forTypeIdentifier: UTType.image.identifier, visibility: .all) { reply in
+            reply(Data(), nil)
+            return nil
+        }
+        let payload = try await SharePayload.load(item, .image)
+        XCTAssertNoThrow(try Draft.jpeg(payload))
+    }
+
+    func testDuplicateEndpoints() throws {
+        let home = try Receiver(address: "Home-Mac.example.ts.net:443", token: "test")
+        let peers = home.environments(["https://home-mac.example.ts.net/",
+                                       "https://work-mac.example.ts.net:8444",
+                                       "https://WORK-MAC.example.ts.net:8444"])
+        XCTAssertEqual(peers.map(\.name), ["Home Mac", "Work Mac"])
+        XCTAssertEqual(home.preferred(in: peers, saved: "https://home-mac.example.ts.net"), home)
+    }
+
     func testDataProvider() async throws {
         let note = NSItemProvider()
         note.registerDataRepresentation(forTypeIdentifier: UTType.plainText.identifier, visibility: .all) { reply in
@@ -115,10 +135,72 @@ final class PhoneTests: XCTestCase {
         try composer.receiveCapture(url)
         XCTAssertEqual(composer.draft.prompt, "Keep typing")
         XCTAssertEqual(composer.draft.id, id)
+        XCTAssertEqual(composer.draft.images, incoming.images)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let merged = url.deletingLastPathComponent().appendingPathComponent(id.uuidString)
+        defer { try? FileManager.default.removeItem(at: merged) }
+        XCTAssertEqual(try Draft.read(merged).prompt, "Keep typing")
+        XCTAssertEqual(try Draft.read(merged).images, incoming.images)
+    }
+
+    @MainActor func testLateCaptureStaysSavedForFullOrSubmittedDraft() throws {
+        let composer = Composer()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var incoming = Draft()
+        incoming.images = [Data([2])]
+        try PropertyListEncoder().encode(incoming).write(to: url)
+        composer.draft.images = Array(repeating: Data([1]), count: PhoneShot.maxImages)
+        try composer.receiveCapture(url)
+        XCTAssertEqual(composer.draft.images.count, PhoneShot.maxImages)
+        composer.draft.images = []
+        composer.draft.prompt = "Already sent"
+        composer.draft.submittedTo = URL(string: "https://home.test")
+        try composer.receiveCapture(url)
+        XCTAssertTrue(composer.draft.images.isEmpty)
         XCTAssertNotNil(composer.notice)
         composer.reset()
         try composer.receiveCapture(url)
         XCTAssertEqual(composer.draft.id, incoming.id)
+    }
+
+    @MainActor func testPeerCacheUpdateKeepsProjectAndText() async throws {
+        let composer = Composer()
+        var home = try Receiver(address: "home-mac.example.ts.net", token: "test")
+        composer.connection = home
+        composer.receiver = home
+        composer.select(Destination(id: "id", title: "Home project", detail: "Home"))
+        composer.draft.prompt = "Keep typing"
+        home.peers = ["https://work-mac.example.ts.net"]
+        composer.connect(home)
+        await composer.discover(defaults: .standard)
+        XCTAssertEqual(composer.receiver?.url, home.url)
+        XCTAssertEqual(composer.draft.target?.id, "id")
+        XCTAssertEqual(composer.draft.prompt, "Keep typing")
+    }
+
+    @MainActor func testProjectRestorationAndModelReadiness() async throws {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var work = try Receiver(address: "work-mac.example.ts.net", token: "test")
+        work.peers = []
+        defaults.set(["id": "last", "date": Date(), "receiver": work.url.absoluteString], forKey: "recent")
+        let composer = Composer()
+        composer.connect(work)
+        let last = Destination(id: "last", title: "Last", detail: "Work")
+        composer.draft.target = last
+        composer.draft.selectedOn = work.url
+        XCTAssertNil(composer.modelRevision)
+        await composer.discover(defaults: defaults)
+        XCTAssertNotNil(composer.modelRevision)
+        composer.draft.submittedTo = work.url
+        XCTAssertNil(composer.modelRevision)
+        composer.draft.submittedTo = nil
+        XCTAssertNotNil(composer.modelRevision)
+        composer.rows = [Destination(id: "first", title: "First", detail: "Work"), last]
+        composer.reset()
+        XCTAssertEqual(composer.draft.target, last)
     }
 
     func testStaleRemoveCannotRemoveAnotherPhoto() {

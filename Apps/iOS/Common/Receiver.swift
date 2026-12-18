@@ -132,6 +132,15 @@ extension Receiver {
         return machine.replacingOccurrences(of: "-", with: " ").capitalized
     }
 
+    // Compare only receiver origins. Keep the stored URL intact for old drafts.
+    func matches(_ other: URL?) -> Bool {
+        guard let other, other.scheme == url.scheme, other.user == nil, other.password == nil,
+              other.query == nil, other.fragment == nil, ["", "/"].contains(other.path) else { return false }
+        let defaultPort = url.scheme == "https" ? 443 : 80
+        return url.host?.lowercased() == other.host?.lowercased()
+            && (url.port ?? defaultPort) == (other.port ?? defaultPort)
+    }
+
     // Share the token only with HTTPS peers advertised by the configured
     // receiver on its own Tailscale network. A draft URL is never authority.
     func environments(_ addresses: [String]) -> [Receiver] {
@@ -142,7 +151,7 @@ extension Receiver {
             guard let peer = try? Receiver(address: address, token: token),
                   peer.url.scheme == "https",
                   peer.url.host?.lowercased().split(separator: ".").dropFirst() == domain,
-                  !result.contains(where: { $0.url.host == peer.url.host && $0.url.port == peer.url.port })
+                  !result.contains(where: { $0.matches(peer.url) })
             else { continue }
             result.append(peer)
         }
@@ -150,6 +159,7 @@ extension Receiver {
     }
 
     func preferred(in choices: [Receiver], saved: String?) -> Receiver {
-        choices.first { $0.url.absoluteString == saved } ?? choices.first { $0.machine == "work-mac" } ?? self
+        let endpoint = saved.flatMap { URL(string: $0) }
+        return choices.first { $0.matches(endpoint) } ?? choices.first { $0.machine == "work-mac" } ?? self
     }
 }

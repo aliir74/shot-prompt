@@ -18,15 +18,18 @@ enum SharePayload {
                 }
             }
             guard let bytes, !bytes.isEmpty, !bytes.starts(with: "bplist00".utf8) else { continue }
-            if type == .image {
-                guard bytes.count <= PhoneShot.maxBytes,
-                      let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-                      CGImageSourceGetCount(source) > 0 else { continue }
-            }
-            return try checked(bytes)
+            if let usable = try? checked(bytes, type) { return usable }
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            item.loadItem(forTypeIdentifier: type.identifier, options: nil) { value, error in
+        // Object-only providers may also register a concrete image type.
+        for identifier in formats {
+            if let data = try? await object(item, type, identifier) { return data }
+        }
+        return try await object(item, type, type.identifier)
+    }
+
+    private static func object(_ item: NSItemProvider, _ type: UTType, _ identifier: String) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            item.loadItem(forTypeIdentifier: identifier, options: nil) { value, error in
                 do {
                     let result: Data
                     switch value {
@@ -47,15 +50,19 @@ enum SharePayload {
                     default:
                         throw error ?? Problem("Could not read the shared item.")
                     }
-                    continuation.resume(returning: try checked(result))
+                    continuation.resume(returning: try checked(result, type))
                 } catch { continuation.resume(throwing: error) }
             }
         }
     }
 
-    private static func checked(_ data: Data) throws -> Data {
+    private static func checked(_ data: Data, _ type: UTType) throws -> Data {
         guard !data.isEmpty, data.count <= PhoneShot.maxBytes else {
             throw Problem("Use a nonempty attachment under 25 MB.")
+        }
+        if type == .image {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetCount(source) > 0 else { throw Problem("Could not read this image.") }
         }
         return data
     }
