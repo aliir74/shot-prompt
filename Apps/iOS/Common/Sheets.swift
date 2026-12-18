@@ -11,6 +11,15 @@ struct ConnectionSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let current = composer.defaultReceiver, composer.environments.count > 1 {
+                    Section("New prompts") {
+                        Picker("Default environment", selection: Binding(get: { current.url }, set: { url in
+                            if let next = composer.environments.first(where: { $0.url == url }) { composer.setDefault(next) }
+                        })) {
+                            ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
+                        }
+                    }
+                }
                 Section {
                     TextField("https://your-mac.ts.net:8444", text: $address)
                         .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
@@ -41,7 +50,7 @@ struct ConnectionSheet: View {
                     else { Text("Test and connect").bold() }
                 }
                 .disabled(address.isEmpty || token.isEmpty || checking)
-                if composer.receiver != nil {
+                if composer.connection != nil {
                     Button("Disconnect", role: .destructive) {
                         do {
                             try Receiver.forget()
@@ -53,16 +62,16 @@ struct ConnectionSheet: View {
                 Link("Mac setup guide", destination: URL(string: "https://github.com/aliir74/shot-prompt/tree/main/ios")!)
             }
             .disabled(checking)
-            .navigationTitle("Connection")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Cancel") { dismiss() }.disabled(checking) }
+            .toolbar { Button("Done") { dismiss() }.disabled(checking) }
             .interactiveDismissDisabled(checking)
             .onAppear {
-                address = composer.receiver?.url.absoluteString ?? ""
-                token = composer.receiver?.token ?? ""
+                address = composer.connection?.url.absoluteString ?? ""
+                token = composer.connection?.token ?? ""
             }
             .onChange(of: address) { _, new in
-                if let old = composer.receiver, old.url.absoluteString != new && token == old.token { token = "" }
+                if let old = composer.connection, old.url.absoluteString != new && token == old.token { token = "" }
             }
         }
     }

@@ -62,6 +62,15 @@ final class PhoneReceiverTests: XCTestCase {
         XCTAssertNil(sharedWebLink(URL(fileURLWithPath: "/path")))
     }
 
+    func testEnvironmentDiscoveryRequiresAuthentication() throws {
+        let peers = ["https://work-mac.example.ts.net:8444", "https://home-mac.example.ts.net:8444"]
+        ctx = ReceiverContext(token: "secret", defaultRoot: "/work", projects: { [] },
+                              saveImage: imageSaver(dir: directory), dispatch: { _, _, _ in (false, "") },
+                              peers: peers)
+        XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/v1/environments"), ctx, phone: receiver).status, 401)
+        XCTAssertEqual(try decoder.decode([String].self, from: post(.environments, "").body), peers)
+    }
+
     func testLookupAndValidation() throws {
         XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/v1/destinations"), ctx, phone: receiver).status, 401)
         XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/v1/destinations"), ctx).status, 404)

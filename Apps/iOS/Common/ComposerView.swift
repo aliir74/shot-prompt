@@ -14,6 +14,7 @@ struct ComposerView: View {
     @State private var sheet: Sheet?
     @State private var photos: [PhotosPickerItem] = []
     @FocusState private var typing: Bool
+    @ScaledMetric(relativeTo: .body) private var editorHeight = 130
 
     private var locked: Bool { composer.busy || composer.importing || composer.draft.submittedTo != nil }
 
@@ -24,7 +25,7 @@ struct ComposerView: View {
                     if let receipt = composer.receipt {
                         sent(receipt)
                     } else {
-                        if composer.receiver == nil { setup }
+                        if composer.connection == nil { setup }
                         editor.disabled(locked)
                         if composer.receiver != nil {
                             destination.disabled(locked)
@@ -62,7 +63,7 @@ struct ComposerView: View {
                     else { Button("Saved", systemImage: "tray") { sheet = .saved }.disabled(composer.busy || composer.importing) }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Connection", systemImage: "gearshape") { sheet = .connection }.disabled(composer.busy)
+                    Button("Settings", systemImage: "gearshape") { sheet = .connection }.disabled(composer.busy)
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -75,7 +76,8 @@ struct ComposerView: View {
                 case .saved: SavedSheet(composer: composer)
                 }
             }
-            .task { await composer.refresh() }
+            .task(id: composer.discovery) { await composer.discover() }
+            .task(id: composer.receiver) { await composer.refresh() }
             .task(id: composer.modelRevision) { await composer.loadModels() }
         }
     }
@@ -149,8 +151,21 @@ struct ComposerView: View {
                         .accessibilityLabel("Remove shared text \(index + 1)")
                 }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
             }
-            TextField("What should T3 do?", text: $composer.draft.prompt, axis: .vertical)
-                .lineLimit(4...10).focused($typing).font(.body)
+            // Give the text view its own stable scrolling area. Resizing a
+            // vertical field inside this ScrollView can clip the text layer.
+            TextEditor(text: $composer.draft.prompt)
+                .id(composer.draft.id)
+                .focused($typing)
+                .font(.body).foregroundStyle(.primary)
+                .scrollContentBackground(.hidden)
+                .frame(height: editorHeight)
+                .overlay(alignment: .topLeading) {
+                    if composer.draft.prompt.isEmpty {
+                        Text("What should T3 do?").foregroundStyle(.tertiary)
+                            .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel("What should T3 do?")
             Divider()
             HStack(spacing: 16) {
                 if composer.draft.images.count < PhoneShot.maxImages {
@@ -206,6 +221,18 @@ struct ComposerView: View {
             Text(composer.draft.target?.thread != nil ? "Continue thread" : "New thread in")
                 .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             VStack(spacing: 14) {
+                if let current = composer.receiver, composer.environments.count > 1 {
+                    HStack {
+                        Label(composer.draft.target?.environment == nil ? "Environment" : "Receiver", systemImage: "desktopcomputer")
+                        Spacer()
+                        Picker("Environment", selection: Binding(get: { current.url }, set: { url in
+                            if let next = composer.environments.first(where: { $0.url == url }) { composer.choose(next) }
+                        })) {
+                            ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
+                        }.labelsHidden().pickerStyle(.menu)
+                    }.font(.subheadline)
+                    Divider()
+                }
                 Button { sheet = .targets } label: {
                     HStack {
                         if let target = composer.draft.target { TargetLabel(target: target) }
@@ -214,7 +241,7 @@ struct ComposerView: View {
                         Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                if let target = composer.draft.target, target.thread == nil {
+                if let target = composer.draft.target, target.thread == nil, composer.draft.submittedTo == nil {
                     Divider()
                     modelMenus
                 }
@@ -262,7 +289,9 @@ struct ComposerView: View {
                 HStack {
                     if let target = composer.draft.target {
                         Button { typing = false; sheet = .targets } label: {
-                            Label(target.title, systemImage: target.thread == nil ? "folder" : "bubble.left")
+                            let mac = target.environment == nil ? composer.receiver?.name : nil
+                            Label([mac, target.title].compactMap { $0 }.joined(separator: " · "),
+                                  systemImage: target.thread == nil ? "folder" : "bubble.left")
                                 .lineLimit(1).font(.subheadline.weight(.medium))
                         }
                     }

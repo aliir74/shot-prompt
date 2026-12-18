@@ -3,7 +3,34 @@ import PhotosUI
 
 @MainActor
 final class Composer: ObservableObject {
-    @Published var receiver = Receiver.load()
+    @Published var connection = Receiver.load()
+    @Published var receiver: Receiver?
+    @Published var environments: [Receiver] = []
+    @Published private(set) var discovery = UUID()
+    @Published private var preference: String?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = Draft.defaults) {
+        self.defaults = defaults
+    }
+
+    var defaultReceiver: Receiver? {
+        connection?.preferred(in: environments, saved: preference) ?? receiver
+    }
+
+    func setDefault(_ value: Receiver) {
+        guard environments.contains(value) else { return }
+        defaults.set(value.url.absoluteString, forKey: "defaultReceiver")
+        syncDefault()
+    }
+
+    func syncDefault() {
+        let saved = defaults.string(forKey: "defaultReceiver")
+        guard preference != saved else { return }
+        preference = saved
+        if draft.isEmpty, let next = defaultReceiver { choose(next) }
+    }
+
     @Published var draft = Draft()
     @Published var rows: [Destination] = []
     @Published var models: ThreadModels?
@@ -16,7 +43,20 @@ final class Composer: ObservableObject {
     @Published var importing = false
     @Published var files: [URL] = []
 
-    @Published private(set) var modelRevision = UUID()
+    @Published private var modelGeneration = UUID()
+
+    struct ModelRevision: Equatable {
+        let generation: UUID
+        let draftID: UUID
+    }
+
+    // A rejected submission gets a new draft ID. SwiftUI can skip the
+    // intermediate locked state if the rejection happens in the same frame.
+    var modelRevision: ModelRevision? {
+        guard let receiver, receiver.matches(draft.selectedOn),
+              let target = draft.target, target.thread == nil, draft.submittedTo == nil else { return nil }
+        return ModelRevision(generation: modelGeneration, draftID: draft.id)
+    }
 
     var canSend: Bool {
         receiver != nil && draft.target != nil && !busy && !importing
@@ -24,35 +64,95 @@ final class Composer: ObservableObject {
     }
 
     func connect(_ value: Receiver?) {
+        let sameConnection = connection?.matches(value?.url) == true && connection?.token == value?.token
+        connection = value
+        discovery = UUID()
+        if sameConnection { return }
+        environments = []
+        receiver = nil
+        rows = []
+        if draft.submittedTo == nil {
+            select(nil)
+            draft.selectedOn = nil
+        }
+    }
+
+    func discover() async {
+        guard let connection else { return }
+        let revision = discovery
+        // Older receivers have no peer list and still work as a single Mac.
+        var directory = connection
+        if directory.peers == nil {
+            let peers: [String]? = try? await connection.call(.environments, "")
+            guard !Task.isCancelled, revision == discovery else { return }
+            if let peers, !peers.isEmpty {
+                directory.peers = peers
+                if Receiver.load() == connection {
+                    do {
+                        try directory.save()
+                        self.connection = directory
+                    } catch { self.error = error.localizedDescription }
+                }
+            }
+        }
+        environments = directory.environments(directory.peers ?? [])
+        preference = defaults.string(forKey: "defaultReceiver")
+        restoreReceiver()
+    }
+
+    private func restoreReceiver() {
+        let saved = draft.submittedTo ?? draft.selectedOn
+        let match = environments.first { $0.matches(saved) }
+        let next = match ?? defaultReceiver
+        if next != receiver {
+            rows = []
+            modelGeneration = UUID()
+        }
+        receiver = next
+        if draft.submittedTo == nil && next?.matches(draft.selectedOn) != true {
+            select(nil)
+            draft.selectedOn = next?.url
+        }
+        suggestProject()
+    }
+
+    private func suggestProject() {
+        guard draft.target == nil, let receiver else { return }
+        // The Share Extension can change the suggestion while this app stays open.
+        let recent = defaults.dictionary(forKey: "recent")
+        let date = recent?["date"] as? Date ?? .distantPast
+        let prior = (recent?["receiver"] as? String).flatMap { URL(string: $0) }
+        let last = date.timeIntervalSinceNow > -900 && receiver.matches(prior)
+            ? rows.first { $0.thread == nil && $0.id == recent?["id"] as? String } : nil
+        select(last ?? rows.first { $0.thread == nil })
+    }
+
+    func choose(_ value: Receiver) {
+        guard draft.submittedTo == nil, !busy, value != receiver, environments.contains(value) else { return }
         receiver = value
         rows = []
-        if draft.submittedTo == nil { select(nil) }
-        Draft.defaults.removeObject(forKey: "recent")
-        Task { await refresh() }
+        error = nil
+        select(nil)
+        draft.selectedOn = value.url
     }
 
     func refresh() async {
         guard let receiver else { return }
         loading = true
-        defer { loading = false }
+        defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
         do {
             let results = try await receiver.destinations()
-            guard receiver == self.receiver else { return }
+            guard !Task.isCancelled, receiver == self.receiver else { return }
             rows = results
-            if draft.target == nil {
-                let last = Draft.defaults.dictionary(forKey: "recent")
-                let recent = (last?["date"] as? Date)?.timeIntervalSinceNow ?? -.infinity
-                let pick = recent > -900 ? results.first { $0.id == last?["id"] as? String } : nil
-                select(pick ?? results.first { $0.thread == nil })
-            }
+            suggestProject()
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            if !Task.isCancelled, receiver == self.receiver { self.error = error.localizedDescription }
         }
     }
 
     func select(_ target: Destination?) {
         guard target?.id != draft.target?.id else { return }
-        modelRevision = UUID()
+        modelGeneration = UUID()
         draft.target = target
         draft.selectedOn = receiver?.url
         draft.model = nil
@@ -61,17 +161,14 @@ final class Composer: ObservableObject {
     }
 
     func loadModels() async {
-        let request = modelRevision
-        guard let receiver, let target = draft.target, target.thread == nil else { return }
+        guard let request = modelRevision, let receiver, let target = draft.target else { return }
         modelError = nil
         do {
             var catalog: ThreadModels = try await receiver.call(.models, target.id)
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
             catalog.restore(draft.model)
             models = catalog
-            if draft.submittedTo == nil {
-                draft.model = catalog.selection.isEmpty ? nil : catalog.selection
-            }
+            draft.model = catalog.selection.isEmpty ? nil : catalog.selection
         } catch {
             if !Task.isCancelled, request == modelRevision { modelError = error.localizedDescription }
         }
@@ -82,27 +179,44 @@ final class Composer: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
+    // The intent opens the app before its screenshot is ready. Never
+    // replace text entered while waiting. The intent already saved the file.
+    func receiveCapture(_ url: URL) throws {
+        if receipt != nil || draft.isEmpty { return try load(url) }
+        let incoming = try Draft.read(url)
+        guard incoming.id != draft.id else { return }
+        guard draft.submittedTo == nil, draft.images.count + incoming.images.count <= PhoneShot.maxImages else {
+            notice = "New screenshot in Saved. Your current prompt is still here."
+            return
+        }
+        var merged = draft
+        merged.images += incoming.images
+        // Save the combined draft before retiring the intent's temporary copy.
+        try merged.save(to: url.deletingLastPathComponent().appendingPathComponent(merged.id.uuidString))
+        draft = merged
+        do { try FileManager.default.removeItem(at: url) }
+        catch { notice = "A separate copy of this screenshot remains in Saved." }
+    }
+
     func load(_ url: URL) throws {
         let saved = try Draft.read(url)
         if receipt == nil && !draft.isEmpty && draft.id != saved.id { try draft.save() }
         models = nil
         modelError = nil
-        modelRevision = UUID()
+        modelGeneration = UUID()
         draft = saved
-        if draft.submittedTo == nil && draft.selectedOn != receiver?.url { select(nil) }
-        if draft.target == nil { select(rows.first { $0.thread == nil }) }
+        if receiver != nil { restoreReceiver() }
         receipt = nil
         notice = nil
         error = nil
     }
 
     func reset() {
-        let sameMac = receiver != nil && (draft.submittedTo ?? draft.selectedOn) == receiver?.url
-        let target = sameMac ? draft.target : rows.first { $0.thread == nil }
         draft = Draft()
         models = nil
         modelError = nil
-        select(target)
+        modelGeneration = UUID()
+        restoreReceiver()
         receipt = nil
         notice = nil
         error = nil
@@ -139,7 +253,7 @@ final class Composer: ObservableObject {
             error = "Shorten the prompt or shared text to 64 KB."
             return
         }
-        guard draft.submittedTo == nil || draft.submittedTo == receiver.url else {
+        guard draft.submittedTo == nil || receiver.matches(draft.submittedTo) else {
             error = "Reconnect to the original Mac before checking this send."
             return
         }
@@ -147,8 +261,9 @@ final class Composer: ObservableObject {
         defer { busy = false }
         let shot = PhoneShot(id: draft.id, target: target, prompt: draft.message,
                              images: draft.images, model: draft.model)
+        let previous = draft.submittedTo
         draft.submittedTo = receiver.url
-        guard store() else { draft.submittedTo = nil; return }
+        guard store() else { draft.submittedTo = previous; return }
         do {
             // Reuse the immutable submission and UUID after a lost response.
             var result: PhoneReceipt = try await receiver.call(.send, shot)
@@ -162,7 +277,10 @@ final class Composer: ObservableObject {
             case .failed:
                 unlockForEditing(result.message)
             case .sent:
-                Draft.defaults.set(["id": target.id, "date": Date()], forKey: "recent")
+                if target.thread == nil {
+                    defaults.set(["id": target.id, "date": Date(), "receiver": receiver.url.absoluteString],
+                                 forKey: "recent")
+                }
                 receipt = result
                 try draft.remove()
             }

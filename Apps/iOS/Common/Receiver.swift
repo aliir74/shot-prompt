@@ -22,6 +22,9 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 struct Receiver: Codable, Equatable {
     let url: URL
     let token: String
+    // Cached with the credential, so an unavailable directory does not
+    // silently change the destination. Nil on pre-discovery installations.
+    var peers: [String]?
 
     init(address: String, token: String) throws {
         let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -80,21 +83,21 @@ struct Receiver: Codable, Equatable {
     private struct Failure: Decodable { let message: String }
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
     func call<Input: Encodable, Output: Decodable>(_ route: PhoneRoute, _ input: Input) async throws -> Output {
-        var request = URLRequest(url: url.appendingPathComponent(route.rawValue), timeoutInterval: 25)
+        var request = URLRequest(url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let data = try JSONEncoder().encode(input)
         guard data.count <= PhoneShot.maxBytes else { throw Rejection(message: "Remove an attachment to fit the 25 MB request limit.") }
         request.httpBody = data
-        let (body, response) = try await Self.session.data(for: request)
+        let (body, response) = try await perform(request)
         guard let http = response as? HTTPURLResponse else { throw Problem("The receiver did not answer.") }
         guard (200...299).contains(http.statusCode) else {
             if http.statusCode == 400 && route == .send {
                 throw Rejection(message: (try? JSONDecoder().decode(Failure.self, from: body))?.message
                                 ?? "Select the destination again and check your attachments.")
             }
-            if http.statusCode == 401 { throw Problem("The Mac rejected the token. Check Connection.") }
+            if http.statusCode == 401 { throw Problem("The Mac rejected the token. Check Settings.") }
             if http.statusCode == 404 && route != .status {
                 throw Problem("Update ShotPrompt on the Mac and check that it uses t3-dispatch.")
             }
@@ -104,7 +107,59 @@ struct Receiver: Codable, Equatable {
         return try JSONDecoder().decode(Output.self, from: body)
     }
 
+    // A share can wake the VPN. Retry once on the same URL with the same
+    // bytes and UUID, so a lost acknowledgment cannot start a second turn.
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do { return try await Self.session.data(for: request) }
+        catch let error as URLError where [.networkConnectionLost, .notConnectedToInternet,
+                                           .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code) {
+            try await Task.sleep(for: .milliseconds(750))
+            return try await Self.session.data(for: request)
+        }
+    }
+
     func destinations(_ query: String = "") async throws -> [Destination] {
         try await call(.destinations, query)
+    }
+}
+
+extension Receiver {
+    private var machine: String { url.host?.lowercased().components(separatedBy: ".").first ?? "" }
+
+    var name: String {
+        if machine.hasSuffix("personal-mac") { return "Home Mac" }
+        if machine.hasSuffix("office-mac") { return "Office Mac" }
+        return machine.replacingOccurrences(of: "-", with: " ").capitalized
+    }
+
+    // Compare only receiver origins. Keep the stored URL intact for old drafts.
+    func matches(_ other: URL?) -> Bool {
+        guard let other, other.scheme == url.scheme, other.user == nil, other.password == nil,
+              other.query == nil, other.fragment == nil, ["", "/"].contains(other.path) else { return false }
+        let defaultPort = url.scheme == "https" ? 443 : 80
+        return url.host?.lowercased() == other.host?.lowercased()
+            && (url.port ?? defaultPort) == (other.port ?? defaultPort)
+    }
+
+    // Share the token only with HTTPS peers advertised by the configured
+    // receiver on its own Tailscale network. A draft URL is never authority.
+    func environments(_ addresses: [String]) -> [Receiver] {
+        var result = [self]
+        let domain = url.host?.lowercased().split(separator: ".").dropFirst() ?? []
+        guard domain.count == 3, domain.suffix(2) == ["ts", "net"] else { return result }
+        for address in addresses {
+            guard let peer = try? Receiver(address: address, token: token),
+                  peer.url.scheme == "https",
+                  peer.url.host?.lowercased().split(separator: ".").dropFirst() == domain,
+                  !result.contains(where: { $0.matches(peer.url) })
+            else { continue }
+            result.append(peer)
+        }
+        return result
+    }
+
+    func preferred(in choices: [Receiver], saved: String?) -> Receiver {
+        let endpoint = saved.flatMap { URL(string: $0) }
+        return choices.first { $0.matches(endpoint) } ?? choices.first { $0.machine == "work-mac" } ?? self
     }
 }

@@ -14,7 +14,8 @@ struct ShotPromptApp: App {
                 .onChange(of: phase) { _, value in
                     if value == .active {
                         let current = Receiver.load()
-                        if !composer.busy, current != composer.receiver { composer.connect(current) }
+                        if !composer.busy, current != composer.connection { composer.connect(current) }
+                        composer.syncDefault()
                         consumeCapture()
                     }
                     if value == .background && !composer.draft.isEmpty && composer.receipt == nil {
@@ -31,7 +32,7 @@ struct ShotPromptApp: App {
         guard !composer.busy, !composer.importing, let id = Draft.defaults.string(forKey: "capture"),
               UUID(uuidString: id) != nil else { return }
         do {
-            try composer.load(Draft.folder.appendingPathComponent(id))
+            try composer.receiveCapture(Draft.folder.appendingPathComponent(id))
             Draft.defaults.removeObject(forKey: "capture")
         } catch {
             if (error as? CocoaError)?.code == .fileReadNoSuchFile {
