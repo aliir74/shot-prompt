@@ -82,7 +82,7 @@ struct TargetLabel: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: target.thread == nil ? "folder" : "bubble.left.and.bubble.right")
-                .frame(width: 24).foregroundStyle(Color.accentColor)
+                .frame(width: 24).foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 3) {
                 Text(target.title).font(.body.weight(.medium)).lineLimit(2)
                 Text(target.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -146,7 +146,7 @@ struct TargetSheet: View {
                         HStack {
                             TargetLabel(target: target)
                             if composer.draft.target?.id == target.id {
-                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
                             }
                         }
                     }.buttonStyle(.plain)

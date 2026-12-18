@@ -13,6 +13,19 @@ struct Draft: Codable, Identifiable {
     var submittedTo: URL?
     var isEmpty: Bool { prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && context.isEmpty }
 
+    // Observe identity and count together. Loading a draft can change both at once.
+    struct Gallery: Equatable {
+        let draftID: UUID
+        let count: Int
+
+        func page(after old: Gallery, current: Int) -> Int {
+            guard draftID == old.draftID, count > 0 else { return 0 }
+            return count > old.count ? count - 1 : min(current, count - 1)
+        }
+    }
+
+    var gallery: Gallery { Gallery(draftID: id, count: images.count) }
+
     var message: String {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !context.isEmpty else { return text }
