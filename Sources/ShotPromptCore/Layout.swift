@@ -7,7 +7,7 @@ public func clamp(origin: CGPoint, size: CGSize, in visible: CGRect, margin: CGF
             y: min(max(origin.y, visible.minY + margin), visible.maxY - size.height - margin))
 }
 
-public let iconSize: CGFloat = 56
+public let iconSize: CGFloat = 64
 
 // The icon sits just inside the capture's top-left corner (screen coordinates,
 // y up). Without the capture's region, it sits just past the mouse, which is

@@ -18,20 +18,20 @@ final class LayoutTests: XCTestCase {
         let mouse = CGPoint(x: 600, y: 200)
         // Inside the capture's top-left corner, not by the mouse.
         let capture = CGRect(x: 200, y: 200, width: 400, height: 300)
-        XCTAssertEqual(iconOrigin(capture: capture, mouse: mouse, visible: screen), CGPoint(x: 208, y: 436))
+        XCTAssertEqual(iconOrigin(capture: capture, mouse: mouse, visible: screen), CGPoint(x: 208, y: 428))
         // A capture at the top-left of the screen keeps the icon on it.
         XCTAssertEqual(iconOrigin(capture: CGRect(x: -5, y: 700, width: 100, height: 110), mouse: mouse,
-                                  visible: screen), CGPoint(x: 8, y: 736))
+                                  visible: screen), CGPoint(x: 8, y: 728))
         // No region known: just past the mouse.
-        XCTAssertEqual(iconOrigin(capture: nil, mouse: CGPoint(x: 400, y: 400), visible: screen), CGPoint(x: 408, y: 336))
+        XCTAssertEqual(iconOrigin(capture: nil, mouse: CGPoint(x: 400, y: 400), visible: screen), CGPoint(x: 408, y: 328))
         // At the bottom right corner it stays on screen.
-        XCTAssertEqual(iconOrigin(capture: nil, mouse: CGPoint(x: 999, y: 1), visible: screen), CGPoint(x: 936, y: 8))
+        XCTAssertEqual(iconOrigin(capture: nil, mouse: CGPoint(x: 999, y: 1), visible: screen), CGPoint(x: 928, y: 8))
     }
 
     func testPanelOrigin() {
-        let icon = CGRect(x: 408, y: 336, width: 56, height: 56)
+        let icon = CGRect(x: 408, y: 328, width: iconSize, height: iconSize)
         XCTAssertEqual(panelOrigin(iconFrame: icon, panelHeight: 84, visible: screen), CGPoint(x: 408, y: 308))
-        let corner = CGRect(x: 936, y: 8, width: 56, height: 56)
+        let corner = CGRect(x: 928, y: 8, width: iconSize, height: iconSize)
         XCTAssertEqual(panelOrigin(iconFrame: corner, panelHeight: 84, visible: screen), CGPoint(x: 512, y: 8))
         XCTAssertEqual(PanelMetrics.width, 480)
         XCTAssertEqual(PanelMetrics.minHeight, 126)
