@@ -8,19 +8,23 @@ final class Composer: ObservableObject {
     @Published var environments: [Receiver] = []
     @Published private(set) var discovery = UUID()
     @Published private var preference: String?
-    private var recent: [String: Any]?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = Draft.defaults) {
+        self.defaults = defaults
+    }
 
     var defaultReceiver: Receiver? {
         connection?.preferred(in: environments, saved: preference) ?? receiver
     }
 
-    func setDefault(_ value: Receiver, defaults: UserDefaults = Draft.defaults) {
+    func setDefault(_ value: Receiver) {
         guard environments.contains(value) else { return }
         defaults.set(value.url.absoluteString, forKey: "defaultReceiver")
-        syncDefault(defaults: defaults)
+        syncDefault()
     }
 
-    func syncDefault(defaults: UserDefaults = Draft.defaults) {
+    func syncDefault() {
         let saved = defaults.string(forKey: "defaultReceiver")
         guard preference != saved else { return }
         preference = saved
@@ -41,12 +45,17 @@ final class Composer: ObservableObject {
 
     @Published private var modelGeneration = UUID()
 
-    // SwiftUI must restart the lookup when discovery finishes or a rejected
-    // submission becomes editable, even if the project did not change.
-    var modelRevision: UUID? {
+    struct ModelRevision: Equatable {
+        let generation: UUID
+        let draftID: UUID
+    }
+
+    // A rejected submission gets a new draft ID. SwiftUI can skip the
+    // intermediate locked state if the rejection happens in the same frame.
+    var modelRevision: ModelRevision? {
         guard let receiver, receiver.matches(draft.selectedOn),
               let target = draft.target, target.thread == nil, draft.submittedTo == nil else { return nil }
-        return modelGeneration
+        return ModelRevision(generation: modelGeneration, draftID: draft.id)
     }
 
     var canSend: Bool {
@@ -68,7 +77,7 @@ final class Composer: ObservableObject {
         }
     }
 
-    func discover(defaults: UserDefaults = Draft.defaults) async {
+    func discover() async {
         guard let connection else { return }
         let revision = discovery
         // Older receivers have no peer list and still work as a single Mac.
@@ -88,7 +97,6 @@ final class Composer: ObservableObject {
         }
         environments = directory.environments(directory.peers ?? [])
         preference = defaults.string(forKey: "defaultReceiver")
-        recent = defaults.dictionary(forKey: "recent")
         restoreReceiver()
     }
 
@@ -110,6 +118,8 @@ final class Composer: ObservableObject {
 
     private func suggestProject() {
         guard draft.target == nil, let receiver else { return }
+        // The Share Extension can change the suggestion while this app stays open.
+        let recent = defaults.dictionary(forKey: "recent")
         let date = recent?["date"] as? Date ?? .distantPast
         let prior = (recent?["receiver"] as? String).flatMap { URL(string: $0) }
         let last = date.timeIntervalSinceNow > -900 && receiver.matches(prior)
@@ -268,8 +278,8 @@ final class Composer: ObservableObject {
                 unlockForEditing(result.message)
             case .sent:
                 if target.thread == nil {
-                    recent = ["id": target.id, "date": Date(), "receiver": receiver.url.absoluteString]
-                    Draft.defaults.set(recent, forKey: "recent")
+                    defaults.set(["id": target.id, "date": Date(), "receiver": receiver.url.absoluteString],
+                                 forKey: "recent")
                 }
                 receipt = result
                 try draft.remove()

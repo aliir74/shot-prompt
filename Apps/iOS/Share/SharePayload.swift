@@ -18,6 +18,7 @@ enum SharePayload {
                 }
             }
             guard let bytes, !bytes.isEmpty, !bytes.starts(with: "bplist00".utf8) else { continue }
+            if type != .image { return try checked(bytes, type) }
             if let usable = try? checked(bytes, type) { return usable }
         }
         // Object-only providers may also register a concrete image type.

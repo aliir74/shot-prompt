@@ -66,6 +66,23 @@ final class PhoneTests: XCTestCase {
         XCTAssertNoThrow(try Draft.jpeg(payload))
     }
 
+    func testOversizedFileBackedPDFReportsLimit() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(count: PhoneShot.maxBytes + 1).write(to: url)
+        let file = NSItemProvider()
+        file.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { reply in
+            reply(url, false, nil)
+            return nil
+        }
+        do {
+            _ = try await SharePayload.load(file, .pdf)
+            XCTFail("Accepted oversized PDF")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("25 MB"), error.localizedDescription)
+        }
+    }
+
     func testDuplicateEndpoints() throws {
         let home = try Receiver(address: "Home-Mac.example.ts.net:443", token: "test")
         let peers = home.environments(["https://home-mac.example.ts.net/",
@@ -93,9 +110,9 @@ final class PhoneTests: XCTestCase {
         home.peers = ["https://work-mac.example.ts.net:8444", "https://home-mac.example.ts.net:8444/",
                       "https://other.different.ts.net:8444", "http://wrong.example.ts.net",
                       "https://bad.example.ts.net/path", "https://office-mac.example.ts.net:8444"]
-        let composer = Composer()
+        let composer = Composer(defaults: defaults)
         composer.connect(home)
-        await composer.discover(defaults: defaults)
+        await composer.discover()
         XCTAssertEqual(composer.environments.map(\.name), ["Home Mac", "Work Mac", "Office Mac"])
         XCTAssertEqual(composer.receiver?.name, "Work Mac")
         let project = Destination(id: "a", title: "One", detail: "Work")
@@ -113,10 +130,10 @@ final class PhoneTests: XCTestCase {
         XCTAssertFalse(composer.canSend)
         composer.reset()
         XCTAssertEqual(composer.receiver?.name, "Work Mac")
-        composer.setDefault(home, defaults: defaults)
-        let share = Composer()
+        composer.setDefault(home)
+        let share = Composer(defaults: defaults)
         share.connect(home)
-        await share.discover(defaults: defaults)
+        await share.discover()
         XCTAssertEqual(share.receiver, home)
         share.draft.submittedTo = home.url
         share.choose(share.environments[1])
@@ -124,7 +141,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testLateCaptureDoesNotReplaceTyping() throws {
-        let composer = Composer()
+        let composer = Composer(defaults: .standard)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         var incoming = Draft()
@@ -144,7 +161,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testLateCaptureStaysSavedForFullOrSubmittedDraft() throws {
-        let composer = Composer()
+        let composer = Composer(defaults: .standard)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         var incoming = Draft()
@@ -165,7 +182,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testPeerCacheUpdateKeepsProjectAndText() async throws {
-        let composer = Composer()
+        let composer = Composer(defaults: .standard)
         var home = try Receiver(address: "home-mac.example.ts.net", token: "test")
         composer.connection = home
         composer.receiver = home
@@ -173,7 +190,7 @@ final class PhoneTests: XCTestCase {
         composer.draft.prompt = "Keep typing"
         home.peers = ["https://work-mac.example.ts.net"]
         composer.connect(home)
-        await composer.discover(defaults: .standard)
+        await composer.discover()
         XCTAssertEqual(composer.receiver?.url, home.url)
         XCTAssertEqual(composer.draft.target?.id, "id")
         XCTAssertEqual(composer.draft.prompt, "Keep typing")
@@ -186,23 +203,34 @@ final class PhoneTests: XCTestCase {
         var work = try Receiver(address: "work-mac.example.ts.net", token: "test")
         work.peers = []
         defaults.set(["id": "last", "date": Date(), "receiver": work.url.absoluteString], forKey: "recent")
-        let composer = Composer()
+        let composer = Composer(defaults: defaults)
         composer.connect(work)
         let last = Destination(id: "last", title: "Last", detail: "Work")
         composer.draft.target = last
         composer.draft.selectedOn = work.url
         XCTAssertNil(composer.modelRevision)
-        await composer.discover(defaults: defaults)
-        XCTAssertNotNil(composer.modelRevision)
+        await composer.discover()
+        let original = try XCTUnwrap(composer.modelRevision)
         composer.draft.submittedTo = work.url
         XCTAssertNil(composer.modelRevision)
+        // A synchronous rejection can get a new draft ID before SwiftUI
+        // observes the intermediate submitted state.
+        composer.draft.id = UUID()
         composer.draft.submittedTo = nil
-        XCTAssertNotNil(composer.modelRevision)
+        XCTAssertNotEqual(try XCTUnwrap(composer.modelRevision), original)
         composer.rows = [Destination(id: "first", title: "First", detail: "Work"), last]
         composer.loading = true
         composer.reset()
         XCTAssertTrue(composer.loading)
         XCTAssertEqual(composer.draft.target, last)
+        // The extension writes the recent project while the app stays alive.
+        let other = Destination(id: "other", title: "Other", detail: "Work")
+        composer.rows.append(other)
+        defaults.set(["id": "other", "date": Date(), "receiver": work.url.absoluteString], forKey: "recent")
+        composer.syncDefault()
+        XCTAssertEqual(composer.draft.target, last)
+        composer.reset()
+        XCTAssertEqual(composer.draft.target, other)
     }
 
     func testStaleRemoveCannotRemoveAnotherPhoto() {
@@ -214,7 +242,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testReopeningSameProjectRefreshesModels() throws {
-        let composer = Composer()
+        let composer = Composer(defaults: .standard)
         composer.receiver = try Receiver(address: "one.test", token: "test")
         let target = Destination(id: "one", title: "One", detail: "Example")
         composer.select(target)
@@ -231,7 +259,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testChangingReceiversDoesNotCopyPendingTarget() throws {
-        let composer = Composer()
+        let composer = Composer(defaults: .standard)
         let target = Destination(id: "a", title: "A", detail: "First")
         let current = Destination(id: "b", title: "B", detail: "Second")
         composer.draft.target = target
