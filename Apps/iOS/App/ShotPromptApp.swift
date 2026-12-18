@@ -9,7 +9,6 @@ struct ShotPromptApp: App {
     var body: some Scene {
         WindowGroup {
             ComposerView(composer: composer)
-                .tint(.indigo)
                 .onAppear { consumeCapture() }
                 .onChange(of: phase) { _, value in
                     if value == .active {

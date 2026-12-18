@@ -10,8 +10,9 @@ final class ShareController: UIViewController {
         composer.importing = true
         let content = ComposerView(composer: composer, close: { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: nil)
-        }).tint(.indigo)
+        })
         let host = UIHostingController(rootView: content)
+        host.overrideUserInterfaceStyle = .dark
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

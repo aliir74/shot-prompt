@@ -3,7 +3,7 @@ import PhotosUI
 import Vision
 
 private enum Sheet: String, Identifiable {
-    case connection, targets, saved
+    case connection, targets, saved, preview
     var id: String { rawValue }
 }
 
@@ -13,188 +13,322 @@ struct ComposerView: View {
     @Environment(\.openURL) var openURL
     @State private var sheet: Sheet?
     @State private var photos: [PhotosPickerItem] = []
+    @State private var page = 0
     @FocusState private var typing: Bool
-    @ScaledMetric(relativeTo: .body) private var editorHeight = 130
+    @ScaledMetric(relativeTo: .body) private var editorHeight = 86
 
     private var locked: Bool { composer.busy || composer.importing || composer.draft.submittedTo != nil }
+    private var images: [Data] { composer.draft.images }
+    private let canvas = Color(red: 0.067, green: 0.071, blue: 0.075)
+    private let lime = Color(red: 0.8, green: 0.984, blue: 0.376)
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+        VStack(spacing: 0) {
+            header
+            GeometryReader { space in
+                ScrollView {
                     if let receipt = composer.receipt {
-                        sent(receipt)
+                        sent(receipt).padding().frame(minHeight: space.size.height)
                     } else {
-                        if composer.connection == nil { setup }
-                        editor.disabled(locked)
-                        if composer.receiver != nil {
-                            destination.disabled(locked)
-                        }
-                        if !typing && !locked && composer.receiver != nil { recent }
-                        if let error = composer.error {
-                            Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
-                                .font(.callout).textSelection(.enabled)
-                            if composer.draft.target == nil && composer.receiver != nil {
-                                Button("Reload destinations") { Task { composer.error = nil; await composer.refresh() } }
+                        VStack(spacing: 12) {
+                            if composer.connection == nil { setup }
+                            if !images.isEmpty {
+                                gallery
+                                    .frame(height: max(206, space.size.height - editorHeight - 168))
+                                    .disabled(locked)
+                            } else if composer.connection != nil && !typing && composer.draft.context.isEmpty {
+                                empty
                             }
+                            context.disabled(locked)
+                            Spacer(minLength: 0)
+                            feedback
+                            dock
                         }
-                        if let notice = composer.notice {
-                            Label(notice, systemImage: "tray").foregroundStyle(.secondary).font(.callout)
-                        }
-                        if !composer.draft.isEmpty && !locked {
-                            Button("Save for later", systemImage: "tray.and.arrow.down") {
-                                if composer.store() {
-                                    if let close { close() }
-                                    else { composer.reset(); composer.notice = "Draft saved on this iPhone." }
-                                }
-                            }.font(.subheadline.weight(.medium))
-                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .frame(minHeight: space.size.height)
                     }
                 }
-                .padding(18)
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("ShotPrompt")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if let close { Button(composer.receipt == nil ? "Cancel" : "Done") { close() }.disabled(composer.busy) }
-                    else { Button("Saved", systemImage: "tray") { sheet = .saved }.disabled(composer.busy || composer.importing) }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") { sheet = .connection }.disabled(composer.busy)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if composer.receipt == nil { sendBar }
-            }
-            .sheet(item: $sheet) { sheet in
-                switch sheet {
+        }
+        .background(canvas.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .tint(lime)
+        .sheet(item: $sheet) { item in
+            Group {
+                switch item {
                 case .connection: ConnectionSheet(composer: composer)
                 case .targets: TargetSheet(composer: composer)
                 case .saved: SavedSheet(composer: composer)
+                case .preview: preview
                 }
             }
-            .task(id: composer.discovery) { await composer.discover() }
-            .task(id: composer.receiver) { await composer.refresh() }
-            .task(id: composer.modelRevision) { await composer.loadModels() }
+            .preferredColorScheme(.dark).tint(lime)
         }
+        .task(id: composer.discovery) { await composer.discover() }
+        .task(id: composer.receiver) { await composer.refresh() }
+        .task(id: composer.modelRevision) { await composer.loadModels() }
+        .onChange(of: composer.draft.id) { page = 0 }
+        .onChange(of: images.count) { old, count in
+            if count > old || page >= count { page = max(0, count - 1) }
+        }
+        .onChange(of: photos) { _, items in importPhotos(items) }
     }
 
-    @ViewBuilder private var recent: some View {
-        let options = composer.rows.filter { $0.thread != nil && $0.id != composer.draft.target?.id }.prefix(3)
-        if !options.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Recent threads").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Search", systemImage: "magnifyingglass") { sheet = .targets }
-                }.font(.subheadline.weight(.medium))
-                VStack(spacing: 12) {
-                    ForEach(options) { target in
-                        if target.id != options.first?.id { Divider() }
-                        Button { composer.select(target) } label: { TargetLabel(target: target) }
-                            .buttonStyle(.plain)
-                    }
-                }.card()
+    private var header: some View {
+        HStack {
+            if let close {
+                Button(composer.receipt == nil ? "Cancel" : "Done", action: close)
+                    .disabled(composer.busy)
+            } else {
+                Button("Saved", systemImage: "tray") { sheet = .saved }
+                    .circleControl().disabled(composer.busy || composer.importing)
             }
+            Spacer()
+            if let current = composer.receiver {
+                Menu {
+                    if composer.environments.count > 1 {
+                        Picker("Environment", selection: Binding(get: { current.url }, set: { url in
+                            if let next = composer.environments.first(where: { $0.url == url }) { composer.choose(next) }
+                        })) {
+                            ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
+                        }.disabled(locked || composer.receipt != nil)
+                    }
+                    Button("Settings", systemImage: "gearshape") { sheet = .connection }
+                } label: {
+                    HStack(spacing: 7) {
+                        if composer.loading { ProgressView().controlSize(.small) }
+                        else { Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7) }
+                        Text(current.name).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.disabled(composer.busy)
+            } else {
+                Text("ShotPrompt")
+            }
+            Spacer()
+            Button("Settings", systemImage: "gearshape") { sheet = .connection }
+                .circleControl().disabled(composer.busy)
         }
+        .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+
+    private var empty: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: "paperplane.fill").font(.system(size: 42)).foregroundStyle(lime)
+            Text("New prompt").font(.title2.bold())
+            Text("Type below or add a screenshot.").foregroundStyle(.secondary)
+            Spacer()
+        }.padding(.vertical, 24).frame(maxWidth: .infinity)
     }
 
     private var setup: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "text.viewfinder").font(.largeTitle).foregroundStyle(.indigo)
+        VStack(spacing: 14) {
+            Image(systemName: "laptopcomputer").font(.largeTitle).foregroundStyle(lime)
             Text("Connect your Mac").font(.title2.bold())
             Text("Send screenshots, links and notes to a new or existing T3 thread.")
-                .font(.callout).foregroundStyle(.secondary)
-            Button("Set up connection") { sheet = .connection }.buttonStyle(.borderedProminent)
-        }.card()
+                .foregroundStyle(.secondary)
+            Button("Set up connection") { sheet = .connection }
+                .buttonStyle(.borderedProminent).foregroundStyle(.black)
+        }.multilineTextAlignment(.center).padding(20)
+    }
+
+    private var gallery: some View {
+        ZStack(alignment: .trailing) {
+            RadialGradient(colors: [.orange.opacity(0.12), .clear], center: .center,
+                           startRadius: 0, endRadius: 200).allowsHitTesting(false)
+            TabView(selection: $page) {
+                ForEach(Array(images.enumerated()), id: \.offset) { index, data in
+                    Button { sheet = .preview } label: {
+                        PhotoPreview(data: data).padding(.horizontal, 48).padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain).tag(index)
+                    .accessibilityLabel("Preview image \(index + 1) of \(images.count)")
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .always : .never))
+            .indexViewStyle(.page(backgroundDisplayMode: .always))
+            if images.indices.contains(page) {
+                let index = page
+                let data = images[index]
+                VStack(spacing: 10) {
+                    Button("Remove image \(index + 1)", systemImage: "xmark") {
+                        composer.draft.images.remove(data, at: index)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Expand", systemImage: "arrow.up.left.and.arrow.down.right") { sheet = .preview }
+                    Button("Extract text from image \(index + 1)", systemImage: "text.viewfinder") { extract(data) }
+                    if images.count < PhoneShot.maxImages { addPhotos(symbol: "plus") }
+                }
+                .buttonStyle(CircleControl()).labelStyle(.iconOnly)
+            }
+        }
+    }
+
+    private var preview: some View {
+        NavigationStack {
+            TabView(selection: $page) {
+                ForEach(Array(images.enumerated()), id: \.offset) { index, data in
+                    PhotoPreview(data: data, expanded: true).tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .always : .never))
+            .navigationTitle("Image \(page + 1) of \(images.count)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { sheet = nil } }
+        }.presentationDetents([.large])
+    }
+
+    private var context: some View {
+        ForEach(Array(composer.draft.context.enumerated()), id: \.offset) { index, text in
+            HStack {
+                Image(systemName: "doc.text").foregroundStyle(.secondary)
+                Text(text).font(.footnote).lineLimit(3).textSelection(.enabled)
+                Spacer()
+                Button("Remove shared text \(index + 1)", systemImage: "xmark.circle.fill") {
+                    composer.draft.context.remove(text, at: index)
+                }.circleControl()
+            }.padding(.leading, 12).background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+        }
+    }
+
+    @ViewBuilder private var feedback: some View {
+        if let error = composer.error {
+            Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                .font(.callout).textSelection(.enabled)
+            if composer.draft.target == nil && composer.receiver != nil {
+                Button("Reload destinations") { Task { composer.error = nil; await composer.refresh() } }
+            }
+        }
+        if let notice = composer.notice {
+            Label(notice, systemImage: "tray").foregroundStyle(.secondary).font(.callout)
+        }
+    }
+
+    private var dock: some View {
+        VStack(spacing: 6) {
+            if composer.receiver != nil {
+                destination.disabled(locked)
+                Divider()
+                if let target = composer.draft.target, target.thread == nil, composer.draft.submittedTo == nil {
+                    modelMenus.disabled(locked)
+                }
+            }
+            editor.disabled(locked)
+            actions
+        }
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
+        .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.115)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 32))
+        .overlay(RoundedRectangle(cornerRadius: 32).strokeBorder(.white.opacity(0.1)))
+    }
+
+    private var destination: some View {
+        Button {
+            typing = false
+            sheet = .targets
+        } label: {
+            HStack(spacing: 10) {
+                if let target = composer.draft.target {
+                    Image(systemName: target.thread == nil ? "folder" : "bubble.left").foregroundStyle(lime)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(target.thread == nil ? "New in \(target.title)" : target.title)
+                            .lineLimit(2)
+                        if target.thread != nil {
+                            Text(target.detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                } else if composer.loading {
+                    ProgressView("Finding destinations…")
+                } else { Text("Choose destination") }
+                Spacer()
+                Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
     }
 
     private var editor: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if !composer.draft.images.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
-                        ForEach(Array(composer.draft.images.enumerated()), id: \.offset) { i, data in
-                            PhotoThumbnail(data: data)
-                                .id(data)
-                                .frame(width: 90, height: 116).clipShape(RoundedRectangle(cornerRadius: 12))
-                                // The scaled image can extend over the adjacent photo's controls.
-                                .allowsHitTesting(false)
-                                .overlay(alignment: .topTrailing) {
-                                    Button { composer.draft.images.remove(data, at: i) } label: {
-                                        Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .black.opacity(0.65))
-                                            .frame(width: 32, height: 32)
-                                            .padding([.leading, .bottom], 12).contentShape(Rectangle())
-                                    }.accessibilityLabel("Remove image \(i+1)")
-                                }
-                                .overlay(alignment: .bottomTrailing) {
-                                    Button { extract(data) } label: {
-                                        Image(systemName: "text.viewfinder").padding(6)
-                                            .background(.regularMaterial, in: Circle()).padding(5)
-                                    }.accessibilityLabel("Extract text from image \(i+1)")
-                                }
-                        }
-                    }
+        // A stable scrolling text area keeps long prompts visible in the Share Extension.
+        TextEditor(text: $composer.draft.prompt)
+            .id(composer.draft.id)
+            .focused($typing)
+            .font(.body).foregroundStyle(.primary)
+            .scrollContentBackground(.hidden)
+            .frame(height: editorHeight)
+            .overlay(alignment: .topLeading) {
+                if composer.draft.prompt.isEmpty {
+                    Text("What should T3 do?").foregroundStyle(.secondary)
+                        .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
                 }
             }
-            ForEach(Array(composer.draft.context.enumerated()), id: \.offset) { index, text in
-                HStack {
-                    Image(systemName: "doc.text").foregroundStyle(.secondary)
-                    Text(text).font(.footnote).lineLimit(3)
-                        .textSelection(.enabled)
-                    Spacer()
-                    Button { composer.draft.context.remove(text, at: index) } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel("Remove shared text \(index + 1)")
-                }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityLabel("What should T3 do?")
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            if images.count < PhoneShot.maxImages {
+                addPhotos(symbol: "photo").circleControl().disabled(locked)
             }
-            // Give the text view its own stable scrolling area. Resizing a
-            // vertical field inside this ScrollView can clip the text layer.
-            TextEditor(text: $composer.draft.prompt)
-                .id(composer.draft.id)
-                .focused($typing)
-                .font(.body).foregroundStyle(.primary)
-                .scrollContentBackground(.hidden)
-                .frame(height: editorHeight)
-                .overlay(alignment: .topLeading) {
-                    if composer.draft.prompt.isEmpty {
-                        Text("What should T3 do?").foregroundStyle(.tertiary)
-                            .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
-                    }
-                }
-                .accessibilityLabel("What should T3 do?")
-            Divider()
-            HStack(spacing: 16) {
-                if composer.draft.images.count < PhoneShot.maxImages {
-                    PhotosPicker(selection: $photos, maxSelectionCount: PhoneShot.maxImages - composer.draft.images.count,
-                                 selectionBehavior: .ordered, matching: .images) {
-                        Label("Add photos", systemImage: "photo.badge.plus")
-                    }
-                }
-                Spacer()
-                if composer.importing { ProgressView() }
-                else { Text("\(composer.draft.images.count) / 4").foregroundStyle(.secondary).monospacedDigit() }
+            if composer.importing { ProgressView() }
+            else if !typing {
+                Text("\(images.count) / \(PhoneShot.maxImages)").monospacedDigit()
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            .font(.subheadline.weight(.medium))
+            Spacer(minLength: 0)
+            if typing {
+                Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { typing = false }
+                    .circleControl()
+            }
+            if composer.draft.submittedTo != nil && !composer.busy && close == nil {
+                Button("Compose another", systemImage: "square.and.pencil") { composer.reset() }.circleControl()
+            } else if !composer.draft.isEmpty && !locked {
+                Button("Save for later", systemImage: "bookmark") {
+                    if composer.store() {
+                        if let close { close() }
+                        else { composer.reset(); composer.notice = "Draft saved on this iPhone." }
+                    }
+                }.circleControl()
+            }
+            Button {
+                typing = false
+                Task { await composer.send() }
+            } label: {
+                Group {
+                    if composer.busy { ProgressView().tint(.black) }
+                    else { Image(systemName: composer.draft.submittedTo == nil ? "arrow.up" : "arrow.clockwise") }
+                }.font(.title3.bold()).foregroundStyle(.black)
+                    .frame(width: 48, height: 48).background(lime, in: Circle())
+            }
+            .accessibilityLabel(composer.busy ? "Sending" : composer.draft.submittedTo != nil
+                                ? "Check or retry" : composer.draft.target?.thread == nil ? "Start thread" : "Add to thread")
+            .buttonStyle(.plain).disabled(!composer.canSend).opacity(composer.canSend || composer.busy ? 1 : 0.4)
         }
-        .card()
-        .onChange(of: photos) { _, items in
-            guard !items.isEmpty else { return }
-            let draftID = composer.draft.id
-            composer.importing = true
-            Task {
-                defer { photos = []; composer.importing = false }
-                do {
-                    for item in items {
-                        guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
-                        guard draftID == composer.draft.id else { return }
-                        try composer.draft.addImage(data)
-                    }
-                } catch { composer.error = error.localizedDescription }
-            }
+    }
+
+    private func addPhotos(symbol: String) -> some View {
+        PhotosPicker(selection: $photos, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
+                     selectionBehavior: .ordered, matching: .images) {
+            Label("Add photos", systemImage: symbol)
+        }
+    }
+
+    private func importPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        let draftID = composer.draft.id
+        composer.importing = true
+        Task {
+            defer { photos = []; composer.importing = false }
+            do {
+                for item in items {
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
+                    guard draftID == composer.draft.id else { return }
+                    try composer.draft.addImage(data)
+                }
+            } catch { composer.error = error.localizedDescription }
         }
     }
 
@@ -213,39 +347,6 @@ struct ComposerView: View {
                 if text.isEmpty { throw Problem("No text found in this image.") }
                 composer.draft.context.append(text)
             } catch { composer.error = error.localizedDescription }
-        }
-    }
-
-    private var destination: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(composer.draft.target?.thread != nil ? "Continue thread" : "New thread in")
-                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-            VStack(spacing: 14) {
-                if let current = composer.receiver, composer.environments.count > 1 {
-                    HStack {
-                        Label(composer.draft.target?.environment == nil ? "Environment" : "Receiver", systemImage: "desktopcomputer")
-                        Spacer()
-                        Picker("Environment", selection: Binding(get: { current.url }, set: { url in
-                            if let next = composer.environments.first(where: { $0.url == url }) { composer.choose(next) }
-                        })) {
-                            ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
-                        }.labelsHidden().pickerStyle(.menu)
-                    }.font(.subheadline)
-                    Divider()
-                }
-                Button { sheet = .targets } label: {
-                    HStack {
-                        if let target = composer.draft.target { TargetLabel(target: target) }
-                        else if composer.loading { ProgressView("Finding destinations…"); Spacer() }
-                        else { Text("Choose destination"); Spacer() }
-                        Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                if let target = composer.draft.target, target.thread == nil, composer.draft.submittedTo == nil {
-                    Divider()
-                    modelMenus
-                }
-            }.card()
         }
     }
 
@@ -283,82 +384,63 @@ struct ComposerView: View {
         } else { HStack { Text("Project default").foregroundStyle(.secondary); Spacer(); ProgressView() } }
     }
 
-    private var sendBar: some View {
-        VStack(spacing: 6) {
-            if typing {
-                HStack {
-                    if let target = composer.draft.target {
-                        Button { typing = false; sheet = .targets } label: {
-                            let mac = target.environment == nil ? composer.receiver?.name : nil
-                            Label([mac, target.title].compactMap { $0 }.joined(separator: " · "),
-                                  systemImage: target.thread == nil ? "folder" : "bubble.left")
-                                .lineLimit(1).font(.subheadline.weight(.medium))
-                        }
-                    }
-                    Spacer()
-                    Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down") { typing = false }
-                        .labelStyle(.iconOnly).frame(minWidth: 42, minHeight: 36)
-                }
-            }
-            Button {
-                typing = false
-                Task { await composer.send() }
-            } label: {
-                HStack {
-                    if composer.busy { ProgressView().tint(.white); Text("Sending…") }
-                    else if composer.draft.submittedTo != nil { Label("Check or retry", systemImage: "arrow.clockwise") }
-                    else {
-                        Label(composer.draft.target?.thread == nil ? "Start thread" : "Add to thread", systemImage: "arrow.up.circle.fill")
-                    }
-                }.frame(maxWidth: .infinity).font(.headline).padding(.vertical, 2)
-            }
-            .buttonStyle(.borderedProminent).controlSize(.large)
-            .disabled(!composer.canSend)
-            if composer.draft.submittedTo != nil && !composer.busy && close == nil {
-                Button("Compose another") { composer.reset() }.padding(.top, 5)
-            }
-        }.padding(.horizontal, 18).padding(.vertical, 10).background(.bar)
-    }
-
     private func sent(_ receipt: PhoneReceipt) -> some View {
         VStack(spacing: 16) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(.green)
             Text(receipt.message).font(.title2.bold())
             Text(composer.draft.target?.title ?? "").multilineTextAlignment(.center).foregroundStyle(.secondary)
             if let close {
-                Button("Done", action: close).buttonStyle(.borderedProminent)
+                Button("Done", action: close).buttonStyle(.borderedProminent).foregroundStyle(.black)
             } else {
                 if let link = receipt.appLink, let url = URL(string: link), url.scheme == "t3code" {
                     Button("Open in T3") {
                         openURL(url) { opened in
                             if !opened { composer.error = "Install T3 Code and pair this Mac to open the thread." }
                         }
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.borderedProminent).foregroundStyle(.black)
                 }
                 Button("New prompt") { composer.reset() }
             }
             if let error = composer.error { Text(error).font(.caption).foregroundStyle(.red) }
-        }.frame(maxWidth: .infinity).padding(.vertical, 32).card()
+        }.frame(maxWidth: .infinity).padding(.vertical, 32)
     }
 }
 
-private struct PhotoThumbnail: View {
-    let data: Data
-    @State private var thumbnail: UIImage?
-
-    var body: some View {
-        Color.secondary.opacity(0.08).overlay {
-            if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFill() }
-        }.task {
-            let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: 480, height: 480))
-            if !Task.isCancelled { thumbnail = preview }
-        }
+private struct CircleControl: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.body.weight(.medium))
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .background(.white.opacity(configuration.isPressed ? 0.22 : 0.09), in: Circle())
+            .contentShape(Circle())
     }
 }
 
 private extension View {
-    func card() -> some View {
-        padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20))
+    func circleControl() -> some View {
+        labelStyle(.iconOnly).buttonStyle(CircleControl())
+    }
+}
+
+private struct PhotoPreview: View {
+    let data: Data
+    var expanded = false
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                let shape = RoundedRectangle(cornerRadius: expanded ? 0 : 20)
+                Image(uiImage: thumbnail).resizable().scaledToFit()
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(.white.opacity(0.15)))
+                    .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
+            } else { ProgressView() }
+        }.task(id: data) {
+            thumbnail = nil
+            let size: CGFloat = expanded ? 3000 : 1600
+            let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
+            if !Task.isCancelled { thumbnail = preview }
+        }
     }
 }
