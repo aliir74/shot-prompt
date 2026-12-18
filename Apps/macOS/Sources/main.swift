@@ -180,6 +180,70 @@ final class PromptPanel: NSPanel {
     }
 }
 
+// Only the transparent shadow padding may extend past the menu bar.
+// AppKit would otherwise shift the whole glow away from the thumbnail.
+private final class CaptureGlowPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
+// Keep the glow outside the clickable panel so it never intercepts a click.
+private func animateCapture(_ panel: NSPanel, visible: NSRect) {
+    let rest = panel.frame
+    let glow = CaptureGlowPanel(contentRect: rest.insetBy(dx: -28, dy: -28),
+                                styleMask: [.nonactivatingPanel, .borderless],
+                                backing: .buffered, defer: false)
+    glow.hidesOnDeactivate = false
+    glow.level = panel.level
+    glow.collectionBehavior = panel.collectionBehavior
+    glow.isOpaque = false
+    glow.backgroundColor = .clear
+    glow.hasShadow = false
+    glow.ignoresMouseEvents = true
+    let halo = NSView(frame: glow.contentView!.bounds)
+    halo.wantsLayer = true
+    let layer = CALayer()
+    layer.frame = halo.bounds.insetBy(dx: 26, dy: 26)
+    layer.cornerRadius = 14
+    layer.backgroundColor = NSColor.systemBlue.cgColor
+    layer.shadowColor = NSColor.systemBlue.cgColor
+    layer.shadowOffset = .zero
+    layer.shadowOpacity = 1
+    layer.shadowRadius = 12
+    halo.layer?.addSublayer(layer)
+    glow.contentView = halo
+    glow.alphaValue = 0
+    panel.addChildWindow(glow, ordered: .below)
+
+    // Bounce down instead when there isn't room above the capture.
+    let direction: CGFloat = visible.maxY - rest.maxY >= 29 ? 1 : -1
+    let start = CACurrentMediaTime()
+    let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak panel] timer in
+        let t = CACurrentMediaTime() - start
+        guard let panel, panel.isVisible, t < 1.6 else {
+            timer.invalidate()
+            if let panel, panel.isVisible, panel.frame.origin != rest.origin {
+                panel.setFrameOrigin(rest.origin)
+            }
+            panel?.removeChildWindow(glow)
+            glow.orderOut(nil)
+            return
+        }
+        if t < 0.8 {
+            let phase = t / 0.8
+            let rise = max(0, 1 - pow((phase - 0.22) / 0.22, 2)) * 29
+                + max(0, 1 - pow((phase - 0.61) / 0.17, 2)) * 12
+                + max(0, 1 - pow((phase - 0.89) / 0.11, 2)) * 4
+            panel.setFrameOrigin(NSPoint(x: rest.minX, y: rest.minY + direction * rise.rounded()))
+        } else if panel.frame.origin != rest.origin {
+            panel.setFrameOrigin(rest.origin)
+        }
+        glow.alphaValue = pow(sin(.pi * t / 0.8), 2)
+    }
+    RunLoop.main.add(timer, forMode: .common)
+}
+
 // The capture icon. It handles the click itself, so the click opens the
 // prompt instead of moving the window, and works before the icon is key.
 final class ClickView: NSView {
@@ -1077,6 +1141,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
 final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private let watchers = config.captureDirs.map { CaptureWatcher(directory: $0) }
+    private var iconAnchor = NSRect.zero
     private var icon: PromptPanel?
     private var panel: PromptPanel?
     private var field: PromptTextView?
@@ -2063,6 +2128,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         iv.layer?.contents = thumb(url)
         iv.layer?.contentsGravity = .resizeAspectFill
         iv.layer?.masksToBounds = true
+        iv.layer?.cornerRadius = 12
+        iv.layer?.borderWidth = 2
+        iv.layer?.borderColor = NSColor.systemBlue.cgColor
+        let rim = CALayer()
+        rim.frame = iv.bounds.insetBy(dx: 2, dy: 2)
+        rim.cornerRadius = 10
+        rim.borderWidth = 2
+        rim.borderColor = NSColor.white.cgColor
+        iv.layer?.addSublayer(rim)
         content.addSubview(iv)
         // A small speech bubble on a light disc at the corner says "ask about this".
         let disc = NSView(frame: NSRect(x: size - 22, y: 4, width: 18, height: 18))
@@ -2100,8 +2174,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!
         p.setFrameOrigin(iconOrigin(capture: capture, mouse: mouse, visible: screen.visibleFrame))
 
+        iconAnchor = p.frame
         icon = p
         p.orderFrontRegardless()
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animateCapture(p, visible: screen.visibleFrame)
+        }
         // With "Type on the icon" off, the keys stay with your app.
         let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
         if typeToOpen { p.makeKey() }
@@ -2233,7 +2311,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Opens the prompt panel where the icon was.
     private func expand() {
         guard let i = icon, let url = image else { return }
-        let anchor = i.frame
+        let anchor = iconAnchor
         i.orderOut(nil)
         icon = nil
         let width = PanelMetrics.width, thumb = PanelMetrics.thumb
