@@ -95,6 +95,16 @@ final class PhoneReceiverTests: XCTestCase {
         XCTAssertTrue(sent.isEmpty)
     }
 
+    func testImageWithoutCaption() throws {
+        for target in try targets().suffix(2) {
+            let shot = PhoneShot(id: UUID(), target: target, prompt: "", images: [image], model: nil)
+            guard post(.send, shot).status == 202 else { return XCTFail("Image-only send rejected") }
+            spin { self.post(.status, shot.id).status == 200 }
+            XCTAssertEqual(sent.last?.0.prompt, "")
+            XCTAssertEqual(sent.last?.1.count, 1)
+        }
+    }
+
     func testReceiptAndReplay() throws {
         let rows = try targets()
         let model = ["instance":"i","model":"m","effort":"high"]

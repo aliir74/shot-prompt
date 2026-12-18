@@ -142,7 +142,8 @@ public final class PhoneReceiver {
                 ?? HTTPResponse(status: 404, message: "No receipt yet. Check the connection and retry this send.")
         case .send:
             guard let shot = try? decoder.decode(PhoneShot.self, from: body),
-                  sendablePrompt(shot.prompt) != nil, shot.prompt.utf8.count <= PhoneShot.maxText,
+                  PhoneShot.hasContent(prompt: shot.prompt, images: shot.images),
+                  shot.prompt.utf8.count <= PhoneShot.maxText,
                   !shot.prompt.contains("\0"), shot.images.count <= PhoneShot.maxImages,
                   shot.images.allSatisfy({ imageExtension($0) != nil }) else { return invalid }
             let target = shot.target
