@@ -185,6 +185,8 @@ private func animateCapture(_ panel: NSPanel, visible: NSRect) {
     let rest = panel.frame
     let glow = NSWindow(contentRect: rest.insetBy(dx: -28, dy: -28),
                         styleMask: .borderless, backing: .buffered, defer: false)
+    glow.level = panel.level
+    glow.collectionBehavior = panel.collectionBehavior
     glow.isOpaque = false
     glow.backgroundColor = .clear
     glow.hasShadow = false
