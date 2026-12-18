@@ -19,6 +19,10 @@ public struct Destination: Codable, Identifiable, Equatable {
 }
 
 public struct PhoneShot: Codable {
+    public static func hasContent(prompt: String, images: [Data]) -> Bool {
+        !images.isEmpty || !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     public static let maxImages = 4
     public static let maxText = 64 * 1024
     public static let maxBytes = 25 * 1024 * 1024

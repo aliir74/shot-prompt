@@ -102,6 +102,20 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(value, Data("Hello".utf8))
     }
 
+    @MainActor func testImageWithoutCaption() throws {
+        let composer = Composer(defaults: .standard)
+        composer.receiver = try Receiver(address: "work-mac.example.ts.net:8444", token: "test")
+        composer.draft.target = Destination(id: "a", title: "One", detail: "Work")
+        XCTAssertFalse(composer.canSend)
+        composer.draft.images = [Data([1])]
+        XCTAssertTrue(composer.canSend)
+        composer.draft.prompt = "  \n"
+        XCTAssertTrue(composer.canSend)
+        XCTAssertEqual(composer.draft.message, "")
+        composer.draft.images = []
+        XCTAssertFalse(composer.canSend)
+    }
+
     @MainActor func testEnvironmentSwitchAndReset() async throws {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

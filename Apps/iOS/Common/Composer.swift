@@ -60,7 +60,7 @@ final class Composer: ObservableObject {
 
     var canSend: Bool {
         receiver != nil && draft.target != nil && !busy && !importing
-        && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        && PhoneShot.hasContent(prompt: draft.prompt, images: draft.images)
     }
 
     func connect(_ value: Receiver?) {
