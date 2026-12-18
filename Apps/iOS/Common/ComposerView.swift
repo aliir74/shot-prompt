@@ -30,24 +30,26 @@ struct ComposerView: View {
                     if let receipt = composer.receipt {
                         sent(receipt).padding().frame(minHeight: space.size.height)
                     } else {
-                        VStack(spacing: 12) {
-                            if composer.connection == nil { setup }
-                            if !images.isEmpty {
-                                gallery
-                                    .frame(height: max(206, space.size.height - editorHeight - 168))
-                            } else if composer.connection != nil && !typing && composer.draft.context.isEmpty {
-                                empty
+                        ComposerLayout(viewport: space.size) {
+                            VStack(spacing: 12) {
+                                if composer.connection == nil { setup.fixedSize(horizontal: false, vertical: true) }
+                                if !images.isEmpty {
+                                    // Give the dock and setup their natural heights. Only the image
+                                    // shrinks until the controls reach their minimum height.
+                                    gallery.layoutPriority(-1)
+                                } else if composer.connection != nil && !typing && composer.draft.context.isEmpty {
+                                    empty
+                                }
+                                context.disabled(locked).fixedSize(horizontal: false, vertical: true)
+                                if images.isEmpty { Spacer(minLength: 0) }
+                                feedback.fixedSize(horizontal: false, vertical: true)
+                                dock.fixedSize(horizontal: false, vertical: true)
                             }
-                            context.disabled(locked)
-                            Spacer(minLength: 0)
-                            feedback
-                            dock
+                            .padding(.horizontal, 12).padding(.vertical, 8)
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .frame(minHeight: space.size.height)
                     }
                 }
-                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(typing ? .bottom : .top)
                 .scrollDismissesKeyboard(.interactively)
             }
         }
@@ -160,7 +162,13 @@ struct ComposerView: View {
                     Button("Expand", systemImage: "arrow.up.left.and.arrow.down.right") { sheet = .preview }
                     Button("Extract text from image \(index + 1)", systemImage: "text.viewfinder") { extract(data) }
                         .disabled(locked)
-                    if images.count < PhoneShot.maxImages { addPhotos(symbol: "plus").disabled(locked) }
+                    if images.count < PhoneShot.maxImages {
+                        // The dock still has Add Photos when the rail runs out of room.
+                        ViewThatFits(in: .vertical) {
+                            addPhotos(symbol: "plus").disabled(locked)
+                            Color.clear.frame(width: 0, height: 0)
+                        }.layoutPriority(1)
+                    }
                 }
                 .buttonStyle(CircleControl()).labelStyle(.iconOnly)
             }
@@ -404,6 +412,21 @@ struct ComposerView: View {
             }
             if let error = composer.error { Text(error).font(.caption).foregroundStyle(.red) }
         }.frame(maxWidth: .infinity).padding(.vertical, 32)
+    }
+}
+
+// A vertical ScrollView proposes an unbounded height. Fill the viewport when
+// possible, but let the stack scroll if even its smallest layout is taller.
+private struct ComposerLayout: Layout {
+    let viewport: CGSize
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let minimum = subviews[0].sizeThatFits(ProposedViewSize(width: viewport.width, height: 0))
+        return CGSize(width: viewport.width, height: max(minimum.height, viewport.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 
