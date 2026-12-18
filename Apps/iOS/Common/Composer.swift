@@ -71,7 +71,6 @@ final class Composer: ObservableObject {
     func discover(defaults: UserDefaults = Draft.defaults) async {
         guard let connection else { return }
         let revision = discovery
-        loading = true
         // Older receivers have no peer list and still work as a single Mac.
         var directory = connection
         if directory.peers == nil {
@@ -100,7 +99,7 @@ final class Composer: ObservableObject {
         if next != receiver {
             rows = []
             modelGeneration = UUID()
-        } else { loading = false }
+        }
         receiver = next
         if draft.submittedTo == nil && next?.matches(draft.selectedOn) != true {
             select(nil)

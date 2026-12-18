@@ -199,7 +199,9 @@ final class PhoneTests: XCTestCase {
         composer.draft.submittedTo = nil
         XCTAssertNotNil(composer.modelRevision)
         composer.rows = [Destination(id: "first", title: "First", detail: "Work"), last]
+        composer.loading = true
         composer.reset()
+        XCTAssertTrue(composer.loading)
         XCTAssertEqual(composer.draft.target, last)
     }
 
