@@ -293,3 +293,52 @@ final class Composer: ObservableObject {
         }
     }
 }
+
+// Shared by the app and the share extension. Keep the same text storage and
+// selection while SwiftUI refreshes the dock on each keystroke.
+struct PromptEditor: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var typing: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    static func makeEditor() -> UITextView {
+        // Avoid viewport-based rendering when the first line scrolls out.
+        let view = UITextView(usingTextLayoutManager: false)
+        view.backgroundColor = .clear
+        view.textColor = .label
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        return view
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = Self.makeEditor()
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.editor = self
+        view.isUserInteractionEnabled = enabled
+        if (!typing || !enabled) && view.isFirstResponder { view.resignFirstResponder() }
+        if view.markedTextRange == nil && view.text != text { view.text = text }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var editor: PromptEditor
+        init(_ editor: PromptEditor) { self.editor = editor }
+
+        func textViewDidBeginEditing(_ textView: UITextView) { editor.typing = true }
+        func textViewDidEndEditing(_ textView: UITextView) {
+            // Locking the dock can end editing synchronously inside updateUIView.
+            guard editor.typing else { return }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView, !textView.isFirstResponder else { return }
+                self.editor.typing = false
+            }
+        }
+        func textViewDidChange(_ textView: UITextView) { editor.text = textView.text }
+    }
+}

@@ -14,7 +14,7 @@ struct ComposerView: View {
     @State private var sheet: Sheet?
     @State private var photos: [PhotosPickerItem] = []
     @State private var page = 0
-    @FocusState private var typing: Bool
+    @State private var typing = false
     @ScaledMetric(relativeTo: .body) private var editorHeight = 86
 
     private var locked: Bool { composer.busy || composer.importing || composer.draft.submittedTo != nil }
@@ -261,12 +261,8 @@ struct ComposerView: View {
     }
 
     private var editor: some View {
-        // A stable scrolling text area keeps long prompts visible in the Share Extension.
-        TextEditor(text: $composer.draft.prompt)
+        PromptEditor(text: $composer.draft.prompt, typing: $typing)
             .id(composer.draft.id)
-            .focused($typing)
-            .font(.body).foregroundStyle(.primary)
-            .scrollContentBackground(.hidden)
             .frame(height: editorHeight)
             .overlay(alignment: .topLeading) {
                 if composer.draft.prompt.isEmpty {
