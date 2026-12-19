@@ -14,6 +14,8 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 SHOT_BUNDLE = com.example.shotprompt
 ```
 
+To use a screen recording, stop recording in Control Center, then share the clip from Photos or select it in the composer. ShotPrompt samples up to four still frames in order, reserving space for other selections. Review the frames before sending. Only the JPEGs reach T3. The clip and audio stay on the phone.
+
 The composer accepts up to four images, web URLs, UTF-8 text and selectable PDF text. It downsamples photos to at most 3000 pixels on the long side and sends JPEGs without location metadata. Swipe between images. Tap an image to expand it, the text icon to extract text on the device, or the × to remove the current image. Shared web links keep page IDs (`id` and `page`) and YouTube video, playlist and time parameters. They omit credentials, other query parameters and fragments. Shared plain text is sent as supplied. Review each item before sending. The prompt plus context is limited to 64 KB and the encoded request to 25 MB.
 
 Tap the Mac name at the top to choose a Mac for this prompt. **Settings → Default environment** applies to new prompts in both the app and the Share Extension. The initial choice is **Work Mac** (the host named `work-mac`) when listed, otherwise the connected Mac. Switching Macs keeps your text and attachments and loads that Mac’s projects and models. A retry stays on the original Mac.
@@ -26,7 +28,7 @@ Tap the bookmark to save a protected local draft. Open the tray at the top left 
 
 If your Mac’s name changes, including after a receiver update, you may need to pick the destination again for an unsent draft. For a send awaiting confirmation, tap the retry arrow on the original Mac first.
 
-For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. The app opens for review. If you start typing before the capture arrives, the screenshot joins your prompt. If the draft already has four images or is awaiting confirmation, the capture waits in **Saved**. It does not send automatically.
+For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. You can also pass a screen recording to the same action. Shortcuts asks whether to open ShotPrompt and attach the capture. Cancel to leave the app closed and the draft untouched. Confirm to review it. Remove any separate **Open App** step from the automation. If you start typing before the capture arrives, the capture joins your prompt. If the draft has too few free image slots or is awaiting confirmation, the capture waits in **Saved**. It does not send automatically.
 
 ### Receiver API
 

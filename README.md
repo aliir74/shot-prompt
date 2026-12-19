@@ -98,7 +98,7 @@ Window title, address, element and project need Accessibility (System Settings >
 
 ## iPhone
 
-The [iPhone companion and Share Extension](ios/README.md) send screenshots, web links and text to the Mac over Tailscale. Pick a project for a new T3 thread or search for a conversation to continue. The existing Shortcuts still work.
+The [iPhone companion and Share Extension](ios/README.md) send screenshots, still frames from screen recordings, web links and text to the Mac over Tailscale. Pick a project for a new T3 thread or search for a conversation to continue. The existing Shortcuts still work.
 
 ### Repository layout
 

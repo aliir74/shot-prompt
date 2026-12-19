@@ -21,15 +21,29 @@ final class ShareController: UIViewController {
         let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
         Task {
             defer { composer.importing = false }
-            for item in providers {
-                do { try await read(item) }
+            for (index, item) in providers.enumerated() {
+                do { try await read(item, reserving: providers.count - index - 1) }
                 catch { composer.error = error.localizedDescription }
             }
         }
     }
 
-    private func read(_ item: NSItemProvider) async throws {
-        if item.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+    private func read(_ item: NSItemProvider, reserving: Int) async throws {
+        if item.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+            let recording: Recording = try await withCheckedThrowingContinuation { continuation in
+                item.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, error in
+                    guard let url else {
+                        continuation.resume(throwing: error ?? Problem("Could not load recording."))
+                        return
+                    }
+                    continuation.resume(with: Result { try Recording.copy(url) })
+                }
+            }
+            let slots = Recording.slots(used: composer.draft.images.count, reserving: reserving)
+            let frames = try await recording.consume(limit: slots)
+            composer.draft.images += frames
+            composer.notice = "Only still frames will be sent. No video or audio."
+        } else if item.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             let image = try await SharePayload.load(item, .image)
             try composer.draft.addImage(image)
         } else if item.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
@@ -49,7 +63,7 @@ final class ShareController: UIViewController {
             guard let text = String(data: data, encoding: .utf8) else { throw Problem("Share UTF-8 text or an image.") }
             try add(text)
         } else {
-            throw Problem("Share an image, web link, plain text or a PDF with selectable text.")
+            throw Problem("Share an image, recording, web link, plain text or a PDF with selectable text.")
         }
     }
 

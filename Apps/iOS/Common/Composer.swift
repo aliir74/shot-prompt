@@ -179,14 +179,14 @@ final class Composer: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
-    // The intent opens the app before its screenshot is ready. Never
+    // The intent opens the app before its capture is ready. Never
     // replace text entered while waiting. The intent already saved the file.
     func receiveCapture(_ url: URL) throws {
         if receipt != nil || draft.isEmpty { return try load(url) }
         let incoming = try Draft.read(url)
         guard incoming.id != draft.id else { return }
         guard draft.submittedTo == nil, draft.images.count + incoming.images.count <= PhoneShot.maxImages else {
-            notice = "New screenshot in Saved. Your current prompt is still here."
+            notice = "New capture in Saved. Your current prompt is still here."
             return
         }
         var merged = draft
@@ -195,7 +195,7 @@ final class Composer: ObservableObject {
         try merged.save(to: url.deletingLastPathComponent().appendingPathComponent(merged.id.uuidString))
         draft = merged
         do { try FileManager.default.removeItem(at: url) }
-        catch { notice = "A separate copy of this screenshot remains in Saved." }
+        catch { notice = "A separate copy of this capture remains in Saved." }
     }
 
     func load(_ url: URL) throws {

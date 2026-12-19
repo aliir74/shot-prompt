@@ -3,6 +3,25 @@ import UIKit
 import UniformTypeIdentifiers
 
 final class PhoneTests: XCTestCase {
+    func testRecordingReservesSpaceForLaterSelections() {
+        XCTAssertEqual(Recording.slots(used: 0, reserving: 0), 4)
+        XCTAssertEqual(Recording.slots(used: 1, reserving: 2), 1)
+        XCTAssertEqual(Recording.slots(used: 4, reserving: 0), 0)
+    }
+
+    func testInvalidRecordingCleansUpOnlyTheCopy() async throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+        try Data("invalid".utf8).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let recording = try Recording.copy(source)
+        do {
+            _ = try await recording.consume(limit: 4)
+            XCTFail("Invalid recording accepted")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recording.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+    }
+
     @MainActor func testPromptScrollsPastThreeLinesWithoutReplacingText() {
         let view = PromptEditor.makeEditor()
         XCTAssertNil(view.textLayoutManager, "Keep the prompt off the viewport rendering path")

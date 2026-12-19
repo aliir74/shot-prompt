@@ -1,5 +1,6 @@
 import SwiftUI
 import AppIntents
+import UniformTypeIdentifiers
 
 @main
 struct ShotPromptApp: App {
@@ -45,17 +46,38 @@ private extension Notification.Name {
     static let captureReady = Notification.Name("ShotPromptCaptureReady")
 }
 
-struct CaptureIntent: AppIntent {
+struct CaptureIntent: ForegroundContinuableIntent {
     static var title: LocalizedStringResource = "Compose in ShotPrompt"
-    static var description = IntentDescription("Open a screenshot in ShotPrompt to choose a T3 thread and review your prompt.")
-    static var openAppWhenRun: Bool { true }
+    static var description = IntentDescription("Confirm a screenshot or recording in ShotPrompt to choose a T3 thread and review your prompt.")
+    @available(iOS 26, *)
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
-    @Parameter(title: "Screenshot", supportedContentTypes: [.image])
+    @Parameter(title: "Screenshot or recording", supportedContentTypes: [.image, .movie])
     var screenshot: IntentFile
 
     @MainActor func perform() async throws -> some IntentResult {
+        let movie = screenshot.type?.conforms(to: .movie) == true ||
+            UTType(filenameExtension: (screenshot.filename as NSString).pathExtension)?.conforms(to: .movie) == true
+        let question: IntentDialog = movie
+            ? "Open ShotPrompt and attach four still frames from this recording?"
+            : "Open ShotPrompt and attach this screenshot to a prompt?"
+        if #available(iOS 26, *) {
+            try await continueInForeground(question, alwaysConfirm: true)
+        } else {
+            try await requestToContinueInForeground(question)
+        }
         var draft = Draft()
-        try draft.addImage(screenshot.data)
+        if movie {
+            if let url = screenshot.fileURL {
+                draft.images = try await Recording.frames(from: url, limit: PhoneShot.maxImages)
+            } else {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+                try screenshot.data.write(to: url, options: .atomic)
+                draft.images = try await Recording(url: url).consume(limit: PhoneShot.maxImages)
+            }
+        } else {
+            try draft.addImage(screenshot.data)
+        }
         try draft.save()
         Draft.defaults.set(draft.id.uuidString, forKey: "capture")
         NotificationCenter.default.post(name: .captureReady, object: nil)
