@@ -331,7 +331,14 @@ struct PromptEditor: UIViewRepresentable {
         init(_ editor: PromptEditor) { self.editor = editor }
 
         func textViewDidBeginEditing(_ textView: UITextView) { editor.typing = true }
-        func textViewDidEndEditing(_ textView: UITextView) { editor.typing = false }
+        func textViewDidEndEditing(_ textView: UITextView) {
+            // Locking the dock can end editing synchronously inside updateUIView.
+            guard editor.typing else { return }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView, !textView.isFirstResponder else { return }
+                self.editor.typing = false
+            }
+        }
         func textViewDidChange(_ textView: UITextView) { editor.text = textView.text }
     }
 }

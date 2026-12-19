@@ -22,6 +22,20 @@ final class PhoneTests: XCTestCase {
         XCTAssertGreaterThan(view.contentSize.height, view.bounds.height)
     }
 
+    @MainActor func testEndingEditingDefersFocusChangeUntilAfterViewUpdate() async {
+        var typing = true
+        let editor = PromptEditor(text: .constant("draft"),
+                                  typing: .init(get: { typing }, set: { typing = $0 }))
+        let coordinator = editor.makeCoordinator()
+        let view = PromptEditor.makeEditor()
+        coordinator.textViewDidEndEditing(view)
+        XCTAssertTrue(typing)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        withExtendedLifetime((view, coordinator)) { XCTAssertFalse(typing) }
+    }
+
     @MainActor func testSharedObjects() async throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).image {
             UIColor.red.setFill()
