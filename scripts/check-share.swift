@@ -19,7 +19,8 @@ func offered(_ types: [UTType]) -> Bool {
     return predicate.evaluate(with: ["extensionItems": [["attachments": attachments]]])
 }
 
+precondition(offered([.quickTimeMovie]) && offered([.mpeg4Movie, .png]))
 precondition(offered([.jpeg]) && offered([.png, .heic, .jpeg, .png]))
 precondition(offered([.pdf]) && offered([.utf8PlainText]) && offered([.url]))
 precondition(!offered([.zip]) && !offered([.fileURL]) && !offered(Array(repeating: .png, count: 5)))
-print("Share sheet allows photos, text, web URLs and PDFs.")
+print("Share sheet allows photos, recordings, text, web URLs and PDFs.")

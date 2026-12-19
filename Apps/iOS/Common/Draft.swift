@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreTransferable
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -109,5 +111,64 @@ extension Array where Element: Equatable {
     mutating func remove(_ value: Element, at index: Int) {
         guard indices.contains(index), self[index] == value else { return }
         remove(at: index)
+    }
+}
+
+
+// Photos and share providers revoke their URLs when the callback returns.
+struct Recording: Transferable {
+    let url: URL
+
+    static func isMovie(type: UTType?, filename: String) -> Bool {
+        if let type, type.conforms(to: .image) { return false }
+        return type?.conforms(to: .movie) == true ||
+            UTType(filenameExtension: (filename as NSString).pathExtension)?.conforms(to: .movie) == true
+    }
+
+    static func slots(used: Int, reserving: Int) -> Int {
+        max(0, PhoneShot.maxImages - used - reserving)
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { try copy($0.file) }
+    }
+
+    static func copy(_ source: URL) throws -> Recording {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(source.pathExtension)
+        try FileManager.default.copyItem(at: source, to: url)
+        return Recording(url: url)
+    }
+
+    func consume(limit: Int) async throws -> [Data] {
+        defer { try? FileManager.default.removeItem(at: url) }
+        return try await Self.frames(from: url, limit: limit)
+    }
+
+    static func frames(from url: URL, limit: Int) async throws -> [Data] {
+        guard limit > 0 else { throw Problem("Remove an image to make room for recording frames.") }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let asset = AVURLAsset(url: url)
+        let seconds = try await asset.load(.duration).seconds
+        guard seconds.isFinite, seconds > 0 else { throw Problem("Could not read this recording.") }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1920, height: 1920)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        var frames: [Data] = []
+        for index in 0..<limit {
+            try Task.checkCancellation()
+            let time = CMTime(seconds: seconds * (Double(index) + 0.5) / Double(limit), preferredTimescale: 60000)
+            let (image, _) = try await generator.image(at: time)
+            let data = NSMutableData()
+            guard let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
+            else { throw Problem("Could not prepare recording frames.") }
+            CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+            guard CGImageDestinationFinalize(output) else { throw Problem("Could not prepare recording frames.") }
+            frames.append(data as Data)
+        }
+        return frames
     }
 }

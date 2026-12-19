@@ -120,7 +120,7 @@ struct ComposerView: View {
             Spacer()
             Image(systemName: "paperplane.fill").font(.system(size: 42)).foregroundStyle(lime)
             Text("New prompt").font(.title2.bold())
-            Text("Type below or add a screenshot.").foregroundStyle(.secondary)
+            Text("Type below or add a screenshot or recording.").foregroundStyle(.secondary)
             Spacer()
         }.padding(.vertical, 24).frame(maxWidth: .infinity)
     }
@@ -129,7 +129,7 @@ struct ComposerView: View {
         VStack(spacing: 14) {
             Image(systemName: "laptopcomputer").font(.largeTitle).foregroundStyle(lime)
             Text("Connect your Mac").font(.title2.bold())
-            Text("Send screenshots, links and notes to a new or existing T3 thread.")
+            Text("Send screenshots, recording frames, links and notes to a new or existing T3 thread.")
                 .foregroundStyle(.secondary)
             Button("Set up connection") { sheet = .connection }
                 .buttonStyle(.borderedProminent).foregroundStyle(.black)
@@ -316,8 +316,8 @@ struct ComposerView: View {
 
     private func addPhotos(symbol: String) -> some View {
         PhotosPicker(selection: $photos, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
-                     selectionBehavior: .ordered, matching: .images) {
-            Label("Add photos", systemImage: symbol)
+                     selectionBehavior: .ordered, matching: .any(of: [.images, .videos])) {
+            Label("Add photos or recordings", systemImage: symbol)
         }
     }
 
@@ -328,7 +328,18 @@ struct ComposerView: View {
         Task {
             defer { photos = []; composer.importing = false }
             do {
-                for item in items {
+                for (index, item) in items.enumerated() {
+                    if !item.supportedContentTypes.contains(.livePhoto),
+                       item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                        let slots = Recording.slots(used: images.count, reserving: items.count - index - 1)
+                        guard let recording = try await item.loadTransferable(type: Recording.self)
+                        else { throw Problem("Could not load recording.") }
+                        let frames = try await recording.consume(limit: slots)
+                        guard draftID == composer.draft.id else { return }
+                        composer.draft.images += frames
+                        composer.notice = "Only still frames will be sent. No video or audio."
+                        continue
+                    }
                     guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
                     guard draftID == composer.draft.id else { return }
                     try composer.draft.addImage(data)

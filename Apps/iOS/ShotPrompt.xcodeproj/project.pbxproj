@@ -119,6 +119,20 @@
 			name = ShotPromptKit;
 			sourceTree = "<group>";
 		};
+		FADE00000000000000000001 = {
+			isa = PBXFileReference;
+			path = "Tests/levels.mp4";
+			sourceTree = "<group>";
+		};
+		FADE00000000000000000002 = {
+			isa = PBXBuildFile;
+			fileRef = FADE00000000000000000001;
+		};
+		FADE00000000000000000003 = {
+			isa = PBXResourcesBuildPhase;
+			files = (FADE00000000000000000002, );
+			buildActionMask = 2147483647;
+		};
 		7FF2D06880602B141DE867DA = {
 			isa = PBXFileReference;
 			lastKnownFileType = "sourcecode.swift";
@@ -127,7 +141,7 @@
 		};
 		BC7EB76B251822782DA55566 = {
 			isa = PBXGroup;
-			children = (7FF2D06880602B141DE867DA, );
+			children = (7FF2D06880602B141DE867DA, FADE00000000000000000001, );
 			name = Tests;
 			sourceTree = "<group>";
 		};
@@ -405,7 +419,7 @@
 			productName = PhoneTests;
 			productReference = E9EF4BBC41A5A0151958F2DF;
 			productType = "com.apple.product-type.bundle.unit-test";
-			buildPhases = (BB25B397FFB60B21EADEF581, );
+			buildPhases = (BB25B397FFB60B21EADEF581, FADE00000000000000000003, );
 			buildRules = ();
 			dependencies = ();
 			buildConfigurationList = A0AEF324D75C28B8B04D51A4;
