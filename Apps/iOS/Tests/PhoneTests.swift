@@ -3,6 +3,25 @@ import UIKit
 import UniformTypeIdentifiers
 
 final class PhoneTests: XCTestCase {
+    @MainActor func testPromptScrollsPastThreeLinesWithoutReplacingText() {
+        let view = PromptEditor.makeEditor()
+        XCTAssertNil(view.textLayoutManager, "Keep the prompt off the viewport rendering path")
+        view.frame = CGRect(x: 0, y: 0, width: 360, height: 86)
+        var draft = ""
+        let editor = PromptEditor(text: .init(get: { draft }, set: { draft = $0 }), typing: .constant(true))
+        let coordinator = editor.makeCoordinator()
+        view.delegate = coordinator
+        for line in 1...12 {
+            view.insertText("Line \(line) of the prompt.\n")
+            view.layoutIfNeeded()
+            XCTAssertEqual(draft, view.text)
+            XCTAssertEqual(view.selectedRange.location, draft.utf16.count)
+        }
+        XCTAssertTrue(draft.hasPrefix("Line 1 of the prompt.\n"))
+        XCTAssertTrue(draft.hasSuffix("Line 12 of the prompt.\n"))
+        XCTAssertGreaterThan(view.contentSize.height, view.bounds.height)
+    }
+
     @MainActor func testSharedObjects() async throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).image {
             UIColor.red.setFill()
