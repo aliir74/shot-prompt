@@ -329,7 +329,8 @@ struct ComposerView: View {
             defer { photos = []; composer.importing = false }
             do {
                 for (index, item) in items.enumerated() {
-                    if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                    if !item.supportedContentTypes.contains(.livePhoto),
+                       item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
                         let slots = Recording.slots(used: images.count, reserving: items.count - index - 1)
                         guard let recording = try await item.loadTransferable(type: Recording.self)
                         else { throw Problem("Could not load recording.") }

@@ -119,6 +119,12 @@ extension Array where Element: Equatable {
 struct Recording: Transferable {
     let url: URL
 
+    static func isMovie(type: UTType?, filename: String) -> Bool {
+        if let type, type.conforms(to: .image) { return false }
+        return type?.conforms(to: .movie) == true ||
+            UTType(filenameExtension: (filename as NSString).pathExtension)?.conforms(to: .movie) == true
+    }
+
     static func slots(used: Int, reserving: Int) -> Int {
         max(0, PhoneShot.maxImages - used - reserving)
     }
@@ -141,6 +147,8 @@ struct Recording: Transferable {
 
     static func frames(from url: URL, limit: Int) async throws -> [Data] {
         guard limit > 0 else { throw Problem("Remove an image to make room for recording frames.") }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let asset = AVURLAsset(url: url)
         let seconds = try await asset.load(.duration).seconds
         guard seconds.isFinite, seconds > 0 else { throw Problem("Could not read this recording.") }

@@ -22,14 +22,19 @@ final class ShareController: UIViewController {
         Task {
             defer { composer.importing = false }
             for (index, item) in providers.enumerated() {
-                do { try await read(item, reserving: providers.count - index - 1) }
+                let remaining = providers.dropFirst(index + 1).filter {
+                    $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) ||
+                    $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+                }
+                do { try await read(item, reserving: remaining.count) }
                 catch { composer.error = error.localizedDescription }
             }
         }
     }
 
     private func read(_ item: NSItemProvider, reserving: Int) async throws {
-        if item.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+        if item.hasItemConformingToTypeIdentifier(UTType.movie.identifier),
+           !item.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier) {
             let recording: Recording = try await withCheckedThrowingContinuation { continuation in
                 item.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, error in
                     guard let url else {

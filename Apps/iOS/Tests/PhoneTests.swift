@@ -3,6 +3,34 @@ import UIKit
 import UniformTypeIdentifiers
 
 final class PhoneTests: XCTestCase {
+    func testRecordingType() {
+        XCTAssertTrue(Recording.isMovie(type: .quickTimeMovie, filename: "capture"))
+        XCTAssertTrue(Recording.isMovie(type: .data, filename: "capture.MP4"))
+        XCTAssertFalse(Recording.isMovie(type: .png, filename: "capture.png"))
+    }
+
+    func testRecordingFramesRespectOrderRotationAndLimit() async throws {
+        // One second of four increasingly bright gray frames, 2048x160, rotated 90 degrees.
+        let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        for limit in [2, 4] {
+            let frames = try await Recording.frames(from: url, limit: limit)
+            XCTAssertEqual(frames.count, limit)
+            var previous = -1
+            for frame in frames {
+                XCTAssertTrue(frame.starts(with: [0xff, 0xd8]))
+                let image = try XCTUnwrap(UIImage(data: frame)?.cgImage)
+                XCTAssertGreaterThan(image.height, image.width)
+                XCTAssertLessThanOrEqual(image.height, 1920)
+                let gray = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                    bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+                gray.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                let value = Int(try XCTUnwrap(gray.data).load(as: UInt8.self))
+                XCTAssertGreaterThan(value, previous)
+                previous = value
+            }
+        }
+    }
+
     func testRecordingReservesSpaceForLaterSelections() {
         XCTAssertEqual(Recording.slots(used: 0, reserving: 0), 4)
         XCTAssertEqual(Recording.slots(used: 1, reserving: 2), 1)
