@@ -49,8 +49,11 @@ private extension Notification.Name {
 struct CaptureIntent: ForegroundContinuableIntent {
     static var title: LocalizedStringResource = "Compose in ShotPrompt"
     static var description = IntentDescription("Confirm a screenshot or recording in ShotPrompt to choose a T3 thread and review your prompt.")
+    // Xcode 16's iOS 18 SDK predates dynamic foreground modes.
+    #if compiler(>=6.2)
     @available(iOS 26, *)
     static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
+    #endif
 
     @Parameter(title: "Screenshot or recording", supportedContentTypes: [.image, .movie])
     var screenshot: IntentFile
@@ -60,11 +63,15 @@ struct CaptureIntent: ForegroundContinuableIntent {
         let question: IntentDialog = movie
             ? "Open ShotPrompt and attach four still frames from this recording?"
             : "Open ShotPrompt and attach this screenshot to a prompt?"
+        #if compiler(>=6.2)
         if #available(iOS 26, *) {
             try await continueInForeground(question, alwaysConfirm: true)
         } else {
             try await requestToContinueInForeground(question)
         }
+        #else
+        try await requestToContinueInForeground(question)
+        #endif
         var draft = Draft()
         if movie {
             if let url = screenshot.fileURL {
