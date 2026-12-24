@@ -398,6 +398,7 @@ final class PhoneTests: XCTestCase {
             """.utf8))
         cache.update(mac) { $0.rows = [project]; $0.models["a"] = catalog }
         let composer = Composer(defaults: .standard, cache: cache)
+        composer.connection = nil
         composer.receiver = mac
         await composer.refresh()
         XCTAssertEqual(composer.rows, [project])
@@ -411,6 +412,8 @@ final class PhoneTests: XCTestCase {
         // Lists belong to one Mac and one token.
         let other = try Receiver(address: "http://127.0.0.1:2", token: "test")
         XCTAssertTrue(cache.entry(other).rows.isEmpty)
+        composer.connect(mac)
+        XCTAssertEqual(cache.entry(mac).rows, [project], "A first connection keeps the lists")
         composer.connect(other)
         XCTAssertTrue(cache.entry(mac).rows.isEmpty)
     }

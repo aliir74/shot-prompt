@@ -70,11 +70,12 @@ final class Composer: ObservableObject {
 
     func connect(_ value: Receiver?) {
         let sameConnection = connection?.matches(value?.url) == true && connection?.token == value?.token
+        // Destination IDs depend on the token. The first connection after a
+        // launch replaces nothing, so it keeps the lists.
+        if connection != nil && !sameConnection { cache?.clear() }
         connection = value
         discovery = UUID()
         if sameConnection { return }
-        // Destination IDs depend on the token.
-        cache?.clear()
         environments = []
         receiver = nil
         rows = []
