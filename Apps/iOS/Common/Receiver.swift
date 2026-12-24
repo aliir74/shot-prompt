@@ -81,6 +81,9 @@ struct Receiver: Codable, Equatable {
     }
 
     private struct Failure: Decodable { let message: String }
+    struct MissingRoute: LocalizedError {
+        var errorDescription: String? { "Update ShotPrompt on the Mac and check that it uses t3-dispatch." }
+    }
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
     func call<Input: Encodable, Output: Decodable>(_ route: PhoneRoute, _ input: Input) async throws -> Output {
         var request = URLRequest(url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
@@ -98,9 +101,7 @@ struct Receiver: Codable, Equatable {
                                 ?? "Select the destination again and check your attachments.")
             }
             if http.statusCode == 401 { throw Problem("The Mac rejected the token. Check Settings.") }
-            if http.statusCode == 404 && route != .status {
-                throw Problem("Update ShotPrompt on the Mac and check that it uses t3-dispatch.")
-            }
+            if http.statusCode == 404 && route != .status { throw MissingRoute() }
             throw Problem((try? JSONDecoder().decode(Failure.self, from: body))?.message
                           ?? "Receiver error (\(http.statusCode)).")
         }
@@ -120,6 +121,16 @@ struct Receiver: Codable, Equatable {
 
     func destinations(_ query: String = "") async throws -> [Destination] {
         try await call(.destinations, query)
+    }
+
+    typealias Lookup = @MainActor (Receiver, PhoneRoute) async throws -> [Destination]
+    static let lookup: Lookup = { try await $0.call($1, "") }
+
+    // Older Macs only have the combined route. Never retry a rejected token
+    // or a failed connection as a compatibility probe.
+    func initialDestinations(using load: Lookup = lookup) async throws -> (rows: [Destination], needsThreads: Bool) {
+        do { return (try await load(self, .projects), true) }
+        catch is MissingRoute { return (try await load(self, .destinations), false) }
     }
 }
 

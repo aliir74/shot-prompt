@@ -84,12 +84,30 @@ final class ReceiverServerTests: XCTestCase {
     }
 
     func testReadStep() {
-        XCTAssertEqual(readStep(buffer: Data("GET / HT".utf8), data: nil, closed: false, maxBody: 10),
-                       .readMore(Data("GET / HT".utf8)))
-        XCTAssertEqual(readStep(buffer: Data(), data: Data("GET / HT".utf8), closed: true, maxBody: 10),
+        let reader = RequestReader()
+        XCTAssertEqual(readStep(reader: reader, data: Data("GET / HT".utf8), closed: false, maxBody: 10), .readMore)
+        XCTAssertEqual(readStep(reader: reader, data: nil, closed: false, maxBody: 10), .readMore)
+        XCTAssertEqual(readStep(reader: reader, data: Data("TP/1.1\r\n\r\n".utf8), closed: true, maxBody: 10),
+                       .handle(HTTPRequest(method: "GET", path: "/")))
+        XCTAssertEqual(readStep(reader: RequestReader(), data: Data("GET / HT".utf8), closed: true, maxBody: 10),
                        .respond(HTTPResponse(status: 400, message: "incomplete request")))
-        XCTAssertEqual(readStep(buffer: Data("GET / HTTP/1.1\r\n".utf8), data: Data("\r\n".utf8), closed: false,
-                                maxBody: 10), .handle(HTTPRequest(method: "GET", path: "/")))
+    }
+
+    func testFragmentedUploadHonorsLengthAndKeepsBinaryBytes() {
+        let reader = RequestReader()
+        var expected = Data([0, 255])
+        let chunk = Data((0...255).map(UInt8.init))
+        let size = expected.count + chunk.count * 1024
+        let head = "POST /v1/send HTTP/1.1\r\nContent-Length: \(size)\r\n\r\n"
+        XCTAssertEqual(reader.append(Data(head.utf8) + expected, maxBody: size), .incomplete)
+        for _ in 0..<1023 {
+            XCTAssertEqual(reader.append(chunk, maxBody: size), .incomplete)
+            expected.append(chunk)
+        }
+        expected.append(chunk)
+        XCTAssertEqual(reader.append(chunk + Data([42]), maxBody: size),
+                       .done(HTTPRequest(method: "POST", path: "/v1/send",
+                                         headers: ["content-length": String(size)], body: expected)))
     }
 
     func testPortInUseFails() throws {

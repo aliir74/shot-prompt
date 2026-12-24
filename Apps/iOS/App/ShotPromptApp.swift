@@ -84,7 +84,7 @@ struct CaptureIntent: ForegroundContinuableIntent {
                 draft.images = try await Recording(url: url).consume(limit: PhoneShot.maxImages)
             }
         } else {
-            try draft.addImage(screenshot.data)
+            draft.images = [try await Draft.prepareImage(screenshot.data)]
         }
         try draft.save()
         Draft.defaults.set(draft.id.uuidString, forKey: "capture")

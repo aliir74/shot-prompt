@@ -90,9 +90,10 @@ final class PhoneTests: XCTestCase {
         }
         let object = NSItemProvider(item: image, typeIdentifier: UTType.image.identifier)
         let bytes = try await SharePayload.load(object, .image)
-        var draft = Draft()
-        try draft.addImage(bytes)
-        XCTAssertEqual(draft.images.count, 1)
+        let composer = Composer(defaults: .standard)
+        try await composer.addImage(bytes)
+        XCTAssertEqual(composer.draft.images.count, 1)
+        XCTAssertTrue(composer.draft.images[0].starts(with: [0xff, 0xd8]))
         let text = NSItemProvider(item: "A note 📝" as NSString, typeIdentifier: UTType.plainText.identifier)
         let note = try await SharePayload.load(text, .plainText)
         XCTAssertEqual(String(data: note, encoding: .utf8), "A note 📝")
@@ -194,6 +195,78 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(composer.draft.message, "")
         composer.draft.images = []
         XCTAssertFalse(composer.canSend)
+    }
+
+    @MainActor func testCanSendBeforeThreadsArriveAndKeepManualSelection() async throws {
+        let composer = Composer(defaults: .standard)
+        let mac = try Receiver(address: "work.example", token: "test")
+        composer.receiver = mac
+        composer.draft.prompt = "Hello"
+        let first = Destination(id: "1", title: "First", detail: "Work")
+        let second = Destination(id: "2", title: "Second", detail: "Work")
+        let thread = Destination(id: "3", title: "Reply", detail: "Home", thread: "abc")
+        var calls = [PhoneRoute]()
+        await composer.refresh { receiver, route in
+            calls.append(route)
+            XCTAssertEqual(receiver, mac)
+            if route == .projects { return [first, second] }
+            XCTAssertTrue(composer.canSend)
+            XCTAssertEqual(composer.draft.target, first)
+            XCTAssertNotNil(composer.modelRevision)
+            composer.select(second)
+            return [first, second, thread]
+        }
+        XCTAssertEqual(calls, [.projects, .destinations])
+        XCTAssertEqual(composer.rows, [first, second, thread])
+        XCTAssertEqual(composer.draft.target, second)
+        XCTAssertFalse(composer.loading)
+    }
+
+    @MainActor func testOnlyMissingProjectRouteFallsBackToCombinedLookup() async throws {
+        let composer = Composer(defaults: .standard)
+        composer.receiver = try Receiver(address: "older.example", token: "test")
+        let row = Destination(id: "1", title: "First", detail: "Mac")
+        var calls = [PhoneRoute]()
+        await composer.refresh { _, route in
+            calls.append(route)
+            if route == .projects { throw Receiver.MissingRoute() }
+            return [row]
+        }
+        XCTAssertEqual(calls, [.projects, .destinations])
+        XCTAssertEqual(composer.draft.target, row)
+        calls.removeAll()
+        await composer.refresh { _, route in
+            calls.append(route)
+            throw Problem("Token rejected")
+        }
+        XCTAssertEqual(calls, [.projects])
+        XCTAssertEqual(composer.error, "Token rejected")
+    }
+
+    @MainActor func testLateThreadResponseCannotCrossMacs() async throws {
+        let composer = Composer(defaults: .standard)
+        let work = try Receiver(address: "work.example", token: "test")
+        let home = try Receiver(address: "home.example", token: "test")
+        composer.receiver = work
+        composer.environments = [work, home]
+        let row = Destination(id: "1", title: "First", detail: "Work")
+        await composer.refresh { _, route in
+            if route == .destinations { composer.choose(home) }
+            return [row]
+        }
+        XCTAssertEqual(composer.receiver, home)
+        XCTAssertTrue(composer.rows.isEmpty)
+        XCTAssertNil(composer.draft.target)
+    }
+
+    func testImmediateSearchUsesOnlyMatchingTitlesOnTheCurrentMac() throws {
+        let mac = try Receiver(address: "work.example", token: "test")
+        let query = DestinationSearch(receiver: mac, query: "SHOT cafe")
+        let project = Destination(id: "1", title: "Café Shot", detail: "Work")
+        let thread = Destination(id: "2", title: "Screenshot Café", detail: "Other", thread: "t")
+        let rows = [project, thread, Destination(id: "3", title: "Shot", detail: "Café")]
+        XCTAssertEqual(query.suggestions(in: rows), [project, thread])
+        XCTAssertTrue(DestinationSearch(receiver: nil, query: query.query).suggestions(in: rows).isEmpty)
     }
 
     @MainActor func testEnvironmentSwitchAndReset() async throws {

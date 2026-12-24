@@ -1,6 +1,21 @@
 import SwiftUI
 import PhotosUI
 
+// Show direct title matches from this Mac immediately. The receiver still
+// searches messages, older threads and linked Macs after the typing pause.
+struct DestinationSearch: Equatable {
+    let receiver: Receiver?
+    let query: String
+
+    func suggestions(in rows: [Destination]) -> [Destination] {
+        guard receiver != nil, query.unicodeScalars.count <= 200 else { return [] }
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        return rows.filter { row in
+            terms.allSatisfy { row.title.localizedStandardContains($0) }
+        }
+    }
+}
+
 @MainActor
 final class Composer: ObservableObject {
     @Published var connection = Receiver.load()
@@ -85,7 +100,7 @@ final class Composer: ObservableObject {
         if directory.peers == nil {
             let peers: [String]? = try? await connection.call(.environments, "")
             guard !Task.isCancelled, revision == discovery else { return }
-            if let peers, !peers.isEmpty {
+            if let peers {
                 directory.peers = peers
                 if Receiver.load() == connection {
                     do {
@@ -136,15 +151,22 @@ final class Composer: ObservableObject {
         draft.selectedOn = value.url
     }
 
-    func refresh() async {
+    func refresh(using load: Receiver.Lookup = Receiver.lookup) async {
         guard let receiver else { return }
         loading = true
         defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
         do {
-            let results = try await receiver.destinations()
+            let first = try await receiver.initialDestinations(using: load)
             guard !Task.isCancelled, receiver == self.receiver else { return }
-            rows = results
+            rows = first.rows
             suggestProject()
+            if first.needsThreads {
+                let results = try await load(receiver, .destinations)
+                guard !Task.isCancelled, receiver == self.receiver else { return }
+                // The user can already be composing, sending or changing projects.
+                // Only extend the picker. Never replace the chosen destination.
+                rows = results
+            }
         } catch {
             if !Task.isCancelled, receiver == self.receiver { self.error = error.localizedDescription }
         }
@@ -177,6 +199,16 @@ final class Composer: ObservableObject {
     func loadFiles() {
         do { files = try Draft.saved() }
         catch { self.error = error.localizedDescription }
+    }
+
+    func addImage(_ data: Data) async throws {
+        let id = draft.id
+        guard draft.images.count < PhoneShot.maxImages else {
+            throw Problem("Each prompt can include up to four images.")
+        }
+        let image = try await Draft.prepareImage(data)
+        guard id == draft.id, draft.submittedTo == nil, draft.images.count < PhoneShot.maxImages else { return }
+        draft.images.append(image)
     }
 
     // The intent opens the app before its capture is ready. Never

@@ -77,9 +77,13 @@ struct Draft: Codable, Identifiable {
         try PropertyListDecoder().decode(Draft.self, from: Data(contentsOf: url))
     }
 
-    mutating func addImage(_ data: Data) throws {
-        guard images.count < PhoneShot.maxImages else { throw Problem("Each prompt can include up to four images.") }
-        images.append(try Self.jpeg(data))
+    // Run ImageIO off the main actor for Photos, the extension and Shortcuts.
+    // Keep imports serial to bound peak bitmap memory in the extension.
+    static func prepareImage(_ data: Data) async throws -> Data {
+        try Task.checkCancellation()
+        let image = try await Task.detached(priority: .userInitiated) { try Self.jpeg(data) }.value
+        try Task.checkCancellation()
+        return image
     }
 
     // Downsample before decoding, including tall screenshots and HEIC photos.
