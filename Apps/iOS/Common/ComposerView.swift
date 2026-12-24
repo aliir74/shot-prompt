@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import PhotosUI
 import Vision
@@ -98,7 +99,7 @@ struct ComposerView: View {
                     Button("Settings", systemImage: "gearshape") { sheet = .connection }
                 } label: {
                     HStack(spacing: 7) {
-                        if composer.loading { ProgressView().controlSize(.small) }
+                        if composer.loading && composer.rows.isEmpty { ProgressView().controlSize(.small) }
                         else { Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7) }
                         Text(current.name).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
@@ -328,6 +329,29 @@ struct ComposerView: View {
         Task {
             defer { photos = []; composer.importing = false }
             do {
+                let hasMovie = items.contains {
+                    !$0.supportedContentTypes.contains(.livePhoto) &&
+                    $0.supportedContentTypes.contains(where: { $0.conforms(to: .movie) })
+                }
+                if !hasMovie && items.count > 1 {
+                    var jpegs = Array<Data?>(repeating: nil, count: items.count)
+                    try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                        for (index, item) in items.enumerated() {
+                            group.addTask(priority: .userInitiated) {
+                                guard let data = try await item.loadTransferable(type: Data.self) else {
+                                    throw Problem("Could not load photo.")
+                                }
+                                return (index, try Draft.jpeg(data))
+                            }
+                        }
+                        for try await (index, data) in group { jpegs[index] = data }
+                    }
+                    guard draftID == composer.draft.id else { return }
+                    for jpeg in jpegs.compactMap({ $0 }) {
+                        try composer.draft.appendPreparedImage(jpeg)
+                    }
+                    return
+                }
                 for (index, item) in items.enumerated() {
                     if !item.supportedContentTypes.contains(.livePhoto),
                        item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
@@ -341,8 +365,9 @@ struct ComposerView: View {
                         continue
                     }
                     guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
+                    let jpeg = try await Draft.prepareJPEG(data)
                     guard draftID == composer.draft.id else { return }
-                    try composer.draft.addImage(data)
+                    try composer.draft.appendPreparedImage(jpeg)
                 }
             } catch { composer.error = error.localizedDescription }
         }
@@ -456,25 +481,89 @@ private extension View {
     }
 }
 
+// Bounded in-memory cache of hardware-subsampled thumbnails so swiping,
+// expanding or typing never re-decodes full screenshots on the main thread.
+private final class ThumbnailCache {
+    static let shared: ThumbnailCache = {
+        let cache = ThumbnailCache()
+        cache.storage.countLimit = 24
+        cache.storage.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+
+    private let storage = NSCache<NSString, UIImage>()
+
+    static func key(for data: Data, expanded: Bool) -> String {
+        // Sample start, middle and end bytes in O(1) so SwiftUI never diffs megabytes.
+        var hash: UInt64 = 14695981039346656037
+        func mix(_ slice: Data.SubSequence) {
+            for byte in slice {
+                hash ^= UInt64(byte)
+                hash &*= 1099511628211
+            }
+        }
+        let n = data.count
+        mix(data.prefix(64))
+        if n > 128 { mix(data[(data.startIndex + n / 2 - 32)..<(data.startIndex + n / 2 + 32)]) }
+        if n > 64 { mix(data.suffix(64)) }
+        return "\(n)-\(hash)-\(expanded ? 1 : 0)"
+    }
+
+    func image(for key: String) -> UIImage? {
+        storage.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, for key: String) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        storage.setObject(image, forKey: key as NSString, cost: cost)
+    }
+
+    static func decode(_ data: Data, maxPixelSize: Int) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
 private struct PhotoPreview: View {
     let data: Data
     var expanded = false
     @State private var thumbnail: UIImage?
 
+    private var cacheKey: String { ThumbnailCache.key(for: data, expanded: expanded) }
+
     var body: some View {
+        let image = thumbnail ?? ThumbnailCache.shared.image(for: cacheKey)
         Group {
-            if let thumbnail {
+            if let image {
                 let shape = RoundedRectangle(cornerRadius: expanded ? 0 : 20)
-                Image(uiImage: thumbnail).resizable().scaledToFit()
+                Image(uiImage: image).resizable().scaledToFit()
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(.white.opacity(0.15)))
                     .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
             } else { ProgressView() }
-        }.task(id: data) {
+        }.task(id: cacheKey) {
+            let key = cacheKey
+            if let cached = ThumbnailCache.shared.image(for: key) {
+                thumbnail = cached
+                return
+            }
             thumbnail = nil
-            let size: CGFloat = expanded ? 2048 : 1024
-            let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
-            if !Task.isCancelled { thumbnail = preview }
+            let maxPixels = expanded ? 2048 : 1024
+            let payload = data
+            let preview = await Task.detached(priority: .userInitiated) {
+                ThumbnailCache.decode(payload, maxPixelSize: maxPixels)
+            }.value
+            if !Task.isCancelled, let preview {
+                ThumbnailCache.shared.store(preview, for: key)
+                thumbnail = preview
+            }
         }
     }
 }

@@ -380,4 +380,77 @@ final class PhoneTests: XCTestCase {
         XCTAssertNil(composer.draft.submittedTo)
         XCTAssertEqual(composer.draft.selectedOn, composer.receiver?.url)
     }
+
+    @MainActor func testReceiverCacheHydratesDestinationsAndModelsWithoutStoringToken() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shot-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writer = ReceiverCache(folder: dir)
+        var work = try Receiver(address: "work-mac.example.ts.net:8444", token: "super-secret-token")
+        let home = try Receiver(address: "home-mac.example.ts.net:8444", token: "super-secret-token")
+        work.peers = ["https://home-mac.example.ts.net:8444"]
+        let project = Destination(id: "proj-1", title: "Demo App", detail: "Work Mac")
+        let thread = Destination(id: "thr-1", title: "Speed up iPhone", detail: "Demo App · 2m", thread: "t1")
+        let modelJSON = Data(#"{"instance":"codex","model":"gpt-6.3","models":[{"instance":"codex","provider":"Codex","id":"gpt-6.3","name":"GPT 6.3","efforts":[{"id":"high","label":"High"}],"effort":"high"}]}"#.utf8)
+        writer.saveDestinations([project, thread], for: home)
+        writer.saveModels(modelJSON, for: home, targetID: project.id)
+
+        // Flush async disk persistence, then read from a brand-new cache instance (cold process).
+        writer.flush()
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 1)
+        let file = try XCTUnwrap(files.first)
+        let raw = try Data(contentsOf: file)
+        XCTAssertNil(raw.range(of: Data("super-secret-token".utf8)), "Cache must never persist receiver token")
+
+        let cold = ReceiverCache(folder: dir)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let composer = Composer(defaults: defaults, cache: cold)
+        composer.connect(work)
+        await composer.discover()
+        composer.choose(home)
+        XCTAssertEqual(composer.rows, [project, thread])
+        XCTAssertEqual(composer.draft.target, project)
+        XCTAssertEqual(composer.models?.current?.name, "GPT 6.3")
+    }
+
+    func testLocalSearchRanksPrefixesAndMergesWithRemote() {
+        let rows = [
+            Destination(id: "p1", title: "ShotPrompt", detail: "Work Mac"),
+            Destination(id: "p2", title: "Vault26", detail: "Work Mac"),
+            Destination(id: "t1", title: "Fix screenshot cache", detail: "ShotPrompt · 3m", thread: "a"),
+            Destination(id: "t2", title: "Cache invalidation bug", detail: "Vault26 · 1h", thread: "b")
+        ]
+        let matches = Destination.localMatches(in: rows, query: "cache")
+        XCTAssertEqual(matches.map(\.id), ["t2", "t1"])
+        let merged = Destination.mergedSearch(
+            remote: [Destination(id: "t3", title: "Settled cache thread", detail: "Settled · 2d", thread: "c"), rows[2]],
+            local: matches
+        )
+        XCTAssertEqual(merged.map(\.id), ["t3", "t1", "t2"])
+    }
+
+    func testCleanJPEGFastPathAndMetadataStripping() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 60)).image {
+            UIColor.systemGreen.setFill()
+            $0.fill(CGRect(x: 0, y: 0, width: 80, height: 60))
+        }
+        let clean = try Draft.jpeg(image: image)
+        // Clean single-pass JPEG bypasses redundant re-encoding and returns identical bytes.
+        XCTAssertEqual(try Draft.jpeg(clean), clean)
+
+        // A JPEG containing GPS metadata must still be re-encoded to strip location data.
+        let withGPS = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(withGPS, UTType.jpeg.identifier as CFString, 1, nil))
+        let cg = try XCTUnwrap(image.cgImage)
+        CGImageDestinationAddImage(dest, cg, [
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 49.2827, kCGImagePropertyGPSLatitudeRef: "N"]
+        ] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let sanitized = try Draft.jpeg(withGPS as Data)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(sanitized as CFData, nil))
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        XCTAssertNil(props?[kCGImagePropertyGPSDictionary])
+    }
 }

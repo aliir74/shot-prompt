@@ -35,10 +35,7 @@ enum SharePayload {
                     let result: Data
                     switch value {
                     case let image as UIImage where type == .image:
-                        guard let data = image.jpegData(compressionQuality: 0.95) else {
-                            throw Problem("Could not load image.")
-                        }
-                        result = data
+                        result = try Draft.jpeg(image: image)
                     case let file as URL where type == .image && file.isFileURL:
                         // The provider can revoke access as soon as this callback returns.
                         result = try Data(contentsOf: file, options: .mappedIfSafe)

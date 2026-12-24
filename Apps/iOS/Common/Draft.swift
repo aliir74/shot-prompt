@@ -2,6 +2,7 @@ import AVFoundation
 import CoreTransferable
 import Foundation
 import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
 struct Draft: Codable, Identifiable {
@@ -82,18 +83,84 @@ struct Draft: Codable, Identifiable {
         images.append(try Self.jpeg(data))
     }
 
+    mutating func appendPreparedImage(_ jpeg: Data) throws {
+        guard images.count < PhoneShot.maxImages else { throw Problem("Each prompt can include up to four images.") }
+        images.append(jpeg)
+    }
+
+    static func prepareJPEG(_ data: Data) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) { try Self.jpeg(data) }.value
+    }
+
+    static let maxImagePixels = 3000
+    static let jpegQuality: CGFloat = 0.85
+
+    // Skip re-encoding only when the input is already an orientation-up,
+    // within-limit JPEG with no EXIF, GPS, TIFF, IPTC or camera metadata.
+    private static func isCleanJPEG(_ source: CGImageSource) -> Bool {
+        guard CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= maxImagePixels, height <= maxImagePixels else {
+            return false
+        }
+        if let orientation = props[kCGImagePropertyOrientation] as? Int, orientation != 1 { return false }
+        let sensitive: [CFString] = [
+            kCGImagePropertyGPSDictionary,
+            kCGImagePropertyExifDictionary,
+            kCGImagePropertyTIFFDictionary,
+            kCGImagePropertyIPTCDictionary,
+            kCGImagePropertyMakerAppleDictionary,
+            kCGImagePropertyRawDictionary
+        ]
+        return !sensitive.contains { props[$0] != nil }
+    }
+
     // Downsample before decoding, including tall screenshots and HEIC photos.
     // Re-encoding removes location metadata and applies EXIF orientation.
     static func jpeg(_ data: Data) throws -> Data {
-        let result = NSMutableData()
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            throw Problem("Could not read this image.")
+        }
+        if isCleanJPEG(source) { return data }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                         kCGImageSourceCreateThumbnailWithTransform: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: 3000]
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              let output = CGImageDestinationCreateWithData(result, UTType.jpeg.identifier as CFString, 1, nil)
-        else { throw Problem("Could not read this image.") }
-        CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+                                        kCGImageSourceThumbnailMaxPixelSize: maxImagePixels]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw Problem("Could not read this image.")
+        }
+        return try encodeJPEG(image, quality: jpegQuality)
+    }
+
+    // Single-pass orientation-normalized, metadata-free JPEG for UIImage providers
+    // (avoids encoding to JPEG twice during share sheet import).
+    static func jpeg(image: UIImage) throws -> Data {
+        let pixelWidth = image.size.width * image.scale
+        let pixelHeight = image.size.height * image.scale
+        let maxSide = max(pixelWidth, pixelHeight)
+        guard maxSide > 0 else { throw Problem("Could not read this image.") }
+        if image.imageOrientation == .up, maxSide <= CGFloat(maxImagePixels), let cg = image.cgImage {
+            return try encodeJPEG(cg, quality: jpegQuality)
+        }
+        let ratio = min(1, CGFloat(maxImagePixels) / maxSide)
+        let target = CGSize(width: max(1, (pixelWidth * ratio).rounded()),
+                            height: max(1, (pixelHeight * ratio).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rendered = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        guard let cg = rendered.cgImage else { throw Problem("Could not prepare this image.") }
+        return try encodeJPEG(cg, quality: jpegQuality)
+    }
+
+    fileprivate static func encodeJPEG(_ image: CGImage, quality: CGFloat) throws -> Data {
+        let result = NSMutableData()
+        guard let output = CGImageDestinationCreateWithData(result, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw Problem("Could not prepare this image.") }
+        CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(output) else { throw Problem("Could not prepare this image.") }
         return result as Data
     }
@@ -147,28 +214,43 @@ struct Recording: Transferable {
 
     static func frames(from url: URL, limit: Int) async throws -> [Data] {
         guard limit > 0 else { throw Problem("Remove an image to make room for recording frames.") }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let asset = AVURLAsset(url: url)
-        let seconds = try await asset.load(.duration).seconds
-        guard seconds.isFinite, seconds > 0 else { throw Problem("Could not read this recording.") }
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 1920, height: 1920)
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        var frames: [Data] = []
-        for index in 0..<limit {
-            try Task.checkCancellation()
-            let time = CMTime(seconds: seconds * (Double(index) + 0.5) / Double(limit), preferredTimescale: 60000)
-            let (image, _) = try await generator.image(at: time)
-            let data = NSMutableData()
-            guard let output = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)
-            else { throw Problem("Could not prepare recording frames.") }
-            CGImageDestinationAddImage(output, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-            guard CGImageDestinationFinalize(output) else { throw Problem("Could not prepare recording frames.") }
-            frames.append(data as Data)
-        }
-        return frames
+        return try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let asset = AVURLAsset(url: url)
+            let seconds = try await asset.load(.duration).seconds
+            guard seconds.isFinite, seconds > 0 else { throw Problem("Could not read this recording.") }
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 1920, height: 1920)
+            // Bounded tolerance avoids decoding full GOPs on long 60fps screen recordings
+            // while staying well inside each sample slice on short clips.
+            let tolerance = CMTime(seconds: min(0.05, seconds / Double(limit * 6)), preferredTimescale: 60000)
+            generator.requestedTimeToleranceBefore = tolerance
+            generator.requestedTimeToleranceAfter = tolerance
+            let times = (0..<limit).map { index in
+                CMTime(seconds: seconds * (Double(index) + 0.5) / Double(limit), preferredTimescale: 60000)
+            }
+            // Pipeline frame extraction via images(for:) and encode JPEGs concurrently.
+            var encoded = Array<Data?>(repeating: nil, count: limit)
+            try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                var index = 0
+                for await result in generator.images(for: times) {
+                    try Task.checkCancellation()
+                    let cgImage = try result.image
+                    let slot = index
+                    index += 1
+                    group.addTask(priority: .userInitiated) {
+                        (slot, try Draft.encodeJPEG(cgImage, quality: 0.85))
+                    }
+                }
+                for try await (slot, data) in group {
+                    if slot < encoded.count { encoded[slot] = data }
+                }
+            }
+            let frames = encoded.compactMap { $0 }
+            guard frames.count == limit else { throw Problem("Could not prepare recording frames.") }
+            return frames
+        }.value
     }
 }

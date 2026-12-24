@@ -99,15 +99,24 @@ struct TargetSheet: View {
     @Environment(\.dismiss) var dismiss
     @State private var query = ""
     @State private var results: [Destination] = []
+    @State private var resultsQuery = ""
     @State private var fetching = false
     @State private var problem: String?
+
+    private var displayedRows: [Destination] {
+        guard !query.isEmpty else { return composer.rows }
+        let local = Destination.localMatches(in: composer.rows, query: query)
+        return resultsQuery == query
+            ? Destination.mergedSearch(remote: results, local: local)
+            : local
+    }
 
     var body: some View {
         NavigationStack {
             List {
+                let rows = displayedRows
                 if fetching { ProgressView("Searching…") }
                 if let problem { Text(problem).foregroundStyle(.red) }
-                let rows = query.isEmpty ? composer.rows : results
                 if rows.isEmpty && !fetching && problem == nil {
                     ContentUnavailableView.search(text: query)
                 }
@@ -122,14 +131,22 @@ struct TargetSheet: View {
             .searchable(text: $query, prompt: "Threads and projects")
             .task(id: query) {
                 problem = nil
-                results = []
-                guard !query.isEmpty, let receiver = composer.receiver else { fetching = false; return }
+                guard !query.isEmpty, let receiver = composer.receiver else {
+                    results = []
+                    resultsQuery = ""
+                    fetching = false
+                    return
+                }
+                let term = query
                 fetching = true
                 defer { if !Task.isCancelled { fetching = false } }
                 do {
-                    try await Task.sleep(for: .milliseconds(300))
-                    let matches = try await receiver.destinations(query)
-                    if !Task.isCancelled { results = matches }
+                    try await Task.sleep(for: .milliseconds(120))
+                    let matches = try await receiver.destinations(term)
+                    if !Task.isCancelled {
+                        results = matches
+                        resultsQuery = term
+                    }
                 } catch { if !Task.isCancelled { problem = error.localizedDescription } }
             }
         }

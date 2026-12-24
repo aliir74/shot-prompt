@@ -188,5 +188,128 @@ final class PhoneReceiverTests: XCTestCase {
         let shot = PhoneShot(id: UUID(), target: row, prompt: "Hello", images: [image], model: nil)
         try Data().write(to: directory.appendingPathComponent(shot.id.uuidString))
         XCTAssertEqual(post(.send, shot).status, 502)
+        // Also cover write failure during start when the receipt directory path is a regular file.
+        let blocked = directory.appendingPathComponent("file-not-dir")
+        try Data("x".utf8).write(to: blocked)
+        receiver = PhoneReceiver(directory: blocked, machine: "Mac", threads: { _ in [] }, models: { _ in "" },
+                                 send: { _, _, _ in (true, "") })
+        let fresh = PhoneShot(id: UUID(), target: row, prompt: "Blocked", images: [], model: nil)
+        XCTAssertEqual(post(.send, fresh).status, 502)
+    }
+
+    func testSendWaitReturnsReceiptDirectlyOrFallsBackToPending() throws {
+        let row = try targets()[0]
+        receiver = PhoneReceiver(directory: directory, machine: "Mac", threads: { _ in [] }, models: { _ in "" },
+                                 send: { _, _, _ in (true, "https://example.test/env/direct") }, sendWait: 2)
+        let fast = PhoneShot(id: UUID(), target: row, prompt: "Fast send", images: [image], model: nil)
+        let fastReply = post(.send, fast)
+        XCTAssertEqual(fastReply.status, 200)
+        let fastReceipt = try decoder.decode(PhoneReceipt.self, from: fastReply.body)
+        XCTAssertEqual(fastReceipt.state, .sent)
+        XCTAssertEqual(fastReceipt.appLink, "t3code://threads/env/direct")
+
+        // When dispatch outlives sendWait, /v1/send falls back to 202 pending and /v1/status finishes later.
+        let gate = DispatchSemaphore(value: 0)
+        receiver = PhoneReceiver(directory: directory, machine: "Mac", threads: { _ in [] }, models: { _ in "" },
+                                 send: { _, _, _ in _ = gate.wait(timeout: .now() + 2); return (true, "https://example.test/env/late") },
+                                 sendWait: 0.05)
+        let slow = PhoneShot(id: UUID(), target: row, prompt: "Slow send", images: [], model: nil)
+        XCTAssertEqual(post(.send, slow).status, 202)
+        gate.signal()
+        spin { self.post(.status, slow.id).status == 200 }
+        XCTAssertEqual(try decoder.decode(PhoneReceipt.self, from: post(.status, slow.id).body).state, .sent)
+    }
+
+    func testExpiringCacheFreshStaleBackgroundAndDeduplication() {
+        var clock = Date(timeIntervalSince1970: 1000)
+        let queue = DispatchQueue(label: "test.cache.refresh")
+        let cache = ExpiringCache<String, Int>(freshTTL: 5, staleTTL: 20, now: { clock }, refreshQueue: queue)
+        var loads = 0
+        let lock = NSLock()
+        func inc() -> Int { lock.lock(); defer { lock.unlock() }; loads += 1; return loads }
+
+        // Default arguments work as expected.
+        let defaultCache = ExpiringCache<String, Int>(freshTTL: 5, staleTTL: 20)
+        XCTAssertEqual(defaultCache.get("d") { 1 }, 1)
+
+        // Miss returning nil stores nothing.
+        XCTAssertNil(cache.get("k") { nil })
+        // Miss returning a value stores and serves fresh without reloading.
+        XCTAssertEqual(cache.get("k") { inc() }, 1)
+        clock = clock.addingTimeInterval(2)
+        XCTAssertEqual(cache.get("k") { inc() }, 1)
+        XCTAssertEqual(loads, 1)
+
+        // Stale hit serves old value immediately and triggers a single deduplicated background refresh.
+        let gate = DispatchSemaphore(value: 0)
+        let refreshed = expectation(description: "stale refresh")
+        clock = clock.addingTimeInterval(6) // age = 8s (between 5 and 20)
+        XCTAssertEqual(cache.get("k") {
+            _ = gate.wait(timeout: .now() + 2)
+            let v = inc()
+            refreshed.fulfill()
+            return v
+        }, 1)
+        // A second stale read while refreshing must not launch another load.
+        XCTAssertEqual(cache.get("k") { XCTFail("duplicate refresh"); return 99 }, 1)
+        gate.signal()
+        wait(for: [refreshed], timeout: 2)
+        queue.sync {}
+        XCTAssertEqual(cache.get("k") { XCTFail("should be fresh"); return 99 }, 2)
+
+        // Past staleTTL reloads synchronously.
+        clock = clock.addingTimeInterval(25)
+        XCTAssertEqual(cache.get("k") { inc() }, 3)
+
+        // peekAndRefresh: miss returns nil and populates asynchronously.
+        let missDone = expectation(description: "peek miss")
+        XCTAssertNil(cache.peekAndRefresh("p") {
+            defer { missDone.fulfill() }
+            return 10
+        })
+        wait(for: [missDone], timeout: 2)
+        queue.sync {}
+        // Fresh peek returns immediately without refreshing.
+        XCTAssertEqual(cache.peekAndRefresh("p") { XCTFail("fresh peek"); return 20 }, 10)
+        // Stale peek returns cached immediately and refreshes in background.
+        clock = clock.addingTimeInterval(8)
+        let staleDone = expectation(description: "peek stale")
+        XCTAssertEqual(cache.peekAndRefresh("p") {
+            defer { staleDone.fulfill() }
+            return 20
+        }, 10)
+        wait(for: [staleDone], timeout: 2)
+        queue.sync {}
+        XCTAssertEqual(cache.peekAndRefresh("p") { nil }, 20)
+
+        // triggerRefresh populates asynchronously and ignores nil results without wiping cached value.
+        let nilRefresh = expectation(description: "nil refresh")
+        cache.triggerRefresh("p") {
+            defer { nilRefresh.fulfill() }
+            return nil
+        }
+        wait(for: [nilRefresh], timeout: 2)
+        queue.sync {}
+        XCTAssertEqual(cache.peekAndRefresh("p") { nil }, 20)
+
+        // Single-flight coalescing: a cold get joins an in-flight triggerRefresh instead of loading twice.
+        let flightGate = DispatchSemaphore(value: 0)
+        let started = expectation(description: "flight started")
+        cache.triggerRefresh("flight") {
+            started.fulfill()
+            _ = flightGate.wait(timeout: .now() + 2)
+            return 77
+        }
+        wait(for: [started], timeout: 2)
+        let joined = expectation(description: "joined flight")
+        var joinedValue: Int?
+        DispatchQueue.global().async {
+            joinedValue = cache.get("flight") { XCTFail("should coalesce with in-flight load"); return 88 }
+            joined.fulfill()
+        }
+        Thread.sleep(forTimeInterval: 0.05)
+        flightGate.signal()
+        wait(for: [joined], timeout: 2)
+        XCTAssertEqual(joinedValue, 77)
     }
 }

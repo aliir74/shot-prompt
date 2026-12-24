@@ -56,7 +56,8 @@ let crlfcrlf = Data("\r\n\r\n".utf8)
 
 // Parses one HTTP/1.1 request from the bytes read so far.
 public func parseRequest(_ buffer: Data, maxBody: Int = maxReceiverBody) -> ParseResult {
-    guard let end = buffer.range(of: crlfcrlf) else {
+    let headerBound = min(buffer.endIndex, buffer.startIndex + maxHeaderBytes + crlfcrlf.count)
+    guard let end = buffer.range(of: crlfcrlf, in: buffer.startIndex..<headerBound) else {
         return buffer.count > maxHeaderBytes ? .bad : .incomplete
     }
     guard let head = String(data: buffer[buffer.startIndex..<end.lowerBound], encoding: .utf8) else { return .bad }

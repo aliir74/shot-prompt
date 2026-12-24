@@ -11,12 +11,30 @@ public final class PhoneReceiver {
     let threads: (String) -> [OpenThread]
     let models: (String) -> String
     let send: (PhoneShot, [URL], String) -> (ok: Bool, output: String)
+    let sendWait: TimeInterval
     private let lock = NSLock()
     private var inFlight = Set<UUID>()
 
     private struct Record: Codable {
         let digest: Data
         let receipt: PhoneReceipt
+    }
+
+    private final class SendCompletion: @unchecked Sendable {
+        private let lock = NSLock()
+        private var reply: PhoneReceipt?
+
+        func set(_ value: PhoneReceipt) {
+            lock.lock()
+            reply = value
+            lock.unlock()
+        }
+
+        func get() -> PhoneReceipt? {
+            lock.lock()
+            defer { lock.unlock() }
+            return reply
+        }
     }
 
     // ProcessInfo.hostName can wait on DNS before the receiver starts listening.
@@ -29,12 +47,45 @@ public final class PhoneReceiver {
 
     public init(directory: URL, machine: String? = nil, threads: @escaping (String) -> [OpenThread],
                 models: @escaping (String) -> String,
-                send: @escaping (PhoneShot, [URL], String) -> (ok: Bool, output: String)) {
+                send: @escaping (PhoneShot, [URL], String) -> (ok: Bool, output: String),
+                sendWait: TimeInterval = 0) {
         self.directory = directory
         self.machine = machine ?? Self.localMachine()
         self.threads = threads
         self.models = models
         self.send = send
+        self.sendWait = sendWait
+    }
+
+    // Stream fields and raw image bytes directly into SHA256 instead of
+    // base64-encoding megabytes of images into JSON just to hash the shot.
+    static func shotDigest(_ shot: PhoneShot) -> Data {
+        var hasher = SHA256()
+        func feed(_ text: String) {
+            let bytes = Data(text.utf8)
+            var count = UInt64(bytes.count).bigEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: bytes)
+        }
+        feed(shot.id.uuidString)
+        feed(shot.target.id)
+        feed(shot.target.title)
+        feed(shot.target.detail)
+        feed(shot.target.thread ?? "")
+        feed(shot.target.environment ?? "")
+        feed(shot.prompt)
+        let model = (shot.model ?? [:]).sorted { $0.key < $1.key }
+        var modelCount = UInt64(model.count).bigEndian
+        withUnsafeBytes(of: &modelCount) { hasher.update(bufferPointer: $0) }
+        for (k, v) in model { feed(k); feed(v) }
+        var imageCount = UInt64(shot.images.count).bigEndian
+        withUnsafeBytes(of: &imageCount) { hasher.update(bufferPointer: $0) }
+        for image in shot.images {
+            var count = UInt64(image.count).bigEndian
+            withUnsafeBytes(of: &count) { hasher.update(bufferPointer: $0) }
+            hasher.update(data: image)
+        }
+        return Data(hasher.finalize())
     }
 
     // Bind a thread to its environment and a project to its canonical picker
@@ -64,26 +115,39 @@ public final class PhoneReceiver {
     }
 
     private func start(_ shot: PhoneShot, root: String?, context: ReceiverContext) throws -> HTTPResponse {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let digest = Data(SHA256.hash(data: try encoder.encode(shot)))
+        let digest = Self.shotDigest(shot)
         let file = directory.appendingPathComponent(shot.id.uuidString)
-        lock.lock()
-        defer { lock.unlock() }
-        if FileManager.default.fileExists(atPath: file.path) { return try receipt(shot.id, digest: digest) }
-        guard let root else { return HTTPResponse(status: 400, message: "Select the destination again.") }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
         let pending = PhoneReceipt(.pending, "Waiting for T3")
-        try encoder.encode(Record(digest: digest, receipt: pending)).write(to: file, options: .atomic)
+        let completion = SendCompletion()
+        let done: DispatchSemaphore?
+        lock.lock()
+        if FileManager.default.fileExists(atPath: file.path) {
+            defer { lock.unlock() }
+            return try receipt(shot.id, digest: digest)
+        }
+        guard let root else {
+            lock.unlock()
+            return HTTPResponse(status: 400, message: "Select the destination again.")
+        }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(Record(digest: digest, receipt: pending)).write(to: file, options: .atomic)
+        } catch {
+            lock.unlock()
+            throw error
+        }
         inFlight.insert(shot.id)
-        DispatchQueue.global().async { [self] in
+        done = sendWait > 0 ? DispatchSemaphore(value: 0) : nil
+        lock.unlock()
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             var images: [URL] = []
             defer {
                 for image in images { try? FileManager.default.removeItem(at: image) }
                 lock.lock()
                 inFlight.remove(shot.id)
                 lock.unlock()
+                done?.signal()
             }
             let reply: PhoneReceipt
             do {
@@ -101,6 +165,11 @@ public final class PhoneReceiver {
             } catch {
                 NSLog("ShotPrompt: could not save phone receipt: %@", error.localizedDescription)
             }
+            completion.set(reply)
+        }
+        if let done {
+            _ = done.wait(timeout: .now() + sendWait)
+            if let reply = completion.get() { return response(reply) }
         }
         return response(pending)
     }

@@ -37,19 +37,23 @@ public final class ReceiverServer {
 
     public func stop() { listener.cancel() }
 
-    func serve(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        read(connection, Data())
+    private final class ReadBuffer {
+        var data = Data()
     }
 
-    func read(_ connection: NWConnection, _ buffer: Data) {
+    func serve(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        read(connection, ReadBuffer())
+    }
+
+    private func read(_ connection: NWConnection, _ buffer: ReadBuffer) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [self] data, _, isComplete, error in
-            switch readStep(buffer: buffer, data: data, closed: isComplete || error != nil, maxBody: maxBody) {
+            switch readStep(buffer: &buffer.data, data: data, closed: isComplete || error != nil, maxBody: maxBody) {
             case .handle(let request):
                 // Dispatch can take seconds; keep the listener queue free.
-                DispatchQueue.global().async { self.reply(connection, self.handler(request), to: request) }
+                DispatchQueue.global(qos: .userInitiated).async { self.reply(connection, self.handler(request), to: request) }
             case .respond(let response): reply(connection, response, to: nil)
-            case .readMore(let buffer): read(connection, buffer)
+            case .readMore: read(connection, buffer)
             }
         }
     }
@@ -66,10 +70,10 @@ public enum ReadStep: Equatable {
     case readMore(Data)
 }
 
-// What to do after a read: `data` is what just arrived (nil at end of stream),
-// `closed` says the client stopped sending or the connection failed.
-public func readStep(buffer: Data, data: Data?, closed: Bool, maxBody: Int) -> ReadStep {
-    let buffer = buffer + (data ?? Data())
+// Mutates `buffer` in place so multi-megabyte uploads append in O(1) amortized
+// time instead of reallocating and copying the entire body on every TCP chunk.
+public func readStep(buffer: inout Data, data: Data?, closed: Bool, maxBody: Int) -> ReadStep {
+    if let data { buffer.append(data) }
     switch parseRequest(buffer, maxBody: maxBody) {
     case .done(let request): return .handle(request)
     case .bad: return .respond(HTTPResponse(status: 400, message: "bad request"))
@@ -78,6 +82,13 @@ public func readStep(buffer: Data, data: Data?, closed: Bool, maxBody: Int) -> R
         // A reply the client cannot read just fails.
         return closed ? .respond(HTTPResponse(status: 400, message: "incomplete request")) : .readMore(buffer)
     }
+}
+
+// What to do after a read: `data` is what just arrived (nil at end of stream),
+// `closed` says the client stopped sending or the connection failed.
+public func readStep(buffer: Data, data: Data?, closed: Bool, maxBody: Int) -> ReadStep {
+    var next = buffer
+    return readStep(buffer: &next, data: data, closed: closed, maxBody: maxBody)
 }
 
 // One log line per reply: "POST /shot -> 502 dispatch failed: …". The message

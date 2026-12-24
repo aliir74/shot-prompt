@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -16,6 +17,112 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+}
+
+// Per-receiver cache of public destinations and model catalogs in the shared
+// App Group. Never stores receiver tokens or draft content.
+final class ReceiverCache: @unchecked Sendable {
+    static let shared = ReceiverCache(folder: ReceiverCache.defaultFolder())
+
+    private struct Snapshot: Codable {
+        var destinations: [Destination] = []
+        var models: [String: Data] = [:]
+    }
+
+    private let folder: URL?
+    private let lock = NSLock()
+    private let io = DispatchQueue(label: "shot-prompt.ios.cache", qos: .utility)
+    private var memory: [String: Snapshot] = [:]
+
+    init(folder: URL?) {
+        self.folder = folder
+    }
+
+    private static func defaultFolder() -> URL? {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "ShotGroup") as? String,
+              let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else {
+            return nil
+        }
+        return base.appendingPathComponent("Library/Caches/ShotPromptCache", isDirectory: true)
+    }
+
+    private static func key(for receiver: Receiver) -> String {
+        let origin = receiver.originKey
+        return SHA256.hash(data: Data(origin.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func fileURL(for key: String) -> URL? {
+        folder?.appendingPathComponent(key + ".plist")
+    }
+
+    private func loadSnapshot(for key: String) -> Snapshot? {
+        lock.lock()
+        if let cached = memory[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let file = fileURL(for: key),
+              let data = try? Data(contentsOf: file),
+              let decoded = try? PropertyListDecoder().decode(Snapshot.self, from: data) else {
+            return nil
+        }
+        lock.lock()
+        if memory[key] == nil { memory[key] = decoded }
+        let current = memory[key]
+        lock.unlock()
+        return current
+    }
+
+    private func persist(_ snapshot: Snapshot, for key: String) {
+        guard let folder, let file = fileURL(for: key) else { return }
+        io.async {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var excluded = folder
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try? excluded.setResourceValues(values)
+                let encoder = PropertyListEncoder()
+                encoder.outputFormat = .binary
+                try encoder.encode(snapshot).write(to: file, options: [.atomic, .completeFileProtection])
+            } catch {}
+        }
+    }
+
+    func destinations(for receiver: Receiver) -> [Destination]? {
+        let rows = loadSnapshot(for: Self.key(for: receiver))?.destinations
+        return rows?.isEmpty == false ? rows : nil
+    }
+
+    func saveDestinations(_ rows: [Destination], for receiver: Receiver) {
+        let k = Self.key(for: receiver)
+        lock.lock()
+        var snapshot = memory[k] ?? Snapshot()
+        snapshot.destinations = rows
+        memory[k] = snapshot
+        lock.unlock()
+        persist(snapshot, for: k)
+    }
+
+    func models(for receiver: Receiver, targetID: String) -> ThreadModels? {
+        guard let raw = loadSnapshot(for: Self.key(for: receiver))?.models[targetID] else { return nil }
+        return try? JSONDecoder().decode(ThreadModels.self, from: raw)
+    }
+
+    func saveModels(_ raw: Data, for receiver: Receiver, targetID: String) {
+        let k = Self.key(for: receiver)
+        lock.lock()
+        var snapshot = memory[k] ?? Snapshot()
+        snapshot.models[targetID] = raw
+        memory[k] = snapshot
+        lock.unlock()
+        persist(snapshot, for: k)
+    }
+
+    func flush() {
+        io.sync {}
     }
 }
 
@@ -81,8 +188,18 @@ struct Receiver: Codable, Equatable {
     }
 
     private struct Failure: Decodable { let message: String }
-    private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
-    func call<Input: Encodable, Output: Decodable>(_ route: PhoneRoute, _ input: Input) async throws -> Output {
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 6
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+    }()
+
+    func callData<Input: Encodable>(_ route: PhoneRoute, _ input: Input) async throws -> Data {
         var request = URLRequest(url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -104,6 +221,11 @@ struct Receiver: Codable, Equatable {
             throw Problem((try? JSONDecoder().decode(Failure.self, from: body))?.message
                           ?? "Receiver error (\(http.statusCode)).")
         }
+        return body
+    }
+
+    func call<Input: Encodable, Output: Decodable>(_ route: PhoneRoute, _ input: Input) async throws -> Output {
+        let body = try await callData(route, input)
         return try JSONDecoder().decode(Output.self, from: body)
     }
 
@@ -124,6 +246,13 @@ struct Receiver: Codable, Equatable {
 }
 
 extension Receiver {
+    var originKey: String {
+        let scheme = url.scheme?.lowercased() ?? "https"
+        let host = url.host?.lowercased() ?? ""
+        let defaultPort = scheme == "https" ? 443 : 80
+        return "\(scheme)://\(host):\(url.port ?? defaultPort)"
+    }
+
     private var machine: String { url.host?.lowercased().components(separatedBy: ".").first ?? "" }
 
     var name: String {
@@ -161,5 +290,36 @@ extension Receiver {
     func preferred(in choices: [Receiver], saved: String?) -> Receiver {
         let endpoint = saved.flatMap { URL(string: $0) }
         return choices.first { $0.matches(endpoint) } ?? choices.first { $0.machine == "work-mac" } ?? self
+    }
+}
+
+extension Destination {
+    // Instant local filtering on already-loaded destinations while remote search runs.
+    static func localMatches(in rows: [Destination], query: String) -> [Destination] {
+        let terms = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !terms.isEmpty else { return rows }
+        return rows.enumerated().compactMap { index, row -> (Int, Int, Destination)? in
+            let title = row.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+            let detail = row.detail.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+            let combined = title + "\n" + detail
+            let words = combined.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            var score = 0
+            for term in terms {
+                if title.hasPrefix(term) { score += 120 }
+                else if words.contains(where: { $0.hasPrefix(term) }) { score += 100 }
+                else if title.contains(term) { score += 80 }
+                else if detail.contains(term) { score += 50 }
+                else { return nil }
+            }
+            return (index, score, row)
+        }
+        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+        .map(\.2)
+    }
+
+    static func mergedSearch(remote: [Destination], local: [Destination]) -> [Destination] {
+        var seen = Set<String>()
+        return (remote + local).filter { seen.insert($0.id).inserted }
     }
 }

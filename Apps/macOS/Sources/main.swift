@@ -4468,9 +4468,11 @@ var receiver: ReceiverServer?
 if let settings = receiverSettings(port: UserDefaults.standard.integer(forKey: receiverPortKey),
                                    token: UserDefaults.standard.string(forKey: receiverTokenKey)) {
     let phone = makePhoneReceiver(config)
+    let projectsCache = ExpiringCache<String, [Project]>(freshTTL: 10, staleTTL: 300)
+    projectsCache.triggerRefresh("") { allProjects() }
     let context = ReceiverContext(
         token: settings.token, defaultRoot: config.threadCwd,
-        projects: { allProjects() },
+        projects: { projectsCache.get("") { allProjects() } ?? [] },
         saveImage: imageSaver(dir: FileManager.default.temporaryDirectory.appendingPathComponent("ShotPrompt-phone")),
         dispatch: { prompt, image, cwd in
             dispatch(executable: config.dispatchBin, prompt: prompt, images: [image], cwd: cwd,

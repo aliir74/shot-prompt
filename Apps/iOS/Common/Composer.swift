@@ -9,9 +9,16 @@ final class Composer: ObservableObject {
     @Published private(set) var discovery = UUID()
     @Published private var preference: String?
     private let defaults: UserDefaults
+    private let cache: ReceiverCache
 
-    init(defaults: UserDefaults = Draft.defaults) {
+    init(defaults: UserDefaults = Draft.defaults, cache: ReceiverCache = .shared) {
         self.defaults = defaults
+        self.cache = cache
+        self.preference = defaults.string(forKey: "defaultReceiver")
+        if let connection {
+            self.environments = connection.environments(connection.peers ?? [])
+            restoreReceiver()
+        }
     }
 
     var defaultReceiver: Receiver? {
@@ -100,12 +107,30 @@ final class Composer: ObservableObject {
         restoreReceiver()
     }
 
+    private func hydrateCache(for targetReceiver: Receiver) {
+        if rows.isEmpty, let cached = cache.destinations(for: targetReceiver) {
+            rows = cached
+        }
+        suggestProject()
+        hydrateModels(for: targetReceiver)
+    }
+
+    private func hydrateModels(for targetReceiver: Receiver) {
+        guard models == nil, let target = draft.target, target.thread == nil,
+              draft.submittedTo == nil, var cached = cache.models(for: targetReceiver, targetID: target.id) else {
+            return
+        }
+        cached.restore(draft.model)
+        models = cached
+        draft.model = cached.selection.isEmpty ? nil : cached.selection
+    }
+
     private func restoreReceiver() {
         let saved = draft.submittedTo ?? draft.selectedOn
         let match = environments.first { $0.matches(saved) }
         let next = match ?? defaultReceiver
         if next != receiver {
-            rows = []
+            rows = next.flatMap { cache.destinations(for: $0) } ?? []
             modelGeneration = UUID()
         }
         receiver = next
@@ -113,7 +138,8 @@ final class Composer: ObservableObject {
             select(nil)
             draft.selectedOn = next?.url
         }
-        suggestProject()
+        if let next { hydrateCache(for: next) }
+        else { suggestProject() }
     }
 
     private func suggestProject() {
@@ -130,10 +156,11 @@ final class Composer: ObservableObject {
     func choose(_ value: Receiver) {
         guard draft.submittedTo == nil, !busy, value != receiver, environments.contains(value) else { return }
         receiver = value
-        rows = []
+        rows = cache.destinations(for: value) ?? []
         error = nil
         select(nil)
         draft.selectedOn = value.url
+        if !rows.isEmpty { suggestProject() }
     }
 
     func refresh() async {
@@ -144,6 +171,12 @@ final class Composer: ObservableObject {
             let results = try await receiver.destinations()
             guard !Task.isCancelled, receiver == self.receiver else { return }
             rows = results
+            cache.saveDestinations(results, for: receiver)
+            // If a cached project ID expired (e.g. Mac rename), swap to the fresh suggestion.
+            if let current = draft.target, current.thread == nil, draft.submittedTo == nil,
+               receiver.matches(draft.selectedOn), !results.contains(where: { $0.id == current.id }) {
+                select(nil)
+            }
             suggestProject()
         } catch {
             if !Task.isCancelled, receiver == self.receiver { self.error = error.localizedDescription }
@@ -158,14 +191,17 @@ final class Composer: ObservableObject {
         draft.model = nil
         models = nil
         modelError = nil
+        if let receiver { hydrateModels(for: receiver) }
     }
 
     func loadModels() async {
         guard let request = modelRevision, let receiver, let target = draft.target else { return }
         modelError = nil
         do {
-            var catalog: ThreadModels = try await receiver.call(.models, target.id)
+            let raw = try await receiver.callData(.models, target.id)
+            var catalog = try JSONDecoder().decode(ThreadModels.self, from: raw)
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
+            cache.saveModels(raw, for: receiver, targetID: target.id)
             catalog.restore(draft.model)
             models = catalog
             draft.model = catalog.selection.isEmpty ? nil : catalog.selection
@@ -263,12 +299,21 @@ final class Composer: ObservableObject {
                              images: draft.images, model: draft.model)
         let previous = draft.submittedTo
         draft.submittedTo = receiver.url
-        guard store() else { draft.submittedTo = previous; return }
+        let snapshot = draft
+        do {
+            try await Task.detached(priority: .userInitiated) { try snapshot.save() }.value
+        } catch {
+            draft.submittedTo = previous
+            self.error = error.localizedDescription
+            return
+        }
         do {
             // Reuse the immutable submission and UUID after a lost response.
+            // Updated Mac receivers wait boundedly and return .sent directly in one roundtrip.
             var result: PhoneReceipt = try await receiver.call(.send, shot)
-            for _ in 0..<10 where result.state == .pending {
-                try await Task.sleep(for: .milliseconds(600))
+            let pollDelays = [150, 250, 400, 600, 600, 600, 600, 600, 600, 600]
+            for delay in pollDelays where result.state == .pending {
+                try await Task.sleep(for: .milliseconds(delay))
                 result = try await receiver.call(.status, shot.id)
             }
             switch result.state {
@@ -282,7 +327,8 @@ final class Composer: ObservableObject {
                                  forKey: "recent")
                 }
                 receipt = result
-                try draft.remove()
+                let cleanup = draft
+                try await Task.detached(priority: .utility) { try cleanup.remove() }.value
             }
         } catch {
             if let rejection = error as? Rejection {

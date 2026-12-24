@@ -21,6 +21,30 @@ final class ShareController: UIViewController {
         let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
         Task {
             defer { composer.importing = false }
+            let hasMovie = providers.contains {
+                $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier) &&
+                !$0.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier)
+            }
+            if !hasMovie && providers.count > 1 && providers.allSatisfy({ $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }) {
+                do {
+                    let batch = Array(providers.prefix(PhoneShot.maxImages))
+                    var jpegs = Array<Data?>(repeating: nil, count: batch.count)
+                    try await withThrowingTaskGroup(of: (Int, Data).self) { group in
+                        for (index, item) in batch.enumerated() {
+                            group.addTask(priority: .userInitiated) {
+                                let raw = try await SharePayload.load(item, .image)
+                                return (index, try Draft.jpeg(raw))
+                            }
+                        }
+                        for try await (index, data) in group { jpegs[index] = data }
+                    }
+                    for jpeg in jpegs.compactMap({ $0 }) { try composer.draft.appendPreparedImage(jpeg) }
+                    if providers.count > PhoneShot.maxImages {
+                        composer.error = Problem("Each prompt can include up to four images.").localizedDescription
+                    }
+                } catch { composer.error = error.localizedDescription }
+                return
+            }
             for (index, item) in providers.enumerated() {
                 let remaining = providers.dropFirst(index + 1).filter {
                     $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) ||
@@ -50,12 +74,16 @@ final class ShareController: UIViewController {
             composer.notice = "Only still frames will be sent. No video or audio."
         } else if item.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             let image = try await SharePayload.load(item, .image)
-            try composer.draft.addImage(image)
+            let jpeg = try await Draft.prepareJPEG(image)
+            try composer.draft.appendPreparedImage(jpeg)
         } else if item.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
             let data = try await SharePayload.load(item, .pdf)
-            guard let pdf = PDFDocument(data: data), let text = pdf.string, !text.isEmpty else {
-                throw Problem("No selectable text in this PDF. Share a screenshot instead.")
-            }
+            let text = try await Task.detached(priority: .userInitiated) { () -> String in
+                guard let pdf = PDFDocument(data: data), let text = pdf.string, !text.isEmpty else {
+                    throw Problem("No selectable text in this PDF. Share a screenshot instead.")
+                }
+                return text
+            }.value
             try add(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.url.identifier),
                   !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {

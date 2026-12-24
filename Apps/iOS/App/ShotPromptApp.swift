@@ -80,13 +80,16 @@ struct CaptureIntent: ForegroundContinuableIntent {
                 let ext = screenshot.type?.preferredFilenameExtension ?? (screenshot.filename as NSString).pathExtension
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                     .appendingPathExtension(ext.isEmpty ? "mov" : ext)
-                try screenshot.data.write(to: url, options: .atomic)
+                let movieData = screenshot.data
+                try await Task.detached(priority: .userInitiated) { try movieData.write(to: url, options: .atomic) }.value
                 draft.images = try await Recording(url: url).consume(limit: PhoneShot.maxImages)
             }
         } else {
-            try draft.addImage(screenshot.data)
+            let jpeg = try await Draft.prepareJPEG(screenshot.data)
+            try draft.appendPreparedImage(jpeg)
         }
-        try draft.save()
+        let prepared = draft
+        try await Task.detached(priority: .userInitiated) { try prepared.save() }.value
         Draft.defaults.set(draft.id.uuidString, forKey: "capture")
         NotificationCenter.default.post(name: .captureReady, object: nil)
         return .result()
