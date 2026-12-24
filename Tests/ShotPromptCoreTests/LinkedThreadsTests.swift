@@ -44,6 +44,9 @@ final class LinkedThreadsTests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["a", "x", "b", "n", "m"])
         XCTAssertNil(merged[0].environment)
         XCTAssertEqual(mergedThreads(local: local, linked: []), local)
+        // Unsorted local-only list still sorts by activity.
+        let unsorted = [local[2], local[1], local[0]]
+        XCTAssertEqual(mergedThreads(local: unsorted, linked: []).map(\.id), ["a", "b", "n"])
     }
 
     func testDetailAndChipNameTheOtherMac() {

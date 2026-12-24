@@ -117,7 +117,22 @@ public func captureThumbnail(of url: URL, shortSide: Int = 160, maxSide: Int = 1
     ] as CFDictionary)
 }
 
+// Fast 24-byte PNG IHDR header dimension read (avoids ImageIO setup for PNG screenshots).
+private func pngPixelSize(of url: URL) -> CGSize? {
+    let fd = open(url.path, O_RDONLY)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    var h = [UInt8](repeating: 0, count: 24)
+    guard pread(fd, &h, 24, 0) == 24,
+          h[0] == 0x89, h[1] == 0x50, h[2] == 0x4E, h[3] == 0x47,
+          h[12] == 0x49, h[13] == 0x48, h[14] == 0x44, h[15] == 0x52 else { return nil }
+    let w = (Int(h[16]) << 24) | (Int(h[17]) << 16) | (Int(h[18]) << 8) | Int(h[19])
+    let ht = (Int(h[20]) << 24) | (Int(h[21]) << 16) | (Int(h[22]) << 8) | Int(h[23])
+    return w > 0 && ht > 0 ? CGSize(width: w, height: ht) : nil
+}
+
 public func pixelSize(of url: URL) -> CGSize? {
+    if let size = pngPixelSize(of: url) { return size }
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int

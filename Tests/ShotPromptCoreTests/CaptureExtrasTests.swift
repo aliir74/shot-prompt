@@ -122,7 +122,26 @@ final class CaptureExtrasTests: XCTestCase {
         let text = dir.appendingPathComponent("x.txt")
         try "no".write(to: text, atomically: true, encoding: .utf8)
         XCTAssertNil(pixelSize(of: text))
+        XCTAssertNil(pixelSize(of: dir.appendingPathComponent("missing.png")))
         XCTAssertFalse(drawOutline(on: text, rect: .zero))
+
+        // Corrupt 24-byte PNG header with zero dimensions falls back cleanly.
+        let badPNG = dir.appendingPathComponent("bad.png")
+        let badHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                              0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        try badHeader.write(to: badPNG)
+        XCTAssertNil(pixelSize(of: badPNG))
+
+        // Non-PNG image uses the ImageIO fallback.
+        let jpg = dir.appendingPathComponent("photo.jpg")
+        let ctx = CGContext(data: nil, width: 120, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(jpg as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertEqual(pixelSize(of: jpg), CGSize(width: 120, height: 80))
     }
 
     func testPickWindow() {

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // A LaunchAgent starts with a bare PATH; t3-dispatch needs node and git.
@@ -44,7 +45,7 @@ public func settleArguments(thread: String) -> [String] {
 // picker also stops a request that has not yet started on its worker queue.
 public final class SearchRequest: @unchecked Sendable {
     private let lock = NSLock()
-    private var process: Process?
+    private var pid: pid_t = 0
     private var cancelled = false
     private let timeout: TimeInterval
 
@@ -52,39 +53,102 @@ public final class SearchRequest: @unchecked Sendable {
 
     public func cancel() {
         lock.lock()
-        defer { lock.unlock() }
         cancelled = true
-        if let process, process.isRunning { process.terminate() }
+        let running = pid
+        lock.unlock()
+        if running > 0 { kill(running, SIGTERM) }
     }
 
-    fileprivate func start(_ task: Process) throws {
+    fileprivate func begin(_ launch: () -> (Int32, pid_t)) -> (Int32, pid_t) {
         lock.lock()
-        defer { lock.unlock() }
-        if cancelled { throw CancellationError() }
-        try task.run()
-        process = task
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.cancel() }
+        if cancelled {
+            lock.unlock()
+            return (ECANCELED, 0)
+        }
+        let (rc, child) = launch()
+        if rc == 0 { pid = child }
+        lock.unlock()
+        if rc == 0 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.cancel() }
+        }
+        return (rc, child)
+    }
+
+    fileprivate func finish() {
+        lock.lock()
+        pid = 0
+        lock.unlock()
     }
 }
 
-// Runs the dispatch command with these arguments and waits. Returns whether
-// it exited 0, and its trimmed stdout and stderr.
+func retryOnEINTR(_ body: () -> Int) -> Int {
+    var rc: Int
+    repeat { rc = body() } while rc < 0 && errno == EINTR
+    return rc
+}
+
+// Runs the dispatch command via posix_spawn (avoiding Foundation.Process's ~70 ms
+// waitUntilExit overhead on macOS) and waits. Returns whether it exited 0 and
+// its trimmed output.
 public func runDispatcher(executable: String, arguments: [String], environment: [String: String],
                           home: URL, search: SearchRequest? = nil) -> (ok: Bool, output: String) {
-    let task = Process()
-    task.executableURL = URL(fileURLWithPath: executable)
-    task.arguments = arguments
+    var fds: [Int32] = [0, 0]
+    guard pipe(&fds) == 0 else { return (false, String(cString: strerror(errno))) }
+
+    let dropStderr = search != nil && arguments.first != "--list-models"
+    var actions: posix_spawn_file_actions_t?
+    posix_spawn_file_actions_init(&actions)
+    posix_spawn_file_actions_addclose(&actions, fds[0])
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO)
+    if dropStderr {
+        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+    } else {
+        posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO)
+    }
+    posix_spawn_file_actions_addclose(&actions, fds[1])
+
+    var attr: posix_spawnattr_t?
+    posix_spawnattr_init(&attr)
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+
     var childEnv = environment
     childEnv["PATH"] = childPath(home: home)
-    task.environment = childEnv
-    let pipe = Pipe()
-    task.standardOutput = pipe
-    if search != nil && arguments.first != "--list-models" { task.standardError = FileHandle.nullDevice } else { task.standardError = pipe }
-    do {
-        if let search { try search.start(task) } else { try task.run() }
-    } catch { return (false, error.localizedDescription) }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    task.waitUntilExit()
+    let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
+    let envp: [UnsafeMutablePointer<CChar>?] = childEnv.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer {
+        for p in argv { free(p) }
+        for p in envp { free(p) }
+        posix_spawn_file_actions_destroy(&actions)
+        posix_spawnattr_destroy(&attr)
+    }
+
+    func launch() -> (Int32, pid_t) {
+        var pid: pid_t = 0
+        let rc = posix_spawn(&pid, executable, &actions, &attr, argv, envp)
+        return (rc, pid)
+    }
+
+    let (rc, pid) = search?.begin(launch) ?? launch()
+    close(fds[1])
+    guard rc == 0 else {
+        close(fds[0])
+        return (false, String(cString: strerror(rc)))
+    }
+
+    var data = Data()
+    var buf = [UInt8](repeating: 0, count: 16384)
+    while true {
+        let n = retryOnEINTR { read(fds[0], &buf, buf.count) }
+        if n > 0 { data.append(buf, count: n) } else { break }
+    }
+    close(fds[0])
+
+    var status: Int32 = 0
+    _ = retryOnEINTR { Int(waitpid(pid, &status, 0)) }
+    search?.finish()
+
+    let exitedZero = (status & 0x7f) == 0 && ((status >> 8) & 0xff) == 0
     let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    return (task.terminationStatus == 0, out)
+    return (exitedZero, out)
 }

@@ -217,4 +217,61 @@ final class ThreadTests: XCTestCase {
         XCTAssertEqual(loadThreads(databasePath: dir.appendingPathComponent("none.sqlite").path), [])
         XCTAssertEqual(loadThreads(databasePath: try makeDB(["CREATE TABLE other (x)"])), [])
     }
+
+    func testSQLiteCacheInvalidationWALEvictionAndSnoozeExpiry() throws {
+        // Unreadable file hits sqlite3_open_v2 failure after stat succeeds.
+        let locked = dir.appendingPathComponent("unreadable.sqlite").path
+        try Data("x".utf8).write(to: URL(fileURLWithPath: locked))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked) }
+        XCTAssertEqual(loadProjects(databasePath: locked), [])
+
+        // WAL mode DB with a thread whose snooze expires while cached.
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let soon = iso.string(from: Date().addingTimeInterval(0.35))
+        let walPath = dir.appendingPathComponent("wal.sqlite").path
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(walPath, &db), SQLITE_OK)
+        for sql in ["PRAGMA journal_mode=WAL;"] + schema + [
+            thread("s1", "Soon active", updated: "2026-03-01T10:00:00Z", payload: #"{"snoozedUntil":"\#(soon)"}"#),
+            thread("done", "Settled", updated: "2026-03-02T10:00:00Z", payload: #"{"settledAt":"2026-03-02T11:00:00Z"}"#),
+        ] {
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK, sql)
+        }
+        // Keep writer open so -wal exists while reading.
+        let full1 = loadThreads(databasePath: walPath, limit: -1, includeSettled: true)
+        let full2 = loadThreads(databasePath: walPath, limit: -1, includeSettled: true)
+        XCTAssertEqual(full1, full2)
+        XCTAssertEqual(full1.first(where: { $0.id == "s1" })?.state, .snoozed)
+
+        // Active slice derived from cached full catalog (both limited and unlimited), then cache hit.
+        let act1 = loadThreads(databasePath: walPath, limit: 10, includeSettled: false)
+        let act2 = loadThreads(databasePath: walPath, limit: 10, includeSettled: false)
+        XCTAssertEqual(act1.map(\.id), ["s1"])
+        XCTAssertEqual(act1, act2)
+        let actAll = loadThreads(databasePath: walPath, limit: -1, includeSettled: false)
+        XCTAssertEqual(actAll.map(\.id), ["s1"])
+        // Limited includeSettled path.
+        let limSettled = loadThreads(databasePath: walPath, limit: 1, includeSettled: true)
+        XCTAssertEqual(limSettled.map(\.id), ["done"])
+
+        // After snooze expires, cached snapshot resolves live state to .active.
+        Thread.sleep(forTimeInterval: 0.45)
+        let afterExpiry = loadThreads(databasePath: walPath, limit: -1, includeSettled: false)
+        XCTAssertEqual(afterExpiry.first?.state, .active)
+        sqlite3_close(db)
+
+        // LRU eviction when more than 4 distinct DBs are opened.
+        for i in 0..<6 {
+            let p = dir.appendingPathComponent("lru-\(i).sqlite").path
+            var d: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(p, &d), SQLITE_OK)
+            for sql in schema + [thread("t\(i)", "T\(i)", updated: "2026-03-01T10:00:00Z")] {
+                XCTAssertEqual(sqlite3_exec(d, sql, nil, nil, nil), SQLITE_OK)
+            }
+            sqlite3_close(d)
+            XCTAssertEqual(loadThreads(databasePath: p).map(\.id), ["t\(i)"])
+        }
+    }
 }

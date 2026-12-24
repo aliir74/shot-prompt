@@ -1,14 +1,86 @@
 import Foundation
 
+// MARK: - Fast ISO-8601 UTC / offset date parsing
+
+private func isLeapYear(_ y: Int) -> Bool {
+    (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+}
+
+private func daysInMonth(_ y: Int, _ m: Int) -> Int {
+    if m == 2 { return isLeapYear(y) ? 29 : 28 }
+    return (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31
+}
+
+// Howard Hinnant's civil-from-days algorithm: Gregorian YYYY-MM-DD to days since 1970-01-01.
+private func daysSinceEpoch(year y: Int, month m: Int, day d: Int) -> Int {
+    let yr = m <= 2 ? y - 1 : y
+    let era = yr / 400
+    let yoe = yr - era * 400
+    let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+private func parseDigits(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ count: Int) -> Int? {
+    var v = 0
+    for i in start..<(start + count) {
+        let b = bytes[i]
+        guard b >= 48 && b <= 57 else { return nil }
+        v = v * 10 + Int(b - 48)
+    }
+    return v
+}
+
 // T3 stores times as ISO 8601 in UTC, usually with milliseconds. Anything
 // else (a bare date, an empty string) gives nil.
 public func parseT3Date(_ text: String) -> Date? {
-    if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text) { return date }
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f.date(from: text) { return d }
-    f.formatOptions = [.withInternetDateTime]
-    return f.date(from: text)
+    // Fast zero-allocation UTF-8 parser for YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM).
+    let parsed: Date? = text.utf8.withContiguousStorageIfAvailable { bytes in
+        guard bytes.count >= 20,
+              bytes[4] == 45, bytes[7] == 45, // '-'
+              (bytes[10] == 84 || bytes[10] == 116), // 'T' or 't'
+              bytes[13] == 58, bytes[16] == 58, // ':'
+              let year = parseDigits(bytes, 0, 4),
+              let month = parseDigits(bytes, 5, 2), (1...12).contains(month),
+              let day = parseDigits(bytes, 8, 2), (1...daysInMonth(year, month)).contains(day),
+              let hour = parseDigits(bytes, 11, 2), hour <= 23,
+              let minute = parseDigits(bytes, 14, 2), minute <= 59,
+              let second = parseDigits(bytes, 17, 2), second <= 59 else { return nil }
+
+        var idx = 19
+        var fraction = 0.0
+        if idx < bytes.count && bytes[idx] == 46 { // '.'
+            idx += 1
+            let fracStart = idx
+            var scale = 0.1
+            while idx < bytes.count && bytes[idx] >= 48 && bytes[idx] <= 57 {
+                fraction += Double(bytes[idx] - 48) * scale
+                scale *= 0.1
+                idx += 1
+            }
+            guard idx > fracStart else { return nil }
+        }
+
+        var offsetSeconds = 0
+        guard idx < bytes.count else { return nil }
+        let tz = bytes[idx]
+        if tz == 90 || tz == 122 { // 'Z' or 'z'
+            guard idx + 1 == bytes.count else { return nil }
+        } else if tz == 43 || tz == 45 { // '+' or '-'
+            guard idx + 6 == bytes.count, bytes[idx + 3] == 58,
+                  let oh = parseDigits(bytes, idx + 1, 2), oh <= 23,
+                  let om = parseDigits(bytes, idx + 4, 2), om <= 59 else { return nil }
+            let sign = tz == 43 ? 1 : -1
+            offsetSeconds = sign * (oh * 3600 + om * 60)
+        } else {
+            return nil
+        }
+
+        let days = daysSinceEpoch(year: year, month: month, day: day)
+        let whole = days * 86400 + hour * 3600 + minute * 60 + second - offsetSeconds
+        return Date(timeIntervalSince1970: Double(whole) + fraction)
+    }.flatMap { $0 }
+    return parsed
 }
 
 // How long ago, in the largest whole unit: now, 5m, 3h, 2d. A time in the
@@ -37,9 +109,26 @@ public func threadEnvironment(_ target: SendTarget, threads: [OpenThread]) -> Li
     return threads.first { $0.id == id }?.environment
 }
 
+// MARK: - Fast normalization & fuzzy search
+
+private func isASCIIAlnumLower(_ b: UInt8) -> Bool { (b >= 97 && b <= 122) || (b >= 48 && b <= 57) }
+
+private func lowercaseASCIIBytes(_ s: String) -> [UInt8]? {
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(s.utf8.count)
+    for b in s.utf8 {
+        if b >= 0x80 { return nil }
+        bytes.append((b >= 65 && b <= 90) ? b + 32 : b)
+    }
+    return bytes
+}
+
 // Lower case with accents dropped, so "Annelie’s" and "annelie" compare equal.
 func normalized(_ text: String) -> String {
-    text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+    if let ascii = lowercaseASCIIBytes(text) {
+        return String(decoding: ascii, as: UTF8.self)
+    }
+    return text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
 }
 
 // Edits (insert, delete, change, swap two neighbours) between two short strings.
@@ -60,46 +149,263 @@ func editDistance(_ a: [Character], _ b: [Character]) -> Int {
     return d[a.count][b.count]
 }
 
-// Whether `term` is `word`'s first letter followed by more of its letters in order: "rvw" in "review".
-func isWordSubsequence(_ term: [Character], of word: [Character]) -> Bool {
-    guard let first = term.first, word.first == first else { return false }
-    var rest = term.dropFirst()
-    for c in word.dropFirst() where c == rest.first { rest = rest.dropFirst() }
-    return rest.isEmpty
+// O(m), zero-allocation exact check for whether Damerau-Levenshtein distance
+// between `term` (length m >= 1) and a prefix of `word` of length m-1, m, or m+1 is <= 1.
+@inline(__always)
+private func sliceEqual<T: Equatable>(_ a: [T], _ aStart: Int, _ b: [T], _ bStart: Int, _ len: Int) -> Bool {
+    for k in 0..<len where a[aStart + k] != b[bStart + k] { return false }
+    return true
 }
 
-// How well one typed word matches, best first: the start of a word (100),
-// anywhere (70), one typo in a word's start (40, for 4+ letters), a word's
-// letters in order or the first letters of words in a row (30). nil: no match.
-func termScore(_ term: String, text: String, words: [[Character]]) -> Int? {
-    let t = Array(term)
-    if words.contains(where: { $0.starts(with: t) }) { return 100 }
-    if text.contains(term) { return 70 }
-    if t.count >= 4, words.contains(where: { w in
-        (t.count - 1...t.count + 1).contains { n in n <= w.count && editDistance(t, Array(w.prefix(n))) <= 1 }
-    }) { return 40 }
-    if t.count >= 2 {
-        if words.contains(where: { isWordSubsequence(t, of: $0) }) { return 30 }
-        let initials = words.compactMap(\.first)
-        if initials.count >= t.count, (0...initials.count - t.count).contains(where: {
-            Array(initials[$0..<$0 + t.count]) == t
-        }) { return 30 }
+@inline(__always)
+func matchesPrefixWithinOneEdit<T: Equatable>(_ term: [T], _ word: [T], _ wStart: Int, _ wLen: Int) -> Bool {
+    let m = term.count
+    guard wLen >= m - 1 else { return false }
+    let limit = min(m, wLen)
+    var i = 0
+    while i < limit && term[i] == word[wStart + i] { i += 1 }
+    if i == m { return true }
+    // Delete term[i] -> matches word prefix of length m - 1
+    if sliceEqual(term, i + 1, word, wStart + i, m - 1 - i) { return true }
+    guard wLen >= m else { return false }
+    // Substitute term[i] -> matches word prefix of length m
+    if sliceEqual(term, i + 1, word, wStart + i + 1, m - 1 - i) { return true }
+    // Adjacent transpose term[i] <-> term[i+1] -> matches word prefix of length m
+    if i + 1 < m && term[i] == word[wStart + i + 1] && term[i + 1] == word[wStart + i]
+        && sliceEqual(term, i + 2, word, wStart + i + 2, m - 2 - i) { return true }
+    // Insert word[i] into term -> matches word prefix of length m + 1
+    return wLen >= m + 1 && sliceEqual(term, i, word, wStart + i + 1, m - i)
+}
+
+@inline(__always)
+private func isSubsequence<T: Equatable>(_ term: [T], of word: [T], _ wStart: Int, _ wLen: Int) -> Bool {
+    guard wLen >= term.count, word[wStart] == term[0] else { return false }
+    var ti = 1
+    let m = term.count
+    for wi in (wStart + 1)..<(wStart + wLen) where word[wi] == term[ti] {
+        ti += 1
+        if ti == m { return true }
+    }
+    return ti == m
+}
+
+@inline(__always)
+private func containsSubarray<T: Equatable>(_ hay: [T], _ needle: [T]) -> Bool {
+    let n = needle.count
+    guard n > 0, hay.count >= n else { return false }
+    let first = needle[0]
+    let lastStart = hay.count - n
+    var i = 0
+    while i <= lastStart {
+        if hay[i] == first && sliceEqual(hay, i + 1, needle, 1, n - 1) { return true }
+        i += 1
+    }
+    return false
+}
+
+struct WordSpan {
+    let start: Int
+    let len: Int
+}
+
+struct PreparedDoc {
+    // ASCII fast path (covers ~99% of titles/projects with zero Character or String allocations).
+    let asciiBytes: [UInt8]?
+    let asciiWords: [WordSpan]
+    let asciiInitials: [UInt8]
+    // Unicode fallback (used only when folded text still contains non-ASCII scalars).
+    let unicodeText: String
+    let unicodeWords: [[Character]]
+    let unicodeInitials: [Character]
+
+    init(fields: [String]) {
+        // Fast check: try folding all fields directly into lowercase ASCII bytes with '\n' separator.
+        var totalBytes = max(0, fields.count - 1)
+        for f in fields { totalBytes += f.utf8.count }
+        var ascii: [UInt8] = []
+        ascii.reserveCapacity(totalBytes)
+        var allASCII = true
+        for (idx, field) in fields.enumerated() {
+            if idx > 0 { ascii.append(10) } // '\n'
+            for b in field.utf8 {
+                if b >= 0x80 { allASCII = false; break }
+                ascii.append((b >= 65 && b <= 90) ? b + 32 : b)
+            }
+            if !allASCII { break }
+        }
+
+        if !allASCII {
+            let folded = fields.joined(separator: "\n")
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+            if let foldedASCII = lowercaseASCIIBytes(folded) {
+                ascii = foldedASCII
+                allASCII = true
+            } else {
+                self.asciiBytes = nil
+                self.asciiWords = []
+                self.asciiInitials = []
+                self.unicodeText = folded
+                let words = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(Array.init)
+                self.unicodeWords = words
+                self.unicodeInitials = words.compactMap(\.first)
+                return
+            }
+        }
+
+        var words: [WordSpan] = []
+        var initials: [UInt8] = []
+        var i = 0
+        let count = ascii.count
+        while i < count {
+            while i < count && !isASCIIAlnumLower(ascii[i]) { i += 1 }
+            let start = i
+            while i < count && isASCIIAlnumLower(ascii[i]) { i += 1 }
+            if i > start {
+                words.append(WordSpan(start: start, len: i - start))
+                initials.append(ascii[start])
+            }
+        }
+        self.asciiBytes = ascii
+        self.asciiWords = words
+        self.asciiInitials = initials
+        self.unicodeText = ""
+        self.unicodeWords = []
+        self.unicodeInitials = []
+    }
+}
+
+struct PreparedTerm {
+    let text: String
+    let ascii: [UInt8]?
+    let chars: [Character]
+
+    init(_ normalizedTerm: String) {
+        self.text = normalizedTerm
+        self.ascii = lowercaseASCIIBytes(normalizedTerm)
+        self.chars = self.ascii == nil ? Array(normalizedTerm) : []
+    }
+}
+
+struct PreparedQuery {
+    let terms: [PreparedTerm]
+
+    init(_ query: String) {
+        let norm = normalized(query)
+        self.terms = norm.split(whereSeparator: \.isWhitespace).map { PreparedTerm(String($0)) }
+    }
+
+    var isEmpty: Bool { terms.isEmpty }
+}
+
+private func scoreASCII(_ term: [UInt8], doc: PreparedDoc, bytes: [UInt8]) -> Int? {
+    let m = term.count
+    for w in doc.asciiWords where w.len >= m && sliceEqual(term, 0, bytes, w.start, m) {
+        return 100
+    }
+    if containsSubarray(bytes, term) { return 70 }
+    if m >= 4 {
+        for w in doc.asciiWords where matchesPrefixWithinOneEdit(term, bytes, w.start, w.len) {
+            return 40
+        }
+    }
+    if m >= 2 {
+        for w in doc.asciiWords where isSubsequence(term, of: bytes, w.start, w.len) {
+            return 30
+        }
+        if containsSubarray(doc.asciiInitials, term) { return 30 }
     }
     return nil
+}
+
+private func scoreUnicode(_ term: PreparedTerm, doc: PreparedDoc) -> Int? {
+    let t = term.chars.isEmpty ? Array(term.text) : term.chars
+    let m = t.count
+    for w in doc.unicodeWords where w.count >= m && sliceEqual(t, 0, w, 0, m) {
+        return 100
+    }
+    if doc.unicodeText.contains(term.text) { return 70 }
+    if m >= 4 {
+        for w in doc.unicodeWords where matchesPrefixWithinOneEdit(t, w, 0, w.count) {
+            return 40
+        }
+    }
+    if m >= 2 {
+        for w in doc.unicodeWords where isSubsequence(t, of: w, 0, w.count) {
+            return 30
+        }
+        if containsSubarray(doc.unicodeInitials, t) { return 30 }
+    }
+    return nil
+}
+
+// Scores a prepared document against a prepared query. `direct` is true iff every
+// query term matched directly (word-start 100 or substring 70, not typo/subsequence).
+private func scorePrepared(_ query: PreparedQuery, doc: PreparedDoc) -> (score: Int, direct: Bool)? {
+    var total = 0
+    var allDirect = true
+    if let bytes = doc.asciiBytes {
+        for term in query.terms {
+            // A non-ASCII normalized term can never match a pure-ASCII document.
+            guard let tBytes = term.ascii, let s = scoreASCII(tBytes, doc: doc, bytes: bytes) else { return nil }
+            total += s
+            if s < 70 { allDirect = false }
+        }
+    } else {
+        for term in query.terms {
+            guard let s = scoreUnicode(term, doc: doc) else { return nil }
+            total += s
+            if s < 70 { allDirect = false }
+        }
+    }
+    return (total, allDirect)
+}
+
+// Pre-normalized, pre-tokenized search corpus reused across keystrokes in the picker.
+public final class SearchIndex<Item> {
+    public let items: [Item]
+    let docs: [PreparedDoc]
+
+    public init(_ items: [Item], fields: (Item) -> [String]) {
+        self.items = items
+        self.docs = items.map { PreparedDoc(fields: fields($0)) }
+    }
+
+    public func ranked(query: String) -> [Item] {
+        let q = PreparedQuery(query)
+        if q.isEmpty { return items }
+        var hits: [(Int, Int)] = []
+        for i in 0..<docs.count {
+            if let r = scorePrepared(q, doc: docs[i]) { hits.append((i, r.score)) }
+        }
+        hits.sort { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+        return hits.map { items[$0.0] }
+    }
+
+    func rankedWithDirect(query: PreparedQuery) -> (all: [Item], direct: [Item]) {
+        if query.isEmpty { return (items, items) }
+        var hits: [(index: Int, score: Int, direct: Bool)] = []
+        for i in 0..<docs.count {
+            if let r = scorePrepared(query, doc: docs[i]) { hits.append((i, r.score, r.direct)) }
+        }
+        hits.sort { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+        var all: [Item] = [], direct: [Item] = []
+        all.reserveCapacity(hits.count)
+        for h in hits {
+            let item = items[h.index]
+            all.append(item)
+            if h.direct { direct.append(item) }
+        }
+        return (all, direct)
+    }
 }
 
 // How well the query matches the fields, higher is better, or nil when a typed
 // word matches nothing. Words match in any order and in any field, ignoring
 // case and accents. An empty query matches everything with 0.
 public func fuzzyScore(_ query: String, fields: [String]) -> Int? {
-    let text = normalized(fields.joined(separator: "\n"))
-    let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(Array.init)
-    var total = 0
-    for term in normalized(query).split(whereSeparator: \.isWhitespace) {
-        guard let s = termScore(String(term), text: text, words: words) else { return nil }
-        total += s
-    }
-    return total
+    let q = PreparedQuery(query)
+    if q.isEmpty { return 0 }
+    return scorePrepared(q, doc: PreparedDoc(fields: fields))?.score
 }
 
 public func matchesQuery(_ query: String, fields: [String]) -> Bool {
@@ -108,28 +414,61 @@ public func matchesQuery(_ query: String, fields: [String]) -> Bool {
 
 // The items that match the query, best match first; equal scores keep their order.
 public func rankedMatches<T>(_ items: [T], query: String, fields: (T) -> [String]) -> [T] {
-    items.enumerated()
-        .compactMap { i, item in fuzzyScore(query, fields: fields(item)).map { (i, $0, item) } }
-        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
-        .map(\.2)
+    let q = PreparedQuery(query)
+    if q.isEmpty { return items }
+    var hits: [(Int, Int)] = []
+    for (i, item) in items.enumerated() {
+        if let r = scorePrepared(q, doc: PreparedDoc(fields: fields(item))) {
+            hits.append((i, r.score))
+        }
+    }
+    hits.sort { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+    return hits.map { items[$0.0] }
 }
 
-private func directMatch(_ query: String) -> (OpenThread) -> Bool {
-    let terms = normalized(query).split(whereSeparator: \.isWhitespace)
-    return { thread in
-        let text = normalized(thread.title + "\n" + thread.project)
-        return terms.allSatisfy { text.contains($0) }
+private func isDirectMatch(_ query: PreparedQuery, _ thread: OpenThread) -> Bool {
+    let doc = PreparedDoc(fields: [thread.title, thread.project])
+    if let bytes = doc.asciiBytes {
+        return query.terms.allSatisfy { term in
+            guard let tBytes = term.ascii else { return false }
+            return containsSubarray(bytes, tBytes)
+        }
     }
+    return query.terms.allSatisfy { doc.unicodeText.contains($0.text) }
 }
 
 // Keep T3 message hits even if no word appears in the title. Prefer direct
 // title matches to message hits, and both to typo-only matches.
-public func localSearchResults(query: String, catalog: [OpenThread], ids: [String]) -> [OpenThread] {
-    let lookup = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let titles = rankedMatches(catalog, query: query) { [$0.title, $0.project] }
-    let direct = titles.filter(directMatch(query))
+public func localSearchResults(query: String, catalog: [OpenThread], ids: [String],
+                               index: SearchIndex<OpenThread>? = nil) -> [OpenThread] {
+    let q = PreparedQuery(query)
+    let titles: [OpenThread]
+    let direct: [OpenThread]
+    if let index {
+        (titles, direct) = index.rankedWithDirect(query: q)
+    } else if q.isEmpty {
+        titles = catalog
+        direct = catalog
+    } else {
+        var hits: [(index: Int, score: Int, direct: Bool)] = []
+        for (i, item) in catalog.enumerated() {
+            if let r = scorePrepared(q, doc: PreparedDoc(fields: [item.title, item.project])) {
+                hits.append((i, r.score, r.direct))
+            }
+        }
+        hits.sort { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+        titles = hits.map { catalog[$0.index] }
+        direct = hits.compactMap { $0.direct ? catalog[$0.index] : nil }
+    }
+    let messageHits: [OpenThread]
+    if ids.isEmpty {
+        messageHits = []
+    } else {
+        let lookup = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        messageHits = ids.compactMap { lookup[$0] }
+    }
     var seen = Set<String>()
-    return (direct + ids.compactMap { lookup[$0] } + titles).filter { seen.insert($0.id).inserted }
+    return (direct + messageHits + titles).filter { seen.insert($0.id).inserted }
 }
 
 // Interleave the two sources so a full page of local results can't hide a linked Mac.
@@ -150,10 +489,11 @@ public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], que
         }
     }
     // Interleave within each tier so linked message hits never bury a title.
-    let matches = directMatch(query)
+    let q = PreparedQuery(query)
+    if q.isEmpty { return results }
     var direct: [OpenThread] = [], other: [OpenThread] = []
     for row in results {
-        if matches(row) { direct.append(row) } else { other.append(row) }
+        if isDirectMatch(q, row) { direct.append(row) } else { other.append(row) }
     }
     return direct + other
 }
@@ -214,30 +554,84 @@ public let maxPopupProjects = 5
 // shows up to 50 matches, including T3 message results. A section with no rows has no header.
 public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoot: String?,
                       current: SendTarget, query: String, now: Date, app: Target = .command,
-                      results: [OpenThread]? = nil) -> [PopupRow] {
+                      results: [OpenThread]? = nil,
+                      threadIndex: SearchIndex<OpenThread>? = nil,
+                      entryIndex: SearchIndex<PickerEntry>? = nil) -> [PopupRow] {
     let blank = query.allSatisfy(\.isWhitespace)
-    var shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
-    if blank, case .thread(let id) = current,
-       let index = shownThreads.firstIndex(where: { $0.id == id }), index >= maxThreads {
-        shownThreads.insert(shownThreads.remove(at: index), at: 0)
+    let threadSlice: [OpenThread]
+    if blank {
+        let base = results ?? threads
+        var top = Array(base.prefix(maxThreads))
+        if case .thread(let id) = current, !top.contains(where: { $0.id == id }),
+           let match = base.first(where: { $0.id == id }) {
+            top.insert(match, at: 0)
+            if top.count > maxThreads { top.removeLast() }
+        }
+        threadSlice = top
+    } else if let results {
+        threadSlice = Array(results.prefix(50))
+    } else if let threadIndex {
+        threadSlice = Array(threadIndex.ranked(query: query).prefix(50))
+    } else {
+        threadSlice = Array(rankedMatches(threads, query: query) { [$0.title, $0.project] }.prefix(50))
     }
-    let threadRows = shownThreads.prefix(blank ? maxThreads : 50).map {
+
+    let threadRows = threadSlice.map {
         PopupRow.item(PopupItem(target: .thread(id: $0.id), title: $0.title, detail: threadDetail($0, now: now),
                                 toolTip: "\($0.title) · \($0.project)", state: $0.state, linked: $0.environment != nil))
     }
+
     var currentRoot: String?
     if case .newThread(let root) = current { currentRoot = root }
-    let first = [detectedRoot, entries.first?.root, currentRoot].compactMap { root in
-        entries.first { $0.root == root }
-    }
-    var seen = Set<String>()
-    var ordered = (first + entries).filter { seen.insert($0.root).inserted }
+
+    let orderedProjects: [PickerEntry]
     if blank {
-        ordered = Array(ordered.prefix(maxPopupProjects))
+        // Fast O(maxPopupProjects) selection without hashing all 120 projects.
+        var picked: [PickerEntry] = []
+        picked.reserveCapacity(maxPopupProjects)
+        func appendUnique(_ entry: PickerEntry) {
+            guard picked.count < maxPopupProjects, !picked.contains(where: { $0.root == entry.root }) else { return }
+            picked.append(entry)
+        }
+        for root in [detectedRoot, entries.first?.root, currentRoot].compactMap({ $0 }) {
+            if let e = entries.first(where: { $0.root == root }) { appendUnique(e) }
+        }
+        for e in entries {
+            if picked.count >= maxPopupProjects { break }
+            appendUnique(e)
+        }
+        orderedProjects = picked
     } else {
-        ordered = rankedMatches(ordered, query: query) { [$0.name, ($0.root as NSString).lastPathComponent] }
+        let priorityRoots = [detectedRoot, entries.first?.root, currentRoot].compactMap { $0 }
+        let matched: [PickerEntry]
+        if let entryIndex {
+            // Re-order ties by priority roots (detected, default, current) matching original order.
+            let q = PreparedQuery(query)
+            var priorityOrder: [String: Int] = [:]
+            for r in priorityRoots where priorityOrder[r] == nil { priorityOrder[r] = priorityOrder.count }
+            var hits: [(rank: Int, idx: Int, score: Int)] = []
+            for i in 0..<entryIndex.docs.count {
+                if let s = scorePrepared(q, doc: entryIndex.docs[i])?.score {
+                    let root = entryIndex.items[i].root
+                    hits.append((priorityOrder[root] ?? Int.max, i, s))
+                }
+            }
+            hits.sort {
+                if $0.score != $1.score { return $0.score > $1.score }
+                if $0.rank != $1.rank { return $0.rank < $1.rank }
+                return $0.idx < $1.idx
+            }
+            matched = hits.map { entryIndex.items[$0.idx] }
+        } else {
+            let first = priorityRoots.compactMap { root in entries.first { $0.root == root } }
+            var seen = Set<String>()
+            let ordered = (first + entries).filter { seen.insert($0.root).inserted }
+            matched = rankedMatches(ordered, query: query) { [$0.name, ($0.root as NSString).lastPathComponent] }
+        }
+        orderedProjects = matched
     }
-    let projectRows = ordered.map {
+
+    let projectRows = orderedProjects.map {
         PopupRow.item(PopupItem(target: .newThread(root: $0.root), title: $0.name, detail: "", toolTip: $0.toolTip))
     }
     var rows: [PopupRow] = []
@@ -466,11 +860,57 @@ func differingParts(_ name: String, clashing: [String]) -> String? {
 // Project sizes the chip tries, longest first; nil is the whole name.
 public let threadChipProjectSteps: [Int?] = [nil, 24, 16, 12]
 
-func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipName]) -> String {
-    let siblings = all.filter { $0.project == n.project && $0 != n }.map(\.title)
-    let projects = Array(Set(all.map(\.project)))
-    let project = projectChars.map { distinctCut(n.project, to: $0, siblings: projects) } ?? n.project
-    return "→ \(distinctCut(n.title, to: chars, siblings: siblings)) \u{00B7} \(project)"
+// Pre-grouped project/sibling lookup: turns thread chip disambiguation from
+// O(N^2 * steps) across all 2,000 threads into O(N + k^2) on same-project siblings.
+private struct ChipContext {
+    let me: ChipName
+    let uniqueProjects: [String]
+    let titlesByProject: [String: [String]]
+    let mySiblings: [String]
+
+    init(me: ChipName, others: [ChipName]) {
+        self.me = me
+        var byProject: [String: [String]] = [:]
+        var projSet = Set<String>()
+        var projects: [String] = []
+        var mySibs: [String] = []
+        for o in others {
+            byProject[o.project, default: []].append(o.title)
+            if projSet.insert(o.project).inserted { projects.append(o.project) }
+            if o.project == me.project && o.title != me.title { mySibs.append(o.title) }
+        }
+        byProject[me.project, default: []].append(me.title)
+        if projSet.insert(me.project).inserted { projects.append(me.project) }
+        self.uniqueProjects = projects
+        self.titlesByProject = byProject
+        self.mySiblings = mySibs
+    }
+
+    func matchingProjects(projectChars: Int?) -> (myProj: String, candidates: [String]) {
+        guard let pc = projectChars else { return (me.project, [me.project]) }
+        let myProj = distinctCut(me.project, to: pc, siblings: uniqueProjects)
+        let matching = uniqueProjects.filter { p in
+            p == me.project || distinctCut(p, to: pc, siblings: uniqueProjects) == myProj
+        }
+        return (myProj, matching)
+    }
+
+    func label(chars: Int, myProj: String, candidateProjects: [String]) -> String {
+        let myTitle = distinctCut(me.title, to: chars, siblings: mySiblings)
+        for p in candidateProjects {
+            let titles = titlesByProject[p]!
+            var checked = Set<String>()
+            for t in titles {
+                if p == me.project && t == me.title { continue }
+                guard checked.insert(t).inserted else { continue }
+                let sibs = titles.filter { $0 != t }
+                if distinctCut(t, to: chars, siblings: sibs) == myTitle {
+                    return "→ \(me.title) \u{00B7} \(me.project)"
+                }
+            }
+        }
+        return "→ \(myTitle) \u{00B7} \(myProj)"
+    }
 }
 
 // The thread chip's label with the title cut to `chars` and the project to
@@ -479,13 +919,9 @@ func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipNam
 // of theirs at the same sizes, the whole title and project show instead.
 public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars,
                             projectChars: Int? = nil, others: [ChipName] = []) -> String {
-    let me = ChipName(title: title, project: project)
-    let all = others + [me]
-    let label = shortChipLabel(me, chars: chars, projectChars: projectChars, all: all)
-    let clash = others.contains {
-        $0 != me && shortChipLabel($0, chars: chars, projectChars: projectChars, all: all) == label
-    }
-    return clash ? "→ \(title) \u{00B7} \(project)" : label
+    let ctx = ChipContext(me: ChipName(title: title, project: project), others: others)
+    let (myProj, candidates) = ctx.matchingProjects(projectChars: projectChars)
+    return ctx.label(chars: chars, myProj: myProj, candidateProjects: candidates)
 }
 
 // The smallest label the chip shows; the footer makes room for it.
@@ -499,8 +935,25 @@ public func minThreadChipLabel(title: String, project: String, others: [ChipName
 // the characters that tell this thread from the others.
 public func fitThreadChipLabel(title: String, project: String, others: [ChipName] = [],
                                maxTitleChars: Int = threadChipTitleChars, fits: (String) -> Bool) -> String {
-    distinctThreadChipLabel(title: title, project: project, others: others, maxTitleChars: maxTitleChars, fits: fits)
-        ?? minThreadChipLabel(title: title, project: project, others: others)
+    let ctx = ChipContext(me: ChipName(title: title, project: project), others: others)
+    if let label = distinctLabel(ctx, maxTitleChars: maxTitleChars, fits: fits) { return label }
+    let (myProj, candidates) = ctx.matchingProjects(projectChars: threadChipProjectSteps[threadChipProjectSteps.count - 1])
+    return ctx.label(chars: threadChipMinTitleChars, myProj: myProj, candidateProjects: candidates)
+}
+
+private func distinctLabel(_ ctx: ChipContext, maxTitleChars: Int, fits: (String) -> Bool) -> String? {
+    let startChars = max(maxTitleChars, threadChipMinTitleChars)
+    for pc in threadChipProjectSteps {
+        let (myProj, candidates) = ctx.matchingProjects(projectChars: pc)
+        var lastLabel: String?
+        for chars in stride(from: startChars, through: threadChipMinTitleChars, by: -1) {
+            let label = ctx.label(chars: chars, myProj: myProj, candidateProjects: candidates)
+            if label == lastLabel { continue }
+            lastLabel = label
+            if fits(label) { return label }
+        }
+    }
+    return nil
 }
 
 // The longest label that fits and names only this thread, or nil when none
@@ -508,13 +961,8 @@ public func fitThreadChipLabel(title: String, project: String, others: [ChipName
 public func distinctThreadChipLabel(title: String, project: String, others: [ChipName] = [],
                                     maxTitleChars: Int = threadChipTitleChars,
                                     fits: (String) -> Bool) -> String? {
-    for pc in threadChipProjectSteps {
-        for chars in stride(from: max(maxTitleChars, threadChipMinTitleChars), through: threadChipMinTitleChars, by: -1) {
-            let label = threadChipLabel(title: title, project: project, chars: chars, projectChars: pc, others: others)
-            if fits(label) { return label }
-        }
-    }
-    return nil
+    let ctx = ChipContext(me: ChipName(title: title, project: project), others: others)
+    return distinctLabel(ctx, maxTitleChars: maxTitleChars, fits: fits)
 }
 
 // The project read from the window arrives a moment after the panel opens.

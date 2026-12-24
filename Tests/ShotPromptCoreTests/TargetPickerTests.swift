@@ -578,4 +578,130 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertGreaterThan(name.count, 40, name)
         XCTAssertLessThanOrEqual(name.count, 50, name)
     }
+
+    func testParseT3DateEdgeCases() {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for valid in [
+            "2024-02-29T00:00:00.000Z",
+            "2000-02-29T12:30:45.125z",
+            "2025-02-28t23:59:59+05:30",
+            "2026-04-30T08:15:00-07:00",
+            "1970-01-01T00:00:00Z",
+        ] {
+            let expected = iso.date(from: valid.uppercased())
+                ?? ISO8601DateFormatter().date(from: valid.uppercased())
+            let got = parseT3Date(valid)
+            XCTAssertNotNil(got, valid)
+            if let expected, let got {
+                XCTAssertEqual(got.timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.001, valid)
+            }
+        }
+        for invalid in [
+            "",
+            "2026-03-01",
+            "2025-02-29T00:00:00Z",
+            "1900-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-03-01T24:00:00Z",
+            "2026-03-01T10:60:00Z",
+            "2026-03-01T10:00:60Z",
+            "2026-03-01T10:00:00",
+            "2026-03-01T10:00:00.123",
+            "2026-03-01T10:00:00.Z",
+            "2026-03-01T10:00:00Z1",
+            "2026-03-01T10:00:00X",
+            "2026-03-01T10:00:00+25:00",
+            "2026-03-01T10:00:00-07:99",
+            "2026-03-01T10:00:00+0700",
+            "abcd-03-01T10:00:00Z",
+        ] {
+            XCTAssertNil(parseT3Date(invalid), invalid)
+        }
+    }
+
+    func testSearchIndexUnicodeSubsequenceAndPopupIndexes() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let threads = [
+            OpenThread(id: "t1", title: "Fix checkout total", project: "storefront", updatedAt: now),
+            OpenThread(id: "t2", title: "Café résumé audit", project: "billing", updatedAt: now.addingTimeInterval(-60)),
+            OpenThread(id: "t3", title: "日本語テスト設計", project: "docs", updatedAt: now.addingTimeInterval(-120)),
+            OpenThread(id: "t4", title: "Checkout retry policy", project: "storefront", updatedAt: now.addingTimeInterval(-180)),
+        ]
+        let tIdx = SearchIndex(threads) { [$0.title, $0.project] }
+        XCTAssertEqual(tIdx.ranked(query: "").map(\.id), ["t1", "t2", "t3", "t4"])
+        XCTAssertEqual(tIdx.ranked(query: "checkout").map(\.id), ["t1", "t4"])
+        // Accent-folded Latin matches ASCII query; non-Latin Unicode matches Unicode query.
+        XCTAssertEqual(tIdx.ranked(query: "cafe resume").map(\.id), ["t2"])
+        XCTAssertEqual(tIdx.ranked(query: "テスト").map(\.id), ["t3"])
+        // ASCII subsequence inside a word ("chkot") and initials ("fct").
+        XCTAssertEqual(fuzzyScore("chkot", fields: ["Fix checkout total"]), 30)
+        XCTAssertEqual(fuzzyScore("fct", fields: ["Fix checkout total"]), 30)
+        // Non-ASCII query against ASCII doc returns nil; Unicode doc handles subsequence/typo/initials.
+        XCTAssertNil(fuzzyScore("テスト", fields: ["Fix checkout total"]))
+        XCTAssertNotNil(fuzzyScore("日本語テ", fields: ["日本語テスト 設計"]))
+        XCTAssertNotNil(fuzzyScore("日設", fields: ["日本語 設計"]))
+
+        // localSearchResults with index, empty query, empty ids, and message hits.
+        XCTAssertEqual(localSearchResults(query: "", catalog: threads, ids: [], index: tIdx).map(\.id),
+                       ["t1", "t2", "t3", "t4"])
+        XCTAssertEqual(localSearchResults(query: "", catalog: threads, ids: []).map(\.id),
+                       ["t1", "t2", "t3", "t4"])
+        XCTAssertEqual(localSearchResults(query: "checkout", catalog: threads, ids: []).map(\.id),
+                       ["t1", "t4"])
+        let indexedHits = localSearchResults(query: "chcekout", catalog: threads, ids: ["t3"], index: tIdx)
+        XCTAssertEqual(indexedHits.first?.id, "t3", "message hit beats typo match")
+        XCTAssertTrue(indexedHits.map(\.id).contains("t1"))
+        let directHits = localSearchResults(query: "checkout", catalog: threads, ids: ["t3"], index: tIdx)
+        XCTAssertEqual(directHits.map(\.id), ["t1", "t4", "t3"])
+
+        // combinedSearchResults with non-ASCII direct match and empty query.
+        let office = LinkedEnvironment(id: "env-1", label: "Office")
+        let remoteUni = [OpenThread(id: "r1", title: "日本語テスト", project: "", updatedAt: nil, environment: office, state: .active)]
+        let localSame = [OpenThread(id: "r1", title: "日本語テスト", project: "docs", updatedAt: now, environment: office, state: .snoozed)]
+        XCTAssertEqual(combinedSearchResults(local: localSame, remote: remoteUni, query: "テスト").first?.project, "docs")
+        XCTAssertEqual(combinedSearchResults(local: localSame, remote: remoteUni, query: "テスト").first?.state, .snoozed)
+        XCTAssertEqual(combinedSearchResults(local: threads, remote: remoteUni, query: "テスト").prefix(2).map(\.id), ["r1", "t3"])
+
+        // popupRows using pre-built threadIndex and entryIndex with priority root tie-breaking.
+        let projects = [
+            Project(title: "app-alpha", root: "/w/app-alpha"),
+            Project(title: "app-beta", root: "/w/app-beta"),
+            Project(title: "app-gamma", root: "/w/app-gamma"),
+            Project(title: "app-delta", root: "/w/app-delta"),
+            Project(title: "app-epsilon", root: "/w/app-epsilon"),
+            Project(title: "other", root: "/w/other"),
+        ]
+        let entries = pickerEntries(projects: projects, defaultRoot: "/w/app-alpha")
+        let eIdx = SearchIndex(entries) { [$0.name, ($0.root as NSString).lastPathComponent] }
+        let rows = popupRows(threads: threads, entries: entries, detectedRoot: "/w/app-gamma",
+                             current: .newThread(root: "/w/app-beta"), query: "app", now: now,
+                             threadIndex: tIdx, entryIndex: eIdx)
+        let projectTargets = rows.compactMap { row -> String? in
+            if case .item(let item) = row, case .newThread(let root) = item.target { return root }
+            return nil
+        }
+        XCTAssertEqual(projectTargets, ["/w/app-gamma", "/w/app-alpha", "/w/app-beta", "/w/app-delta", "/w/app-epsilon"])
+
+        // minThreadChipLabel and duplicate sibling titles in ChipContext.
+        let dupSibs = [
+            ChipName(title: "Fix checkout total", project: "shop"),
+            ChipName(title: "Fix checkout total", project: "shop"),
+        ]
+        XCTAssertTrue(minThreadChipLabel(title: "Fix checkout tax", project: "shop", others: dupSibs).contains("shop"))
+
+        // Exhaustive check: matchesPrefixWithinOneEdit matches Damerau-Levenshtein <= 1.
+        let word = Array("checkout".utf8)
+        for cand in ["check", "chcek", "chekc", "chek", "checck", "chxck", "xheck", "zzzzz", "checkouts"] {
+            let t = Array(cand.utf8)
+            let fast = matchesPrefixWithinOneEdit(t, word, 0, word.count)
+            let wChars = Array("checkout")
+            let tChars = Array(cand)
+            let ref = (max(1, tChars.count - 1)...min(wChars.count, tChars.count + 1)).contains { n in
+                editDistance(tChars, Array(wChars.prefix(n))) <= 1
+            }
+            XCTAssertEqual(fast, ref, "mismatch for \(cand)")
+        }
+    }
 }

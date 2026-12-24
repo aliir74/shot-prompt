@@ -13,8 +13,12 @@ public let captureMaxAge: TimeInterval = 60
 // An image file that is not hidden: macOS writes a capture under a hidden
 // ".Screenshot…" name first, then renames it. HEIC is macOS's HDR capture format.
 public func isImageName(_ name: String) -> Bool {
-    let types = [".png", ".jpg", ".jpeg", ".heic"]
-    return !name.hasPrefix(".") && types.contains { name.lowercased().hasSuffix($0) }
+    guard !name.hasPrefix(".") else { return false }
+    guard let dot = name.lastIndex(of: ".") else { return false }
+    switch name[dot...].lowercased() {
+    case ".png", ".jpg", ".jpeg", ".heic": return true
+    default: return false
+    }
 }
 
 // The value of an extended attribute, or nil when the file has none.
@@ -134,6 +138,7 @@ public final class CaptureWatcher {
     let steadyChecks: Int
     var known = Set<String>()
     private var source: DispatchSourceFileSystemObject?
+    private let watchQueue = DispatchQueue(label: "ShotPrompt.watcher", qos: .userInteractive)
 
     // A capture that is not whole yet is checked every 50 ms, for 3 seconds at most.
     public init(directory: URL, pollInterval: TimeInterval = 0.05, maxTries: Int = 60, steadyChecks: Int = 3) {
@@ -147,7 +152,7 @@ public final class CaptureWatcher {
         known = Set(listImages(in: directory))
         let fd = open(directory.path, O_EVTONLY)
         guard fd >= 0 else { throw WatchError.cannotOpen(directory.path) }
-        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
+        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: watchQueue)
         src.setEventHandler { [weak self] in self?.scan() }
         src.setCancelHandler { close(fd) }
         src.resume()
@@ -173,16 +178,20 @@ public final class CaptureWatcher {
         let steady = size == lastSize ? steady + 1 : 0
         // A whole image goes at once, unless it is not tagged as a capture
         // yet: a tool may tag it after the bytes land, so that one waits as before.
-        let complete = endsImage(fileTail(url)) && isCapture(url)
+        let capture = isCapture(url)
+        let complete = capture && endsImage(fileTail(url))
         switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete,
                           steady: steady, needed: steadyChecks) {
         case .ready:
             // Checked once written: a tool may tag the file after the bytes land.
-            if isCapture(url) && isFresh(created: creationDate(url), now: Date()) { onCapture(url) }
+            if capture && isFresh(created: creationDate(url), now: Date()) {
+                if Thread.isMainThread { onCapture(url) }
+                else { DispatchQueue.main.async { self.onCapture(url) } }
+            }
         case .giveUp:
             return
         case .retry:
-            DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) {
+            watchQueue.asyncAfter(deadline: .now() + pollInterval) {
                 self.waitUntilWritten(url, lastSize: size, tries: tries + 1, steady: steady)
             }
         }

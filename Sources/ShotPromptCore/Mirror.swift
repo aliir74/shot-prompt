@@ -177,10 +177,14 @@ private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self
 
 // Every row of a query whose parameters and columns are all text (each column
 // wrapped in coalesce), or nil when it cannot be prepared or fails part-way.
-private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [String]) -> [[String]]? {
-    var stmt: OpaquePointer?
-    defer { sqlite3_finalize(stmt) }
-    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+private func textRows(_ db: OpaquePointer?, _ cached: inout OpaquePointer?, _ sql: String, _ values: [String]) -> [[String]]? {
+    if cached == nil {
+        guard sqlite3_prepare_v2(db, sql, -1, &cached, nil) == SQLITE_OK else { return nil }
+    }
+    let stmt = cached!
+    sqlite3_reset(stmt)
+    sqlite3_clear_bindings(stmt)
+    defer { sqlite3_reset(stmt) }
     for (i, value) in values.enumerated() { sqlite3_bind_text(stmt, Int32(i + 1), value, -1, sqliteTransient) }
     let columns = sqlite3_column_count(stmt)
     var rows: [[String]] = []
@@ -198,22 +202,33 @@ private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [String]) -
 // even when both have the same text inside the clock skew.
 public func loadReply(databasePath: String, threadID: String, since: String, prompt: String,
                       after: ReplyAnchor? = nil) -> ReplySnapshot? {
-    var db: OpaquePointer?
-    defer { sqlite3_close(db) }
-    let uri = "file:\(databasePath)?mode=ro"
-    guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else { return nil }
-    sqlite3_busy_timeout(db, 500)
     // Not before the earlier turn's message, and not that message itself.
     let from = max(since, after?.at ?? "")
-    guard let anchor = textRows(db, anchorSQL, [threadID, from, prompt, after?.id ?? ""])?.first else { return nil }
-    let found = ReplyAnchor(id: anchor[0], at: anchor[3])
-    let run = anchor[1]
-    guard !run.isEmpty else { return ReplySnapshot(runStatus: nil, items: [], anchor: found) }
-    // The status first, so the items are never older than the status shown with them.
-    guard let status = textRows(db, runStatusSQL, [run]),
-          let items = textRows(db, itemsSQL, [run, threadID, anchor[2]]) else { return nil }
-    return ReplySnapshot(runStatus: status.first?.first,
-                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2], ordinal: Int($0[3]) ?? 0) }, anchor: found)
+    let afterID = after?.id ?? ""
+    let key = ReplyCacheKey(threadID: threadID, from: from, prompt: prompt, afterID: afterID)
+    return SQLiteReadCache.shared.withDB(databasePath) { entry -> ReplySnapshot? in
+        if let cached = entry.replyCache, cached.key == key { return cached.snapshot }
+        let snapshot: ReplySnapshot?
+        if let anchor = textRows(entry.db, &entry.replyAnchorStmt, anchorSQL, [threadID, from, prompt, afterID])?.first {
+            let found = ReplyAnchor(id: anchor[0], at: anchor[3])
+            let run = anchor[1]
+            if run.isEmpty {
+                snapshot = ReplySnapshot(runStatus: nil, items: [], anchor: found)
+            } else if let status = textRows(entry.db, &entry.replyStatusStmt, runStatusSQL, [run]),
+                      let items = textRows(entry.db, &entry.replyItemsStmt, itemsSQL, [run, threadID, anchor[2]]) {
+                snapshot = ReplySnapshot(
+                    runStatus: status.first?.first,
+                    items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2], ordinal: Int($0[3]) ?? 0) },
+                    anchor: found)
+            } else {
+                snapshot = nil
+            }
+        } else {
+            snapshot = nil
+        }
+        entry.replyCache = (key, snapshot)
+        return snapshot
+    } ?? nil
 }
 
 // Item types that are a tool call. reasoning, checkpoint, notification,

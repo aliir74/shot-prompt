@@ -101,4 +101,17 @@ final class DispatchTests: XCTestCase {
         XCTAssertNil(sendablePrompt(" \n\t "))
         XCTAssertNil(sendablePrompt(""))
     }
+
+    func testRetryOnEINTR() {
+        var calls = 0
+        let ok = retryOnEINTR {
+            calls += 1
+            if calls == 1 { errno = EINTR; return -1 }
+            return 42
+        }
+        XCTAssertEqual(ok, 42)
+        XCTAssertEqual(calls, 2)
+        let err = retryOnEINTR { errno = EBADF; return -1 }
+        XCTAssertEqual(err, -1)
+    }
 }

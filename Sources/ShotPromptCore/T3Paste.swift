@@ -95,11 +95,12 @@ public func breaksLineBeforePaste(text: String?, caret: Int?) -> Bool {
 // as a PNG file. A PNG goes as it is; a JPEG (Shottr's "Auto" format for
 // photo-heavy captures) is re-encoded. Nil when the file is not an image.
 public func pngData(of url: URL) -> Data? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-    if CGImageSourceGetType(source) as String? == UTType.png.identifier {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    if CGImageSourceGetType(source) as String? == UTType.png.identifier,
+       CGImageSourceCopyPropertiesAtIndex(source, 0, nil) != nil {
         return try? Data(contentsOf: url)
     }
+    guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
     let out = NSMutableData()
     let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil)!
     CGImageDestinationAddImage(destination, image, nil)
