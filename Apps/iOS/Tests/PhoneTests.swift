@@ -380,4 +380,78 @@ final class PhoneTests: XCTestCase {
         XCTAssertNil(composer.draft.submittedTo)
         XCTAssertEqual(composer.draft.selectedOn, composer.receiver?.url)
     }
+
+    private func listCache() -> ListCache {
+        let cache = ListCache(file: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        addTeardownBlock { cache.clear() }
+        return cache
+    }
+
+    // Port 1 refuses connections, so everything shown comes from the phone.
+    @MainActor func testKnownListsShowWithoutTheMac() async throws {
+        let cache = listCache()
+        let mac = try Receiver(address: "http://127.0.0.1:1", token: "test")
+        let project = Destination(id: "a", title: "One", detail: "Work")
+        let catalog = try JSONDecoder().decode(ThreadModels.self, from: Data("""
+            {"instance":"i","model":"m","models":[{"instance":"i","provider":"P","id":"m","name":"Model",
+            "efforts":[{"id":"low","label":"Low"}],"effort":null}]}
+            """.utf8))
+        cache.update(mac) { $0.rows = [project]; $0.models["a"] = catalog }
+        let composer = Composer(defaults: .standard, cache: cache)
+        composer.receiver = mac
+        await composer.refresh()
+        XCTAssertEqual(composer.rows, [project])
+        XCTAssertEqual(composer.draft.target, project)
+        XCTAssertTrue(composer.refreshFailed)
+        XCTAssertNotNil(composer.error)
+        composer.draft.model = ["instance": "i", "model": "gone"]
+        await composer.loadModels()
+        XCTAssertEqual(composer.models?.current?.name, "Model")
+        XCTAssertEqual(composer.draft.model?["model"], "gone", "Only the Mac's answer may change the choice")
+        // Lists belong to one Mac and one token.
+        let other = try Receiver(address: "http://127.0.0.1:2", token: "test")
+        XCTAssertTrue(cache.entry(other).rows.isEmpty)
+        composer.connect(other)
+        XCTAssertTrue(cache.entry(mac).rows.isEmpty)
+    }
+
+    @MainActor func testMissingSuggestionNeverMovesAStartedPrompt() throws {
+        let mac = try Receiver(address: "work-mac.example.ts.net", token: "test")
+        let old = Destination(id: "old", title: "Old", detail: "Work")
+        let new = Destination(id: "new", title: "New", detail: "Work")
+        let cache = listCache()
+        for prompt in ["", "Started"] {
+            let composer = Composer(defaults: .standard, cache: cache)
+            composer.receiver = mac
+            composer.show([old], from: mac)
+            XCTAssertEqual(composer.draft.target, old)
+            composer.draft.prompt = prompt
+            composer.show([new], from: mac)
+            XCTAssertEqual(composer.draft.target, prompt.isEmpty ? new : nil)
+            XCTAssertEqual(cache.entry(mac).rows, [new])
+        }
+        // A thread chosen from search is not in the default list. Keep it.
+        let composer = Composer(defaults: .standard)
+        composer.receiver = mac
+        composer.show([old], from: mac)
+        composer.select(Destination(id: "t", title: "Thread", detail: "", thread: "t"))
+        composer.show([new], from: mac)
+        XCTAssertEqual(composer.draft.target?.id, "t")
+    }
+
+    func testPreparedImageAndThumbnail() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 1000, height: 3200), format: format).pngData { _ in }
+        let jpeg = try await Draft.prepare(png)
+        XCTAssertTrue(jpeg.starts(with: [0xff, 0xd8]))
+        let small = await Draft.thumbnail(jpeg, size: 1024)
+        XCTAssertEqual(small?.height, 1024)
+        XCTAssertEqual(small?.width, 320)
+        let none = await Draft.thumbnail(Data([1]), size: 1024)
+        XCTAssertNil(none)
+        var draft = Draft()
+        for _ in 0..<PhoneShot.maxImages { try draft.append(jpeg) }
+        XCTAssertThrowsError(try draft.append(jpeg))
+    }
 }

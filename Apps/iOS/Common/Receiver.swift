@@ -123,6 +123,37 @@ struct Receiver: Codable, Equatable {
     }
 }
 
+// The last lists each Mac returned, shared by the app and the Share Extension.
+// A new screen shows them at once while the Mac answers. The Mac still checks
+// every send, so an outdated entry is rejected, never routed elsewhere.
+struct ListCache {
+    struct Entry: Codable {
+        var rows: [Destination] = []
+        var models: [String: ThreadModels] = [:]
+    }
+
+    let file: URL
+
+    static var shared: ListCache? {
+        (try? Draft.folder).map { ListCache(file: $0.appendingPathComponent("lists.json")) }
+    }
+
+    private func read() -> [String: Entry] {
+        (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: file))) ?? [:]
+    }
+
+    func entry(_ receiver: Receiver) -> Entry { read()[receiver.url.absoluteString] ?? Entry() }
+
+    // Titles are private: protect the file like a draft. Losing it costs one wait.
+    func update(_ receiver: Receiver, _ change: (inout Entry) -> Void) {
+        var all = read()
+        change(&all[receiver.url.absoluteString, default: Entry()])
+        try? JSONEncoder().encode(all).write(to: file, options: [.atomic, .completeFileProtection])
+    }
+
+    func clear() { try? FileManager.default.removeItem(at: file) }
+}
+
 extension Receiver {
     private var machine: String { url.host?.lowercased().components(separatedBy: ".").first ?? "" }
 

@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import PDFKit
 
 final class ShareController: UIViewController {
-    private let composer = Composer()
+    private let composer = Composer(cache: .shared)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -50,7 +50,7 @@ final class ShareController: UIViewController {
             composer.notice = "Only still frames will be sent. No video or audio."
         } else if item.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             let image = try await SharePayload.load(item, .image)
-            try composer.draft.addImage(image)
+            try composer.draft.append(try await Draft.prepare(image))
         } else if item.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
             let data = try await SharePayload.load(item, .pdf)
             guard let pdf = PDFDocument(data: data), let text = pdf.string, !text.isEmpty else {

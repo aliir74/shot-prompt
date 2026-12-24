@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 @main
 struct ShotPromptApp: App {
-    @StateObject private var composer = Composer()
+    @StateObject private var composer = Composer(cache: .shared)
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -84,7 +84,7 @@ struct CaptureIntent: ForegroundContinuableIntent {
                 draft.images = try await Recording(url: url).consume(limit: PhoneShot.maxImages)
             }
         } else {
-            try draft.addImage(screenshot.data)
+            try draft.append(try await Draft.prepare(screenshot.data))
         }
         try draft.save()
         Draft.defaults.set(draft.id.uuidString, forKey: "capture")

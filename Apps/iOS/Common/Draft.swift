@@ -77,9 +77,29 @@ struct Draft: Codable, Identifiable {
         try PropertyListDecoder().decode(Draft.self, from: Data(contentsOf: url))
     }
 
-    mutating func addImage(_ data: Data) throws {
+    mutating func addImage(_ data: Data) throws { try append(Self.jpeg(data)) }
+
+    // Takes a prepared JPEG.
+    mutating func append(_ jpeg: Data) throws {
         guard images.count < PhoneShot.maxImages else { throw Problem("Each prompt can include up to four images.") }
-        images.append(try Self.jpeg(data))
+        images.append(jpeg)
+    }
+
+    // A full screenshot takes long enough to drop frames on the main thread.
+    static func prepare(_ data: Data) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) { try jpeg(data) }.value
+    }
+
+    // ImageIO decodes a JPEG at reduced size, without the full bitmap.
+    static func thumbnail(_ data: Data, size: Int) async -> CGImage? {
+        await Task.detached(priority: .userInitiated) {
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                            kCGImageSourceCreateThumbnailWithTransform: true,
+                                            kCGImageSourceShouldCacheImmediately: true,
+                                            kCGImageSourceThumbnailMaxPixelSize: size]
+            return CGImageSourceCreateWithData(data as CFData, nil)
+                .flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+        }.value
     }
 
     // Downsample before decoding, including tall screenshots and HEIC photos.

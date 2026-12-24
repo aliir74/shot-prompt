@@ -122,7 +122,11 @@ struct TargetSheet: View {
             .searchable(text: $query, prompt: "Threads and projects")
             .task(id: query) {
                 problem = nil
-                results = []
+                // Show matches from the loaded list while the Mac searches everything.
+                let words = query.split(whereSeparator: \.isWhitespace)
+                results = composer.rows.filter { row in
+                    words.allSatisfy { (row.title + "\n" + row.detail).localizedStandardContains($0) }
+                }
                 guard !query.isEmpty, let receiver = composer.receiver else { fetching = false; return }
                 fetching = true
                 defer { if !Task.isCancelled { fetching = false } }

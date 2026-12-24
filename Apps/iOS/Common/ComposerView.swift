@@ -208,7 +208,7 @@ struct ComposerView: View {
         if let error = composer.error {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                 .font(.callout).textSelection(.enabled)
-            if composer.draft.target == nil && composer.receiver != nil {
+            if (composer.draft.target == nil || composer.refreshFailed) && composer.receiver != nil {
                 Button("Reload destinations") { Task { composer.error = nil; await composer.refresh() } }
             }
         }
@@ -341,8 +341,9 @@ struct ComposerView: View {
                         continue
                     }
                     guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
+                    let image = try await Draft.prepare(data)
                     guard draftID == composer.draft.id else { return }
-                    try composer.draft.addImage(data)
+                    try composer.draft.append(image)
                 }
             } catch { composer.error = error.localizedDescription }
         }
@@ -472,9 +473,8 @@ private struct PhotoPreview: View {
             } else { ProgressView() }
         }.task(id: data) {
             thumbnail = nil
-            let size: CGFloat = expanded ? 2048 : 1024
-            let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
-            if !Task.isCancelled { thumbnail = preview }
+            let preview = await Draft.thumbnail(data, size: expanded ? 2048 : 1024)
+            if !Task.isCancelled { thumbnail = preview.map { UIImage(cgImage: $0) } }
         }
     }
 }

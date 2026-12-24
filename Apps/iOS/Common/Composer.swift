@@ -9,9 +9,13 @@ final class Composer: ObservableObject {
     @Published private(set) var discovery = UUID()
     @Published private var preference: String?
     private let defaults: UserDefaults
+    private let cache: ListCache?
+    // The project picked for the user, who has not confirmed it.
+    private var suggested: String?
 
-    init(defaults: UserDefaults = Draft.defaults) {
+    init(defaults: UserDefaults = Draft.defaults, cache: ListCache? = nil) {
         self.defaults = defaults
+        self.cache = cache
     }
 
     var defaultReceiver: Receiver? {
@@ -38,6 +42,7 @@ final class Composer: ObservableObject {
     @Published var error: String?
     @Published var busy = false
     @Published var loading = false
+    @Published private(set) var refreshFailed = false
     @Published var receipt: PhoneReceipt?
     @Published var notice: String?
     @Published var importing = false
@@ -68,6 +73,8 @@ final class Composer: ObservableObject {
         connection = value
         discovery = UUID()
         if sameConnection { return }
+        // Destination IDs depend on the token.
+        cache?.clear()
         environments = []
         receiver = nil
         rows = []
@@ -125,6 +132,7 @@ final class Composer: ObservableObject {
         let last = date.timeIntervalSinceNow > -900 && receiver.matches(prior)
             ? rows.first { $0.thread == nil && $0.id == recent?["id"] as? String } : nil
         select(last ?? rows.first { $0.thread == nil })
+        suggested = draft.target?.id
     }
 
     func choose(_ value: Receiver) {
@@ -139,18 +147,39 @@ final class Composer: ObservableObject {
     func refresh() async {
         guard let receiver else { return }
         loading = true
+        refreshFailed = false
         defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
+        if rows.isEmpty, let known = cache?.entry(receiver).rows, !known.isEmpty {
+            rows = known
+            suggestProject()
+        }
         do {
             let results = try await receiver.destinations()
             guard !Task.isCancelled, receiver == self.receiver else { return }
-            rows = results
-            suggestProject()
+            show(results, from: receiver)
         } catch {
-            if !Task.isCancelled, receiver == self.receiver { self.error = error.localizedDescription }
+            if !Task.isCancelled, receiver == self.receiver {
+                refreshFailed = true
+                self.error = error.localizedDescription
+            }
         }
     }
 
+    func show(_ results: [Destination], from receiver: Receiver) {
+        rows = results
+        cache?.update(receiver) { $0.rows = results }
+        // A suggested project can be gone from the Mac. Never move a prompt
+        // the user already started to another project.
+        if let suggested, draft.target?.id == suggested, draft.submittedTo == nil,
+           !results.contains(where: { $0.id == suggested }) {
+            select(nil)
+            if !draft.isEmpty { return }
+        }
+        suggestProject()
+    }
+
     func select(_ target: Destination?) {
+        suggested = nil
         guard target?.id != draft.target?.id else { return }
         modelGeneration = UUID()
         draft.target = target
@@ -163,9 +192,15 @@ final class Composer: ObservableObject {
     func loadModels() async {
         guard let request = modelRevision, let receiver, let target = draft.target else { return }
         modelError = nil
+        // Leave draft.model alone until the Mac answers.
+        if models == nil, var known = cache?.entry(receiver).models[target.id] {
+            known.restore(draft.model)
+            models = known
+        }
         do {
             var catalog: ThreadModels = try await receiver.call(.models, target.id)
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
+            cache?.update(receiver) { [catalog] in $0.models[target.id] = catalog }
             catalog.restore(draft.model)
             models = catalog
             draft.model = catalog.selection.isEmpty ? nil : catalog.selection
@@ -205,6 +240,7 @@ final class Composer: ObservableObject {
         modelError = nil
         modelGeneration = UUID()
         draft = saved
+        suggested = nil
         if receiver != nil { restoreReceiver() }
         receipt = nil
         notice = nil
@@ -267,8 +303,10 @@ final class Composer: ObservableObject {
         do {
             // Reuse the immutable submission and UUID after a lost response.
             var result: PhoneReceipt = try await receiver.call(.send, shot)
-            for _ in 0..<10 where result.state == .pending {
-                try await Task.sleep(for: .milliseconds(600))
+            // T3 usually answers in under a second. Ask often at first, then back off.
+            for delay in [100, 100, 100, 100, 150, 150, 200, 300] + Array(repeating: 600, count: 9)
+            where result.state == .pending {
+                try await Task.sleep(for: .milliseconds(delay))
                 result = try await receiver.call(.status, shot.id)
             }
             switch result.state {
