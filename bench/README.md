@@ -40,8 +40,10 @@ Not measured, and the same for both builds:
 | | First use | Warm | Warm, 2,000 open threads |
 |---|---|---|---|
 | Screenshot lands → icon takes the keys | 51.4 / 71.0 → 23.6 / 28.9 | 43.5 / 60.7 → 4.1 / 11.8 | 45.1 / 62.2 → 14.8 / 21.9 |
+| Screenshot lands → its picture on the icon | not measured | 44.1 / 61.7 → 39.0 / 54.0 | 44.9 / 52.7 → 40.4 / 52.8 |
 | Screenshot lands → composer shows a key typed at once | 134.6 / 177.9 → 93.1 / 114.3 | 96.3 / 111.1 → 28.5 / 40.4 | 113.2 / 122.4 → 37.5 / 61.1 |
 | Screenshot lands → composer shows that key and the picture | 134.6 / 177.9 → 93.1 / 114.3 | 96.3 / 111.1 → 39.3 / 49.7 | 113.2 / 122.4 → 53.9 / 68.0 |
+| First key, 0.3 s after the icon → composer shows it | not measured | 36.5 / 46.7 → 22.9 / 30.7 | 39.5 / 53.4 → 24.1 / 35.3 |
 | Tab → picker ready | 39.2 / 72.7 → 22.5 / 23.0 | 23.3 / 42.2 → 12.5 / 22.8 | 23.7 / 36.3 → 13.2 / 20.5 |
 | First letter → its matches | 22.2 / 24.8 → 14.3 / 17.4 | 22.2 / 27.9 → 15.9 / 22.0 | 36.6 / 44.3 → 16.2 / 21.3 |
 | Last letter → open thread selected | 321.9 / 327.3 → 5.5 / 9.5 | 252.5 / 318.4 → 6.7 / 10.3 | 239.1 / 305.6 → 6.1 / 8.2 |
