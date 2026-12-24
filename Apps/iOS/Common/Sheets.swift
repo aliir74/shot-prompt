@@ -39,7 +39,7 @@ struct ConnectionSheet: View {
                         defer { checking = false }
                         do {
                             let client = try Receiver(address: address, token: token)
-                            _ = try await client.destinations()
+                            _ = try await client.initialDestinations()
                             try client.save()
                             composer.connect(client)
                             dismiss()
@@ -98,16 +98,21 @@ struct TargetSheet: View {
     @ObservedObject var composer: Composer
     @Environment(\.dismiss) var dismiss
     @State private var query = ""
+    @State private var completed: DestinationSearch?
     @State private var results: [Destination] = []
-    @State private var fetching = false
     @State private var problem: String?
 
+    private var search: DestinationSearch { DestinationSearch(receiver: composer.receiver, query: query) }
+
     var body: some View {
+        let request = search
+        let fetching = query.isEmpty ? composer.loading : completed != request
+        let rows = query.isEmpty ? composer.rows :
+            (fetching || problem != nil ? request.suggestions(in: composer.rows) : results)
         NavigationStack {
             List {
                 if fetching { ProgressView("Searching…") }
-                if let problem { Text(problem).foregroundStyle(.red) }
-                let rows = query.isEmpty ? composer.rows : results
+                if !fetching, let problem { Text(problem).foregroundStyle(.red) }
                 if rows.isEmpty && !fetching && problem == nil {
                     ContentUnavailableView.search(text: query)
                 }
@@ -120,21 +125,20 @@ struct TargetSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Cancel") { dismiss() } }
             .searchable(text: $query, prompt: "Threads and projects")
-            .task(id: query) {
+            .task(id: request) {
                 problem = nil
-                // Show matches from the loaded list while the Mac searches everything.
-                let words = query.split(whereSeparator: \.isWhitespace)
-                results = composer.rows.filter { row in
-                    words.allSatisfy { (row.title + "\n" + row.detail).localizedStandardContains($0) }
-                }
-                guard !query.isEmpty, let receiver = composer.receiver else { fetching = false; return }
-                fetching = true
-                defer { if !Task.isCancelled { fetching = false } }
+                completed = nil
+                guard !request.query.isEmpty, let receiver = request.receiver else { return }
                 do {
                     try await Task.sleep(for: .milliseconds(300))
-                    let matches = try await receiver.destinations(query)
-                    if !Task.isCancelled { results = matches }
-                } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+                    let matches = try await receiver.destinations(request.query)
+                    guard !Task.isCancelled else { return }
+                    results = matches
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    problem = error.localizedDescription
+                }
+                completed = request
             }
         }
     }

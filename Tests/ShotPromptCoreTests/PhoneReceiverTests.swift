@@ -95,6 +95,20 @@ final class PhoneReceiverTests: XCTestCase {
         XCTAssertTrue(sent.isEmpty)
     }
 
+    func testProjectsAreReadyWithoutThreadLookup() throws {
+        let projects = try targets().filter { $0.thread == nil }
+        receiver = PhoneReceiver(directory: directory, machine: "Mac", threads: { _ in
+            XCTFail("A project request must never wait for linked Macs")
+            return []
+        }, models: { [catalog] _ in catalog }, send: { _, _, _ in (false, "") })
+        XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/v1/projects"), ctx, phone: receiver).status, 401)
+        let rows = try decoder.decode([Destination].self, from: post(.projects, "").body)
+        XCTAssertEqual(rows, projects)
+        XCTAssertEqual(post(.models, rows[0].id).status, 200)
+        XCTAssertEqual(try decoder.decode([Destination].self, from: post(.projects, "oth").body), [rows[1]])
+        XCTAssertEqual(post(.projects, "bad\0query").status, 400)
+    }
+
     func testImageWithoutCaption() throws {
         for target in try targets().suffix(2) {
             let shot = PhoneShot(id: UUID(), target: target, prompt: "", images: [image], model: nil)

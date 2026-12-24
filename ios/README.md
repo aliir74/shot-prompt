@@ -22,7 +22,9 @@ Tap the Mac name at the top to choose a Mac for this prompt. **Settings → Defa
 
 For multiple environments, configure [receiverPeers](#several-macs-fall-back-when-one-is-off) on the Mac in Settings. Each Mac needs a current receiver with the same token. The app accepts HTTPS peers on that Mac’s Tailscale network and caches the list in the shared Keychain. Tap **Test and connect** again after changing the list. Older receivers and connections without peers work as a single Mac.
 
-Tap the destination above the prompt to find recent threads or search threads and projects. New threads use project defaults unless you choose a model and effort. The last project is suggested for 15 minutes on the same Mac. Select an existing thread explicitly to continue it, including a thread on a linked Mac. It keeps its own environment and model.
+You can send to a project as soon as it appears. Recent threads and model choices load in the background. Tap the destination above the prompt to search. Matching titles appear as you type, followed by results from the Mac, including older threads and message matches. New threads use project defaults unless you choose a model and effort. The last project is suggested for 15 minutes on the same Mac. Select an existing thread explicitly to continue it, including a thread on a linked Mac. It keeps its own environment and model.
+
+The app and Share Extension share the last projects, threads and model lists on this iPhone. They show those choices while the Mac refreshes them. A gray dot next to the Mac name and a reload button mean the refresh failed. If a suggested project disappears while you compose, choose a destination before sending. The Mac validates the destination on every send.
 
 Tap the bookmark to save a protected local draft. Open the tray at the top left of the app to find it. Sending saves a copy first and removes it on confirmation. If the connection drops, open the draft and tap the retry arrow with the same Mac. Its receipt prevents repeat dispatch for that request ID. If the Mac quit during dispatch, check T3 before starting a fresh prompt. Open a confirmed conversation from the app with **Open in T3**. The extension returns to the source app with **Done**.
 
@@ -32,7 +34,9 @@ For automatic capture, make a Shortcut with **Take Screenshot → Compose in Sho
 
 ### Receiver API
 
-All native endpoints use authenticated JSON POSTs. `/v1/environments` returns the configured receiver URLs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary images after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
+All native endpoints use authenticated JSON POSTs. `/v1/environments` returns the configured receiver URLs. `/v1/projects` accepts a search string (empty for all projects) and returns signed project destinations without contacting linked Macs. `/v1/destinations` accepts the same input and includes threads. The app uses the combined route alone if the Mac returns 404 for `/v1/projects`. The original Shortcut's `GET /projects` still returns names only.
+
+`/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary images after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
 
 ## Original Shortcut
 

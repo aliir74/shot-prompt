@@ -68,8 +68,14 @@ struct ComposerView: View {
             .preferredColorScheme(.dark).tint(lime)
         }
         .task(id: composer.discovery) { await composer.discover() }
-        .task(id: composer.receiver) { await composer.refresh() }
-        .task(id: composer.modelRevision) { await composer.loadModels() }
+        // Discovery can finish before the tasks from the first (empty) frame
+        // start. Only the task created for the current selection should load it.
+        .task(id: composer.receiver) { [receiver = composer.receiver] in
+            if let receiver, receiver == composer.receiver { await composer.refresh() }
+        }
+        .task(id: composer.modelRevision) { [revision = composer.modelRevision] in
+            if let revision, revision == composer.modelRevision { await composer.loadModels() }
+        }
         .onChange(of: composer.draft.gallery) { old, gallery in
             page = gallery.page(after: old, current: page)
         }

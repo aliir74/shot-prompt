@@ -13,6 +13,7 @@ struct Draft: Codable, Identifiable {
     var model: [String: String]?
     var selectedOn: URL?
     var submittedTo: URL?
+    var needsDestination: Bool?
     var isEmpty: Bool { prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty && context.isEmpty }
 
     // Observe identity and count together. Loading a draft can change both at once.

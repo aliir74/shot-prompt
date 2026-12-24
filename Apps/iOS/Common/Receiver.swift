@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import CryptoKit
 
 struct Problem: LocalizedError {
     let errorDescription: String?
@@ -81,6 +82,9 @@ struct Receiver: Codable, Equatable {
     }
 
     private struct Failure: Decodable { let message: String }
+    struct MissingRoute: LocalizedError {
+        var errorDescription: String? { "Update ShotPrompt on the Mac and check that it uses t3-dispatch." }
+    }
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
     func call<Input: Encodable, Output: Decodable>(_ route: PhoneRoute, _ input: Input) async throws -> Output {
         var request = URLRequest(url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
@@ -98,9 +102,7 @@ struct Receiver: Codable, Equatable {
                                 ?? "Select the destination again and check your attachments.")
             }
             if http.statusCode == 401 { throw Problem("The Mac rejected the token. Check Settings.") }
-            if http.statusCode == 404 && route != .status {
-                throw Problem("Update ShotPrompt on the Mac and check that it uses t3-dispatch.")
-            }
+            if http.statusCode == 404 && route != .status { throw MissingRoute() }
             throw Problem((try? JSONDecoder().decode(Failure.self, from: body))?.message
                           ?? "Receiver error (\(http.statusCode)).")
         }
@@ -121,6 +123,16 @@ struct Receiver: Codable, Equatable {
     func destinations(_ query: String = "") async throws -> [Destination] {
         try await call(.destinations, query)
     }
+
+    typealias Lookup = @MainActor (Receiver, PhoneRoute) async throws -> [Destination]
+    static let lookup: Lookup = { try await $0.call($1, "") }
+
+    // Older Macs only have the combined route. Never retry a rejected token
+    // or a failed connection as a compatibility probe.
+    func initialDestinations(using load: Lookup = lookup) async throws -> (rows: [Destination], needsThreads: Bool) {
+        do { return (try await load(self, .projects), true) }
+        catch is MissingRoute { return (try await load(self, .destinations), false) }
+    }
 }
 
 // The last lists each Mac returned, shared by the app and the Share Extension.
@@ -128,6 +140,7 @@ struct Receiver: Codable, Equatable {
 // every send, so an outdated entry is rejected, never routed elsewhere.
 struct ListCache {
     struct Entry: Codable {
+        var credential: Data?
         var rows: [Destination] = []
         var models: [String: ThreadModels] = [:]
     }
@@ -142,12 +155,22 @@ struct ListCache {
         (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: file))) ?? [:]
     }
 
-    func entry(_ receiver: Receiver) -> Entry { read()[receiver.url.absoluteString] ?? Entry() }
+    // The other process can rotate the token while this one is suspended.
+    // Never read or merge IDs issued for a different credential.
+    private func entry(_ receiver: Receiver, in all: [String: Entry]) -> Entry {
+        let credential = Data(SHA256.hash(data: Data(receiver.token.utf8)))
+        if let saved = all[receiver.url.absoluteString], saved.credential == credential { return saved }
+        return Entry(credential: credential)
+    }
+
+    func entry(_ receiver: Receiver) -> Entry { entry(receiver, in: read()) }
 
     // Titles are private: protect the file like a draft. Losing it costs one wait.
     func update(_ receiver: Receiver, _ change: (inout Entry) -> Void) {
         var all = read()
-        change(&all[receiver.url.absoluteString, default: Entry()])
+        var value = entry(receiver, in: all)
+        change(&value)
+        all[receiver.url.absoluteString] = value
         try? JSONEncoder().encode(all).write(to: file, options: [.atomic, .completeFileProtection])
     }
 

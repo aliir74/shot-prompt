@@ -54,34 +54,52 @@ public enum ParseResult: Equatable {
 
 let crlfcrlf = Data("\r\n\r\n".utf8)
 
-// Parses one HTTP/1.1 request from the bytes read so far.
+// Reads one HTTP/1.1 request. Each connection owns its buffer. Once the
+// header is complete, later chunks only append bytes to the request body.
+final class RequestReader {
+    private var buffer = Data()
+    private var header: (method: String, path: String, fields: [String: String], length: Int)?
+
+    func append(_ data: Data, maxBody: Int) -> ParseResult {
+        let previous = buffer.count
+        buffer.append(data)
+        if header == nil {
+            // Only a delimiter split across reads can start in the old bytes.
+            let startIndex = max(0, previous - crlfcrlf.count + 1)
+            let limit = min(buffer.count, maxHeaderBytes + crlfcrlf.count)
+            guard let end = buffer.range(of: crlfcrlf, in: startIndex..<limit) else {
+                return buffer.count >= maxHeaderBytes + crlfcrlf.count ? .bad : .incomplete
+            }
+            guard let head = String(data: buffer[buffer.startIndex..<end.lowerBound], encoding: .utf8) else { return .bad }
+            var lines = head.components(separatedBy: "\r\n")
+            let start = lines.removeFirst().split(separator: " ")
+            guard start.count == 3, start[2].hasPrefix("HTTP/1.") else { return .bad }
+            var headers: [String: String] = [:]
+            for line in lines {
+                guard let colon = line.firstIndex(of: ":") else { return .bad }
+                headers[line[..<colon].lowercased()] = line[line.index(after: colon)...]
+                    .trimmingCharacters(in: .whitespaces)
+            }
+            if headers["transfer-encoding"] != nil { return .bad }
+            var length = 0
+            if let value = headers["content-length"] {
+                guard let n = Int(value), n >= 0 else { return .bad }
+                length = n
+            }
+            if length > maxBody { return .tooLarge }
+            // Drop any query string; the routes take none.
+            let path = String(start[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
+            header = (String(start[0]), path, headers, length)
+            buffer.removeSubrange(buffer.startIndex..<end.upperBound)
+        }
+        guard let header, buffer.count >= header.length else { return .incomplete }
+        if buffer.count > header.length { buffer.removeLast(buffer.count - header.length) }
+        return .done(HTTPRequest(method: header.method, path: header.path, headers: header.fields, body: buffer))
+    }
+}
+
 public func parseRequest(_ buffer: Data, maxBody: Int = maxReceiverBody) -> ParseResult {
-    guard let end = buffer.range(of: crlfcrlf) else {
-        return buffer.count > maxHeaderBytes ? .bad : .incomplete
-    }
-    guard let head = String(data: buffer[buffer.startIndex..<end.lowerBound], encoding: .utf8) else { return .bad }
-    var lines = head.components(separatedBy: "\r\n")
-    let start = lines.removeFirst().split(separator: " ")
-    guard start.count == 3, start[2].hasPrefix("HTTP/1.") else { return .bad }
-    var headers: [String: String] = [:]
-    for line in lines {
-        guard let colon = line.firstIndex(of: ":") else { return .bad }
-        headers[line[..<colon].lowercased()] = line[line.index(after: colon)...]
-            .trimmingCharacters(in: .whitespaces)
-    }
-    if headers["transfer-encoding"] != nil { return .bad }
-    var length = 0
-    if let value = headers["content-length"] {
-        guard let n = Int(value), n >= 0 else { return .bad }
-        length = n
-    }
-    if length > maxBody { return .tooLarge }
-    let body = buffer[end.upperBound...]
-    if body.count < length { return .incomplete }
-    // Drop any query string; the routes take none.
-    let path = String(start[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
-    return .done(HTTPRequest(method: String(start[0]), path: path, headers: headers,
-                             body: Data(body.prefix(length))))
+    RequestReader().append(buffer, maxBody: maxBody)
 }
 
 public struct HTTPResponse: Equatable {

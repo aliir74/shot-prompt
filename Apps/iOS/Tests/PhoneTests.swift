@@ -457,4 +457,209 @@ final class PhoneTests: XCTestCase {
         for _ in 0..<PhoneShot.maxImages { try draft.append(jpeg) }
         XCTAssertThrowsError(try draft.append(jpeg))
     }
+
+    @MainActor func testCanSendBeforeThreadsArriveAndKeepManualSelection() async throws {
+        let composer = Composer(defaults: .standard)
+        let mac = try Receiver(address: "work.example", token: "test")
+        composer.receiver = mac
+        composer.draft.prompt = "Hello"
+        let first = Destination(id: "1", title: "First", detail: "Work")
+        let second = Destination(id: "2", title: "Second", detail: "Work")
+        let thread = Destination(id: "3", title: "Reply", detail: "Home", thread: "abc")
+        var calls = [PhoneRoute]()
+        await composer.refresh { receiver, route in
+            calls.append(route)
+            XCTAssertEqual(receiver, mac)
+            if route == .projects { return [first, second] }
+            XCTAssertTrue(composer.canSend)
+            XCTAssertEqual(composer.draft.target, first)
+            XCTAssertNotNil(composer.modelRevision)
+            composer.select(second)
+            return [first, second, thread]
+        }
+        XCTAssertEqual(calls, [.projects, .destinations])
+        XCTAssertEqual(composer.rows, [first, second, thread])
+        XCTAssertEqual(composer.draft.target, second)
+        XCTAssertFalse(composer.loading)
+    }
+
+    @MainActor func testOnlyMissingProjectRouteFallsBackToCombinedLookup() async throws {
+        let composer = Composer(defaults: .standard)
+        composer.receiver = try Receiver(address: "older.example", token: "test")
+        let row = Destination(id: "1", title: "First", detail: "Mac")
+        var calls = [PhoneRoute]()
+        await composer.refresh { _, route in
+            calls.append(route)
+            if route == .projects { throw Receiver.MissingRoute() }
+            return [row]
+        }
+        XCTAssertEqual(calls, [.projects, .destinations])
+        XCTAssertEqual(composer.draft.target, row)
+        calls.removeAll()
+        await composer.refresh { _, route in
+            calls.append(route)
+            throw Problem("Token rejected")
+        }
+        XCTAssertEqual(calls, [.projects])
+        XCTAssertEqual(composer.error, "Token rejected")
+    }
+
+    @MainActor func testLateThreadResponseCannotCrossMacs() async throws {
+        let composer = Composer(defaults: .standard)
+        let work = try Receiver(address: "work.example", token: "test")
+        let home = try Receiver(address: "home.example", token: "test")
+        composer.receiver = work
+        composer.environments = [work, home]
+        let row = Destination(id: "1", title: "First", detail: "Work")
+        await composer.refresh { _, route in
+            if route == .destinations { composer.choose(home) }
+            return [row]
+        }
+        XCTAssertEqual(composer.receiver, home)
+        XCTAssertTrue(composer.rows.isEmpty)
+        XCTAssertNil(composer.draft.target)
+    }
+
+    func testImmediateSearchMatchesTitleAndDetailOnTheCurrentMac() throws {
+        let mac = try Receiver(address: "work.example", token: "test")
+        let query = DestinationSearch(receiver: mac, query: "SHOT cafe")
+        let project = Destination(id: "1", title: "Café Shot", detail: "Work")
+        let thread = Destination(id: "2", title: "Screenshot Café", detail: "Other", thread: "t")
+        let detail = Destination(id: "3", title: "Shot", detail: "Café")
+        let rows = [project, thread, detail, Destination(id: "4", title: "Shot", detail: "Mac")]
+        XCTAssertEqual(query.suggestions(in: rows), [project, thread, detail])
+        XCTAssertTrue(DestinationSearch(receiver: nil, query: query.query).suggestions(in: rows).isEmpty)
+    }
+
+    @MainActor func testPartialRefreshKeepsThreadsUntilSuccessfulRetry() async throws {
+        let mac = try Receiver(address: "one.test", token: "test")
+        let cache = listCache()
+        let old = Destination(id: "old", title: "Old", detail: "One")
+        let new = Destination(id: "new", title: "New", detail: "One")
+        let thread = Destination(id: "t", title: "Reply", detail: "One", thread: "t")
+        cache.update(mac) { $0.rows = [old, thread] }
+        let composer = Composer(defaults: .standard, cache: cache)
+        composer.receiver = mac
+        await composer.refresh { _, route in
+            if route == .projects {
+                XCTAssertEqual(composer.draft.target, old)
+                return [new]
+            }
+            XCTAssertEqual(composer.draft.target, new)
+            XCTAssertEqual(composer.rows, [new, thread])
+            throw Problem("Offline")
+        }
+        XCTAssertTrue(composer.refreshFailed)
+        XCTAssertEqual(cache.entry(mac).rows, [new, thread])
+        composer.select(thread)
+        await composer.refresh { _, _ in [new] }
+        XCTAssertEqual(composer.draft.target, thread)
+        XCTAssertEqual(composer.rows, [new])
+        XCTAssertEqual(cache.entry(mac).rows, [new])
+        XCTAssertFalse(composer.refreshFailed)
+        XCTAssertNil(composer.error)
+    }
+
+    @MainActor func testLostProjectRequiresExplicitChoiceThroughRetryAndReopen() async throws {
+        var mac = try Receiver(address: "one.test", token: "test")
+        mac.peers = []
+        let composer = Composer(defaults: .standard)
+        composer.connect(mac)
+        await composer.discover()
+        let old = Destination(id: "old", title: "Old", detail: "One")
+        let new = Destination(id: "new", title: "New", detail: "One")
+        composer.show([old], from: mac)
+        composer.draft.prompt = "Already started"
+        await composer.refresh { _, _ in [new] }
+        XCTAssertNil(composer.draft.target)
+        await composer.refresh { _, _ in [new] }
+        XCTAssertFalse(composer.canSend)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try composer.draft.save(to: url)
+        composer.reset()
+        XCTAssertEqual(composer.draft.target, new)
+        try composer.load(url)
+        XCTAssertNil(composer.draft.target)
+        composer.select(new)
+        XCTAssertTrue(composer.canSend)
+        // Confirming even the current suggestion makes it a manual choice.
+        composer.reset()
+        composer.select(new)
+        composer.show([old], from: mac)
+        XCTAssertEqual(composer.draft.target, new)
+    }
+
+    @MainActor func testSubmittedDestinationAndUUIDSurviveRefreshAndTokenChange() async throws {
+        let mac = try Receiver(address: "one.test", token: "original-token")
+        var changed = try Receiver(address: "one.test", token: "changed-token")
+        changed.peers = []
+        let cache = listCache()
+        let composer = Composer(defaults: .standard, cache: cache)
+        composer.connection = mac
+        composer.receiver = mac
+        let old = Destination(id: "old", title: "Old", detail: "One")
+        composer.show([old], from: mac)
+        XCTAssertTrue(cache.entry(changed).rows.isEmpty)
+        XCTAssertFalse(try String(contentsOf: cache.file, encoding: .utf8).contains(mac.token))
+        composer.draft.prompt = "Sent"
+        composer.draft.submittedTo = mac.url
+        let id = composer.draft.id
+        await composer.refresh { _, _ in [] }
+        composer.connect(changed)
+        await composer.discover()
+        XCTAssertTrue(cache.entry(mac).rows.isEmpty)
+        XCTAssertEqual(composer.draft.target, old)
+        XCTAssertEqual(composer.draft.id, id)
+        XCTAssertEqual(composer.draft.submittedTo, mac.url)
+        XCTAssertNil(composer.modelRevision)
+    }
+
+    @MainActor func testNewerRefreshWinsOnSameMacEvenAfterSwitchingBack() async throws {
+        let mac = try Receiver(address: "one.test", token: "test")
+        let other = try Receiver(address: "two.test", token: "test")
+        let composer = Composer(defaults: .standard)
+        composer.environments = [mac, other]
+        composer.receiver = mac
+        let first = Destination(id: "old", title: "Old", detail: "One")
+        let latest = Destination(id: "new", title: "New", detail: "One")
+        await composer.refresh { _, route in
+            if route == .destinations {
+                await composer.refresh { _, _ in [latest] }
+                throw Problem("Stale error")
+            }
+            return [first]
+        }
+        XCTAssertEqual(composer.rows, [latest])
+        XCTAssertFalse(composer.refreshFailed)
+        await composer.refresh { _, _ in
+            composer.choose(other)
+            composer.choose(mac)
+            return [first]
+        }
+        XCTAssertTrue(composer.rows.isEmpty)
+        XCTAssertFalse(composer.loading)
+    }
+
+    @MainActor func testLateModelsCannotCrossTokenRotation() async throws {
+        let mac = try Receiver(address: "one.test", token: "old")
+        let cache = listCache()
+        let composer = Composer(defaults: .standard, cache: cache)
+        composer.connection = mac
+        composer.receiver = mac
+        composer.show([Destination(id: "a", title: "A", detail: "Mac")], from: mac)
+        composer.draft.prompt = "Keep this"
+        await composer.loadModels { _, _ in
+            var next = try Receiver(address: "one.test", token: "new")
+            next.peers = []
+            composer.connect(next)
+            await composer.discover()
+            await composer.refresh { _, _ in [Destination(id: "b", title: "B", detail: "Mac")] }
+            return try JSONDecoder().decode(ThreadModels.self, from: Data(#"{"instance":"i","model":"m","models":[]}"#.utf8))
+        }
+        XCTAssertTrue(cache.entry(mac).models.isEmpty)
+        XCTAssertNil(composer.models)
+        XCTAssertNil(composer.draft.target)
+        XCTAssertFalse(composer.canSend)
+    }
 }

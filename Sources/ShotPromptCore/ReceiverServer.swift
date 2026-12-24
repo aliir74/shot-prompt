@@ -39,17 +39,17 @@ public final class ReceiverServer {
 
     func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        read(connection, Data())
+        read(connection, RequestReader())
     }
 
-    func read(_ connection: NWConnection, _ buffer: Data) {
+    func read(_ connection: NWConnection, _ reader: RequestReader) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [self] data, _, isComplete, error in
-            switch readStep(buffer: buffer, data: data, closed: isComplete || error != nil, maxBody: maxBody) {
+            switch readStep(reader: reader, data: data, closed: isComplete || error != nil, maxBody: maxBody) {
             case .handle(let request):
                 // Dispatch can take seconds; keep the listener queue free.
                 DispatchQueue.global().async { self.reply(connection, self.handler(request), to: request) }
             case .respond(let response): reply(connection, response, to: nil)
-            case .readMore(let buffer): read(connection, buffer)
+            case .readMore: read(connection, reader)
             }
         }
     }
@@ -60,23 +60,22 @@ public final class ReceiverServer {
     }
 }
 
-public enum ReadStep: Equatable {
+enum ReadStep: Equatable {
     case handle(HTTPRequest)
     case respond(HTTPResponse)
-    case readMore(Data)
+    case readMore
 }
 
 // What to do after a read: `data` is what just arrived (nil at end of stream),
 // `closed` says the client stopped sending or the connection failed.
-public func readStep(buffer: Data, data: Data?, closed: Bool, maxBody: Int) -> ReadStep {
-    let buffer = buffer + (data ?? Data())
-    switch parseRequest(buffer, maxBody: maxBody) {
+func readStep(reader: RequestReader, data: Data?, closed: Bool, maxBody: Int) -> ReadStep {
+    switch reader.append(data ?? Data(), maxBody: maxBody) {
     case .done(let request): return .handle(request)
     case .bad: return .respond(HTTPResponse(status: 400, message: "bad request"))
     case .tooLarge: return .respond(HTTPResponse(status: 413, message: "image too large"))
     case .incomplete:
         // A reply the client cannot read just fails.
-        return closed ? .respond(HTTPResponse(status: 400, message: "incomplete request")) : .readMore(buffer)
+        return closed ? .respond(HTTPResponse(status: 400, message: "incomplete request")) : .readMore
     }
 }
 
