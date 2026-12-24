@@ -132,7 +132,7 @@ def journey(app, picture, rect, pause=0.15):
     ms["capture_picture"], stall["capture_picture"] = icon["ms"][1], icon["stall"]
     note(first, "first_key")
     app.type(PROMPT[1:], ["composer", PROMPT], gap=5)
-    time.sleep(pause)
+    time.sleep(pause + app.t3_ms / 1000)  # a send names the model only once T3 has listed them
     fresh = ["--shot-model={}", "--cwd", app.data["default"], "--image", str(target), PROMPT]
     send("new", fresh, ["label", "Launching…"], ["closed", ""])
     target.unlink()
