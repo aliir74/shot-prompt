@@ -80,6 +80,21 @@ final class DispatchTests: XCTestCase {
         XCTAssertEqual(r.output, "out\nboom")
     }
 
+    func testEarlyPipeCloseStillWaitsForFailure() throws {
+        let bin = try script("echo partial; exec 1>&- 2>&-; /bin/sleep 0.03; exit 7")
+        let result = runDispatcher(executable: bin, arguments: [], environment: [:], home: home)
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.output, "partial")
+    }
+
+    func testProcessWithoutCapturedOutput() throws {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "exit 7"]
+        XCTAssertEqual(try runAndDrain(task), Data())
+        XCTAssertEqual(task.terminationStatus, 7)
+    }
+
     func testLargeOutputDoesNotHang() throws {
         // More than a pipe buffer (64 KB): reading must not wait for exit.
         let bin = try script("head -c 200000 /dev/zero | tr '\\\\0' x\n")

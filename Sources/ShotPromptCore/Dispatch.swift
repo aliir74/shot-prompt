@@ -67,6 +67,20 @@ public final class SearchRequest: @unchecked Sendable {
     }
 }
 
+// Run on a worker. Drain the pipe before waiting (large outputs can fill it).
+// EOF can precede exit. Wait for the actual termination notification without
+// the extra run-loop turn that Process.waitUntilExit can cost on macOS.
+@discardableResult
+public func runAndDrain(_ task: Process, output: Pipe? = nil, search: SearchRequest? = nil) throws -> Data {
+    let exited = DispatchSemaphore(value: 0)
+    task.terminationHandler = { _ in exited.signal() }
+    if let output { task.standardOutput = output }
+    if let search { try search.start(task) } else { try task.run() }
+    let data = output?.fileHandleForReading.readDataToEndOfFile() ?? Data()
+    exited.wait()
+    return data
+}
+
 // Runs the dispatch command with these arguments and waits. Returns whether
 // it exited 0, and its trimmed stdout and stderr.
 public func runDispatcher(executable: String, arguments: [String], environment: [String: String],
@@ -78,13 +92,10 @@ public func runDispatcher(executable: String, arguments: [String], environment: 
     childEnv["PATH"] = childPath(home: home)
     task.environment = childEnv
     let pipe = Pipe()
-    task.standardOutput = pipe
     if search != nil && arguments.first != "--list-models" { task.standardError = FileHandle.nullDevice } else { task.standardError = pipe }
-    do {
-        if let search { try search.start(task) } else { try task.run() }
-    } catch { return (false, error.localizedDescription) }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    task.waitUntilExit()
+    let data: Data
+    do { data = try runAndDrain(task, output: pipe, search: search) }
+    catch { return (false, error.localizedDescription) }
     let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     return (task.terminationStatus == 0, out)
 }

@@ -888,82 +888,110 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     private var generation = 0
     private var pending = 0
     private var requests: [SearchRequest] = []
-    private var catalog: [OpenThread]?
-    private var localHits: [OpenThread]?
+    // Each popup owns its index. Only the serial worker touches its contents.
+    // Drop the old snapshot when the destinations change, even mid-query.
+    private final class Catalog {
+        private var index: ThreadSearchIndex?
+
+        func search(_ query: String, recent: [OpenThread]) -> ThreadMatches {
+            if let index { return index.search(query) }
+            let all = loadThreads(databasePath: config.t3Database, limit: -1, includeSettled: true)
+            let threads = all.isEmpty ? recent : all + recent.filter { $0.environment != nil }
+            let built = ThreadSearchIndex(threads)
+            index = built
+            return built.search(query)
+        }
+    }
+
+    private let worker = DispatchQueue(label: "ShotPrompt.titles", qos: .userInitiated)
+    private var catalog = Catalog()
+    private var ranking: DispatchWorkItem?
+    private var matches: ThreadMatches?
+    private var messageIDs: [String]?
     private var remoteHits: [OpenThread] = []
+    private var provisional = false
 
     func destinationsChanged(current: SendTarget) {
-        catalog = nil
+        catalog = Catalog()
         if !search.stringValue.isEmpty { onSearch?(search.stringValue) }
         refresh(current: current)
     }
 
     func cancelSearch() {
         generation += 1
+        ranking?.cancel()
+        ranking = nil
         requests.forEach { $0.cancel() }
         requests.removeAll()
         pending = 0
+        provisional = false
         spinner.stopAnimation(nil)
     }
 
-    // Coalesce rapid typing. Only this popup's latest query can update its rows.
+    // Local titles never wait for a subprocess. Only the latest query may
+    // update this popup, whichever order the three sources complete in.
     func searchT3(_ query: String, recent: [OpenThread]) {
         cancelSearch()
         let request = generation
-        localHits = nil
+        matches = nil
         remoteHits = []
         let previous = Array((results ?? []).prefix(50))
         results = nil
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
-        // Keep matching rows from the previous page while T3 searches.
-        if !previous.isEmpty {
-            results = localSearchResults(query: term, catalog: previous + recent.prefix(maxThreads), ids: [])
-        }
+        // Bound synchronous work to the last page and the recent shortcuts.
+        // A non-nil page also stops popupRows ranking the entire list again.
+        results = localSearchResults(query: term, catalog: previous + recent.prefix(maxThreads), ids: [])
         let live = (2...200).contains(term.unicodeScalars.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
-        pending = live ? 2 : 1
+        pending = live ? 3 : 1
+        provisional = true
+        messageIDs = live ? nil : []
         spinner.startAnimation(nil)
+        let work = DispatchWorkItem { [weak self, catalog] in
+            let local = catalog.search(term, recent: recent)
+            DispatchQueue.main.async {
+                guard let self, self.generation == request else { return }
+                self.matches = local
+                self.searchPartArrived(term)
+            }
+        }
+        ranking = work
+        worker.async(execute: work)
+
+        // Keep the debounce and length limits for queries sent to T3.
+        guard live else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, self.generation == request else { return }
-            for linked in live ? [false, true] : [false] {
-                let cached = self.catalog
+            for linked in [false, true] {
                 let lookup = SearchRequest()
                 self.requests.append(lookup)
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
-                    let response = live ? runDispatcher(executable: config.dispatchBin, arguments: args,
-                                                         environment: config.environment, home: config.home, search: lookup) : nil
-                    let output = response?.ok == true ? response?.output ?? "" : ""
-                    let hits: [OpenThread]
-                    let loaded: [OpenThread]?
-                    if linked {
-                        loaded = nil
-                        hits = linkedThreads(dispatchOutput: output)
-                    } else {
-                        let ids = (try? JSONDecoder().decode([String].self, from: Data(output.utf8))) ?? []
-                        let all = cached ?? loadThreads(databasePath: config.t3Database, limit: -1, includeSettled: true)
-                        loaded = all
-                        let threads = all.isEmpty ? recent : all + recent.filter { $0.environment != nil }
-                        hits = Array(localSearchResults(query: term, catalog: threads, ids: ids).prefix(50))
-                    }
+                    let response = runDispatcher(executable: config.dispatchBin, arguments: args,
+                                                 environment: config.environment, home: config.home, search: lookup)
+                    let output = response.ok ? response.output : ""
+                    let remote = linked ? linkedThreads(dispatchOutput: output) : []
+                    let ids = linked ? [] : (try? JSONDecoder().decode([String].self, from: Data(output.utf8))) ?? []
                     DispatchQueue.main.async {
                         guard let self, self.generation == request else { return }
-                        self.pending -= 1
-                        if self.pending == 0 { self.spinner.stopAnimation(nil) }
-                        if linked {
-                            self.remoteHits = hits
-                        } else {
-                            self.catalog = loaded
-                            self.localHits = hits
-                        }
-                        // A faster peer must not displace the visible local matches.
-                        guard let local = self.localHits else { return }
-                        self.results = combinedSearchResults(local: local, remote: self.remoteHits, query: term)
-                        self.refresh(current: nil)
+                        if linked { self.remoteHits = remote } else { self.messageIDs = ids }
+                        self.searchPartArrived(term)
                     }
                 }
             }
         }
+    }
+
+    private func searchPartArrived(_ term: String) {
+        pending -= 1
+        if pending == 0 { spinner.stopAnimation(nil) }
+        guard let matches else { return }
+        let local = matches.results(ids: messageIDs ?? [], limit: 50)
+        // A direct local title leads both message hits and linked results.
+        // Keep Return inert for guesses until their ranking is known.
+        provisional = pending > 0 && !matches.hasDirectMatch && (messageIDs == nil || local.isEmpty)
+        results = combinedSearchResults(local: local, remote: remoteHits, query: term)
+        refresh(current: nil)
     }
 
     override init() {
@@ -1087,7 +1115,6 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         // Return must not silently pick a provisional match during a search.
         let selection = folder ? r.lastIndex(of: .addFolder) :
             popupSelection(r, current: keep ?? (search.stringValue.isEmpty ? current : nil))
-        let provisional = pending > 0 && localHits?.isEmpty != false
         show(r, selected: provisional && !navigated ? nil : selection)
     }
 
@@ -1172,10 +1199,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Small copies of the captures on screen, decoded off the main thread.
     private var thumbs: [URL: NSImage] = [:]
     private let thumbQueue = DispatchQueue(label: "ShotPrompt.thumbs", qos: .userInteractive)
-    // The picker's projects and threads, read while the icon shows, so the
-    // panel opens without waiting on T3's database.
-    private var prefetched: (app: Target, projects: [Project], threads: [OpenThread])?
-    private var prefetchGen = 0
+    // Owned by one capture. A late read cannot update a newer icon.
+    private var prefetch: PickerPrefetch?
     private var entries: [PickerEntry] = []
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
@@ -1196,6 +1221,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var sent = false
     // The search popup Tab or a chip click opens, and when it last lost the keys.
     private var popup: TargetPopup?
+    private var sparePopup: TargetPopup?
     private var popupObserver: NSObjectProtocol?
     private var popupClosedAt: Date?
     private var menuOpen = false
@@ -1358,12 +1384,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Decodes the capture's thumbnail off the main thread, then shows it.
     // One serial queue keeps the captures in the order they came.
     private func decodeThenShow(_ url: URL) {
+        // Overlap two independent reads for a fresh prompt. An attachment
+        // or a possible direct paste into T3 needs no picker data here.
+        let preload = panel == nil && !UserDefaults.standard.bool(forKey: pasteIntoT3Key)
+            ? PickerPrefetch() : nil
         thumbQueue.async { [weak self] in
             let cg = captureThumbnail(of: url)
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let cg { self.thumbs[url] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)) }
-                self.show(url)
+                self.show(url, preload: preload)
                 // Only the captures still on screen keep theirs.
                 self.thumbs = self.thumbs.filter { $0.key == self.image || self.extraImages.contains($0.key) }
             }
@@ -1379,18 +1409,20 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         return t
     }
 
-    // Reads the picker's projects and threads in the background while the icon shows.
-    private func prefetchPicker() {
-        prefetchGen += 1
-        prefetched = nil
-        let gen = prefetchGen, app = currentTarget()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let projects = app.usesProject ? allProjects() : []
-            let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
-            DispatchQueue.main.async {
-                guard let self, gen == self.prefetchGen else { return }
-                trace("prefetch arrived")
-                self.prefetched = (app, projects, threads)
+    private final class PickerPrefetch {
+        let app: Target
+        var data: (projects: [Project], threads: [OpenThread])?
+
+        init() {
+            let app = currentTarget()
+            self.app = app
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let projects = app.usesProject ? allProjects() : []
+                let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+                DispatchQueue.main.async {
+                    trace("prefetch arrived")
+                    self?.data = (projects, threads)
+                }
             }
         }
     }
@@ -1458,7 +1490,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private var hasText: Bool { !(field?.string.isEmpty ?? true) }
 
-    private func show(_ url: URL) {
+    private func show(_ url: URL, preload: PickerPrefetch?) {
         trace("show start")
         defer { trace("show end"); if tracing { DispatchQueue.main.async { trace("show runloop free") } } }
         captures += 1
@@ -1496,7 +1528,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             dismiss()
             paste(url, into: app!)
         case .showIcon:
-            showIcon(url)
+            showIcon(url, preload: preload)
             readContext(app, image: url)
         }
     }
@@ -1612,8 +1644,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         task.arguments = ["-x", "-o", "-l", String(win.id), out.path]
-        do { try task.run() } catch { return nil }
-        task.waitUntilExit()
+        do { try runAndDrain(task) } catch { return nil }
         guard task.terminationStatus == 0, let shot = pixelSize(of: out) else { discard(out); return nil }
         if let cap = pixelSize(of: capture), !windowShotAdds(capturePixels: cap, shotPixels: shot) {
             discard(out)
@@ -1657,12 +1688,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
         task.arguments = arguments
-        let pipe = Pipe()
-        task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
-        do { try task.run() } catch { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
+        guard let data = try? runAndDrain(task, output: Pipe()) else { return "" }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -2099,7 +2126,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     // The icon at the top-left corner of a new capture.
-    private func showIcon(_ url: URL) {
+    private func showIcon(_ url: URL, preload: PickerPrefetch? = nil) {
         dismiss()
         image = url
         let size = iconSize
@@ -2275,7 +2302,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             }
         }
         armIdle(iconSeconds)
-        prefetchPicker()
+        prefetch = preload ?? PickerPrefetch()
         // After the icon is drawn, so it does not wait for this.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.icon === p, self.spare == nil else { return }
@@ -2386,7 +2413,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         trace("expand text built")
         let app = currentTarget()
         self.app = app
-        if let pre = prefetched, pre.app == app {
+        if let pre = prefetch?.data, prefetch?.app == app {
             projects = pre.projects
             localThreads = pre.threads
             // Read while the icon showed, up to 20 s ago: read again behind the open panel.
@@ -2400,8 +2427,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             projects = app.usesProject ? allProjects() : []
             localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
         }
-        prefetchGen += 1
-        prefetched = nil
+        prefetch = nil
         threads = app.addsToThreads ? mergedThreads(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
         if app.addsToThreads {
@@ -2536,7 +2562,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // panel closed or turned into a reply since.
     private func linkedThreadsArrived(for opened: PromptTextView) {
         guard field === opened, mirror == nil else { return }
-        threads = mergedThreads(local: localThreads, linked: linkedThreadCache)
+        let updated = mergedThreads(local: localThreads, linked: linkedThreadCache)
+        guard updated != threads else { return }
+        threads = updated
         // A remembered thread on another Mac can only be found now.
         retainSearchPick()
         if picked == nil { retarget() }
@@ -2560,7 +2588,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func openPopup() {
         guard let p = panel, chip != nil, let f = field, f.isEditable, let app else { return }
         idleTimer?.invalidate()
-        let pop = TargetPopup()
+        let pop = sparePopup ?? TargetPopup()
+        sparePopup = nil
         if app.addsToThreads {
             pop.onSearch = { [weak self, weak pop] query in
                 guard let self else { return }
@@ -2613,6 +2642,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         pop.cancelSearch()
         pop.window.orderOut(nil)
         popup = nil
+        // Build the next blank search field and table between uses. Never
+        // retain the old popup, its query or its rows as the spare.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.popup == nil, self.sparePopup == nil else { return }
+            self.sparePopup = TargetPopup()
+        }
         if again { refocus() }
         if !hasText { armIdle() }
     }
@@ -3891,7 +3926,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         panel?.orderOut(nil)
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; modelBar = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
-        prefetchGen += 1; prefetched = nil
+        prefetch = nil
         searchPick = nil; threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1
