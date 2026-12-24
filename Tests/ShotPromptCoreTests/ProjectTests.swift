@@ -197,6 +197,7 @@ final class ThreadTests: XCTestCase {
         XCTAssertEqual(catalog.map(\.id), ["settled", "new", "fork", "old"])
         XCTAssertEqual(catalog.map(\.state), [.settled, .active, .active, .snoozed])
         XCTAssertEqual(threads.map(\.id), ["new", "fork", "old"])
+        XCTAssertEqual(openThreads(catalog), threads, "one read gives both lists")
         XCTAssertEqual(threads.first, OpenThread(id: "new", title: "New one", project: "app"))
         XCTAssertEqual(loadThreads(databasePath: path, limit: 1).map(\.id), ["new"])
     }

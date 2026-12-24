@@ -42,64 +42,121 @@ func normalized(_ text: String) -> String {
     text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
 }
 
-// Edits (insert, delete, change, swap two neighbours) between two short strings.
-func editDistance(_ a: [Character], _ b: [Character]) -> Int {
-    if a.isEmpty || b.isEmpty { return max(a.count, b.count) }
-    var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
-    for i in 0...a.count { d[i][0] = i }
-    for j in 0...b.count { d[0][j] = j }
-    for i in 1...a.count {
-        for j in 1...b.count {
-            let cost = a[i - 1] == b[j - 1] ? 0 : 1
-            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
-            if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
-                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
-            }
+// The names of a thread or project, ready to search. Folding them and splitting
+// them into words costs far more than comparing them, so it is done once, when
+// the list is read, and not again at each key.
+struct SearchText: Equatable, ExpressibleByArrayLiteral {
+    private enum Letters {
+        // Nearly every name: ASCII bytes compare many times faster than Characters.
+        case ascii([UInt8], words: [[UInt8]])
+        case any(String, words: [[Character]])
+    }
+    private let fields: [String]
+    private let letters: Letters
+
+    init(arrayLiteral fields: String...) { self.init(fields) }
+
+    init(_ fields: [String]) {
+        self.fields = fields
+        var text = fields.joined(separator: "\n")
+        if !text.utf8.allSatisfy({ $0 < 0x80 }) { text = normalized(text) }
+        if text.utf8.allSatisfy({ $0 < 0x80 }) {
+            let bytes = text.utf8.map { (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains($0) ? $0 + 32 : $0 }
+            letters = .ascii(bytes, words: bytes.split {
+                !(UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) && !(UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0)
+            }.map(Array.init))
+        } else {
+            letters = .any(text, words: text.split { !$0.isLetter && !$0.isNumber }.map(Array.init))
         }
     }
-    return d[a.count][b.count]
+
+    static func == (a: SearchText, b: SearchText) -> Bool { a.fields == b.fields }
+
+    func score(_ term: SearchTerm) -> Int? {
+        switch letters {
+        case .ascii(let text, let words):
+            return termScore(term.bytes, words: words, inText: memmem(text, text.count, term.bytes, term.bytes.count) != nil)
+        case .any(let text, let words):
+            return termScore(term.letters, words: words, inText: text.contains(term.text))
+        }
+    }
+}
+
+// One typed word, ready to compare.
+struct SearchTerm {
+    let text: String
+    let letters: [Character]
+    // For ASCII names, which hold no 0xFF: it stands for every other letter.
+    let bytes: [UInt8]
+
+    init(_ text: String) {
+        self.text = text
+        letters = Array(text)
+        bytes = letters.map { $0.asciiValue ?? 0xFF }
+    }
+
+    static func all(in query: String) -> [SearchTerm] {
+        normalized(query).split(whereSeparator: \.isWhitespace).map { SearchTerm(String($0)) }
+    }
+}
+
+// Whether `term` starts `word` but for one typo: a letter too many, missing or
+// wrong, or two neighbours swapped. It can only be where the two first differ.
+func startsWithTypo<Letter: Equatable>(_ term: [Letter], _ word: [Letter]) -> Bool {
+    var i = 0
+    while i < term.count, i < word.count, term[i] == word[i] { i += 1 }
+    // The rest of the term from `t`, against as much of the word from `w`.
+    func rest(_ t: Int, _ w: Int) -> Bool {
+        let n = term.count - t
+        return n <= word.count - w && (0..<max(n, 0)).allSatisfy { term[t + $0] == word[w + $0] }
+    }
+    return rest(i + 1, i) || rest(i, i + 1) || rest(i + 1, i + 1)
+        || i + 1 < term.count && i + 1 < word.count && term[i] == word[i + 1] && term[i + 1] == word[i] && rest(i + 2, i + 2)
 }
 
 // Whether `term` is `word`'s first letter followed by more of its letters in order: "rvw" in "review".
-func isWordSubsequence(_ term: [Character], of word: [Character]) -> Bool {
-    guard let first = term.first, word.first == first else { return false }
-    var rest = term.dropFirst()
-    for c in word.dropFirst() where c == rest.first { rest = rest.dropFirst() }
-    return rest.isEmpty
+func isWordSubsequence<Letter: Equatable>(_ term: [Letter], of word: [Letter]) -> Bool {
+    guard term.first == word.first else { return false }
+    var i = 1
+    for c in word.dropFirst() where i < term.count && c == term[i] { i += 1 }
+    return i >= term.count
 }
 
 // How well one typed word matches, best first: the start of a word (100),
 // anywhere (70), one typo in a word's start (40, for 4+ letters), a word's
 // letters in order or the first letters of words in a row (30). nil: no match.
-func termScore(_ term: String, text: String, words: [[Character]]) -> Int? {
-    let t = Array(term)
-    if words.contains(where: { $0.starts(with: t) }) { return 100 }
-    if text.contains(term) { return 70 }
-    if t.count >= 4, words.contains(where: { w in
-        (t.count - 1...t.count + 1).contains { n in n <= w.count && editDistance(t, Array(w.prefix(n))) <= 1 }
-    }) { return 40 }
-    if t.count >= 2 {
-        if words.contains(where: { isWordSubsequence(t, of: $0) }) { return 30 }
-        let initials = words.compactMap(\.first)
-        if initials.count >= t.count, (0...initials.count - t.count).contains(where: {
-            Array(initials[$0..<$0 + t.count]) == t
+func termScore<Letter: Equatable>(_ term: [Letter], words: [[Letter]], inText: @autoclosure () -> Bool) -> Int? {
+    if words.contains(where: { $0.starts(with: term) }) { return 100 }
+    if inText() { return directScore }
+    if term.count >= 4, words.contains(where: { startsWithTypo(term, $0) }) { return 40 }
+    if term.count >= 2 {
+        if words.contains(where: { isWordSubsequence(term, of: $0) }) { return 30 }
+        if words.count >= term.count, (0...words.count - term.count).contains(where: { start in
+            term.indices.allSatisfy { words[start + $0][0] == term[$0] }
         }) { return 30 }
     }
     return nil
 }
 
-// How well the query matches the fields, higher is better, or nil when a typed
-// word matches nothing. Words match in any order and in any field, ignoring
-// case and accents. An empty query matches everything with 0.
-public func fuzzyScore(_ query: String, fields: [String]) -> Int? {
-    let text = normalized(fields.joined(separator: "\n"))
-    let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(Array.init)
-    var total = 0
-    for term in normalized(query).split(whereSeparator: \.isWhitespace) {
-        guard let s = termScore(String(term), text: text, words: words) else { return nil }
-        total += s
+// The least score of a word that is in the name as typed.
+let directScore = 70
+
+// How well the query matches, higher is better, or nil when a typed word
+// matches nothing. Words match in any order and in any field, ignoring case
+// and accents. An empty query matches everything with 0. `direct`: every word
+// is in the names as typed.
+func fuzzyScore(_ terms: [SearchTerm], _ text: SearchText) -> (total: Int, direct: Bool)? {
+    var total = 0, direct = true
+    for term in terms {
+        guard let score = text.score(term) else { return nil }
+        total += score
+        direct = direct && score >= directScore
     }
-    return total
+    return (total, direct)
+}
+
+public func fuzzyScore(_ query: String, fields: [String]) -> Int? {
+    fuzzyScore(SearchTerm.all(in: query), SearchText(fields))?.total
 }
 
 public func matchesQuery(_ query: String, fields: [String]) -> Bool {
@@ -107,29 +164,44 @@ public func matchesQuery(_ query: String, fields: [String]) -> Bool {
 }
 
 // The items that match the query, best match first; equal scores keep their order.
-public func rankedMatches<T>(_ items: [T], query: String, fields: (T) -> [String]) -> [T] {
-    items.enumerated()
-        .compactMap { i, item in fuzzyScore(query, fields: fields(item)).map { (i, $0, item) } }
-        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
-        .map(\.2)
+func rankedMatches<T>(_ items: [T], query: String, text: (T) -> SearchText) -> [T] {
+    ranking(items, query: query, text: text).map { items[$0.index] }
 }
 
+private func ranking<T>(_ items: [T], query: String,
+                        text: (T) -> SearchText) -> [(index: Int, score: (total: Int, direct: Bool))] {
+    let terms = SearchTerm.all(in: query)
+    return items.indices
+        .compactMap { i in fuzzyScore(terms, text(items[i])).map { (i, $0) } }
+        .sorted { $0.1.total != $1.1.total ? $0.1.total > $1.1.total : $0.0 < $1.0 }
+}
+
+// Whether every typed word is in the thread's title or project as typed.
 private func directMatch(_ query: String) -> (OpenThread) -> Bool {
-    let terms = normalized(query).split(whereSeparator: \.isWhitespace)
-    return { thread in
-        let text = normalized(thread.title + "\n" + thread.project)
-        return terms.allSatisfy { text.contains($0) }
-    }
+    let terms = SearchTerm.all(in: query)
+    return { fuzzyScore(terms, $0.search)?.direct ?? false }
 }
 
 // Keep T3 message hits even if no word appears in the title. Prefer direct
 // title matches to message hits, and both to typo-only matches.
 public func localSearchResults(query: String, catalog: [OpenThread], ids: [String]) -> [OpenThread] {
-    let lookup = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let titles = rankedMatches(catalog, query: query) { [$0.title, $0.project] }
-    let direct = titles.filter(directMatch(query))
+    let titles = ranking(catalog, query: query, text: \.search)
+    var messages: [OpenThread] = []
+    if !ids.isEmpty {
+        let lookup = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        messages = ids.compactMap { lookup[$0] }
+    }
     var seen = Set<String>()
-    return (direct + ids.compactMap { lookup[$0] } + titles).filter { seen.insert($0.id).inserted }
+    return (titles.filter(\.score.direct).map { catalog[$0.index] } + messages + titles.map { catalog[$0.index] })
+        .filter { seen.insert($0.id).inserted }
+}
+
+// Whether the first local match is still the first once T3's message hits and
+// the other Macs' threads join, so Return may pick it before they come. Both
+// go below a name that holds every typed word (localSearchResults and
+// combinedSearchResults); any other match they may push down.
+public func firstMatchStays(_ local: [OpenThread], query: String) -> Bool {
+    local.first.map(directMatch(query)) ?? false
 }
 
 // Interleave the two sources so a full page of local results can't hide a linked Mac.
@@ -216,7 +288,7 @@ public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoo
                       current: SendTarget, query: String, now: Date, app: Target = .command,
                       results: [OpenThread]? = nil) -> [PopupRow] {
     let blank = query.allSatisfy(\.isWhitespace)
-    var shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
+    var shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query, text: \.search))
     if blank, case .thread(let id) = current,
        let index = shownThreads.firstIndex(where: { $0.id == id }), index >= maxThreads {
         shownThreads.insert(shownThreads.remove(at: index), at: 0)
@@ -235,7 +307,7 @@ public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoo
     if blank {
         ordered = Array(ordered.prefix(maxPopupProjects))
     } else {
-        ordered = rankedMatches(ordered, query: query) { [$0.name, ($0.root as NSString).lastPathComponent] }
+        ordered = rankedMatches(ordered, query: query, text: \.search)
     }
     let projectRows = ordered.map {
         PopupRow.item(PopupItem(target: .newThread(root: $0.root), title: $0.name, detail: "", toolTip: $0.toolTip))
@@ -405,7 +477,11 @@ public struct ChipName: Equatable {
 // first differing character in view.
 public func distinctCut(_ title: String, to chars: Int, siblings: [String] = []) -> String {
     let plain = cutTitle(title, to: chars)
-    let clashing = siblings.filter { $0 != title && cutTitle($0, to: chars) == plain }
+    return distinctCut(title, to: chars, plain: plain,
+                       clashing: siblings.filter { $0 != title && cutTitle($0, to: chars) == plain })
+}
+
+private func distinctCut(_ title: String, to chars: Int, plain: String, clashing: [String]) -> String {
     guard !clashing.isEmpty, title.count > chars else { return plain }
     // Names made of parts ("service-production-us-east-1-cluster-b") that
     // differ in more than one place keep every differing part.
@@ -466,11 +542,50 @@ func differingParts(_ name: String, clashing: [String]) -> String? {
 // Project sizes the chip tries, longest first; nil is the whole name.
 public let threadChipProjectSteps: [Int?] = [nil, 24, 16, 12]
 
-func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipName]) -> String {
-    let siblings = all.filter { $0.project == n.project && $0 != n }.map(\.title)
-    let projects = Array(Set(all.map(\.project)))
-    let project = projectChars.map { distinctCut(n.project, to: $0, siblings: projects) } ?? n.project
-    return "→ \(distinctCut(n.title, to: chars, siblings: siblings)) \u{00B7} \(project)"
+// Short labels that each name only one thread. The names are grouped once, so
+// a label is not compared with every other name at every size it is tried in.
+private final class ChipLabels {
+    private struct Cut: Hashable {
+        // The titles of this project; nil: the projects' own names.
+        let project: String?
+        let chars: Int
+    }
+    private let titles: [String: [String]]
+    // The names that read the same cut to a size, by that cut.
+    private var alike: [Cut: [String: [String]]] = [:]
+
+    init(_ names: [ChipName]) {
+        titles = Dictionary(grouping: names, by: \.project).mapValues { $0.map(\.title) }
+    }
+
+    // Only for names given to init, so each is in its own group.
+    private func cut(_ name: String, to chars: Int, project: String?) -> String {
+        let key = Cut(project: project, chars: chars)
+        if alike[key] == nil {
+            let names = project.map { titles[$0]! } ?? Array(titles.keys)
+            alike[key] = Dictionary(grouping: names) { cutTitle($0, to: chars) }
+        }
+        let plain = cutTitle(name, to: chars)
+        return distinctCut(name, to: chars, plain: plain, clashing: alike[key]![plain]!.filter { $0 != name })
+    }
+
+    private func ending(_ project: String, _ chars: Int?) -> String {
+        " \u{00B7} " + (chars.map { cut(project, to: $0, project: nil) } ?? project)
+    }
+
+    func label(_ n: ChipName, chars: Int, projectChars: Int?) -> String {
+        "→ " + cut(n.title, to: chars, project: n.project) + ending(n.project, projectChars)
+    }
+
+    // Whether another thread's label reads the same at these sizes.
+    func isTaken(_ label: String, by me: ChipName, chars: Int, projectChars: Int?) -> Bool {
+        titles.contains { project, titles in
+            label.hasSuffix(ending(project, projectChars)) && titles.contains {
+                let other = ChipName(title: $0, project: project)
+                return other != me && self.label(other, chars: chars, projectChars: projectChars) == label
+            }
+        }
+    }
 }
 
 // The thread chip's label with the title cut to `chars` and the project to
@@ -480,12 +595,9 @@ func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipNam
 public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars,
                             projectChars: Int? = nil, others: [ChipName] = []) -> String {
     let me = ChipName(title: title, project: project)
-    let all = others + [me]
-    let label = shortChipLabel(me, chars: chars, projectChars: projectChars, all: all)
-    let clash = others.contains {
-        $0 != me && shortChipLabel($0, chars: chars, projectChars: projectChars, all: all) == label
-    }
-    return clash ? "→ \(title) \u{00B7} \(project)" : label
+    let labels = ChipLabels(others + [me])
+    let label = labels.label(me, chars: chars, projectChars: projectChars)
+    return labels.isTaken(label, by: me, chars: chars, projectChars: projectChars) ? "→ \(title) \u{00B7} \(project)" : label
 }
 
 // The smallest label the chip shows; the footer makes room for it.
@@ -508,10 +620,18 @@ public func fitThreadChipLabel(title: String, project: String, others: [ChipName
 public func distinctThreadChipLabel(title: String, project: String, others: [ChipName] = [],
                                     maxTitleChars: Int = threadChipTitleChars,
                                     fits: (String) -> Bool) -> String? {
+    let me = ChipName(title: title, project: project)
+    let labels = ChipLabels(others + [me])
+    let whole = "→ \(title) \u{00B7} \(project)"
+    let wholeFits = fits(whole)
     for pc in threadChipProjectSteps {
         for chars in stride(from: max(maxTitleChars, threadChipMinTitleChars), through: threadChipMinTitleChars, by: -1) {
-            let label = threadChipLabel(title: title, project: project, chars: chars, projectChars: pc, others: others)
-            if fits(label) { return label }
+            let label = labels.label(me, chars: chars, projectChars: pc)
+            let labelFits = label == whole ? wholeFits : fits(label)
+            guard labelFits || wholeFits else { continue }
+            if labels.isTaken(label, by: me, chars: chars, projectChars: pc) {
+                if wholeFits { return whole }
+            } else if labelFits { return label }
         }
     }
     return nil

@@ -67,6 +67,14 @@ public final class SearchRequest: @unchecked Sendable {
     }
 }
 
+// A wait for the end of a process that has not started yet. Process's own
+// waitUntilExit() polls, and now and then notices the end 70 ms late.
+public func exitWait(for task: Process) -> () -> Void {
+    let ended = DispatchSemaphore(value: 0)
+    task.terminationHandler = { _ in ended.signal() }
+    return { ended.wait() }
+}
+
 // Runs the dispatch command with these arguments and waits. Returns whether
 // it exited 0, and its trimmed stdout and stderr.
 public func runDispatcher(executable: String, arguments: [String], environment: [String: String],
@@ -80,11 +88,12 @@ public func runDispatcher(executable: String, arguments: [String], environment: 
     let pipe = Pipe()
     task.standardOutput = pipe
     if search != nil && arguments.first != "--list-models" { task.standardError = FileHandle.nullDevice } else { task.standardError = pipe }
+    let waitForExit = exitWait(for: task)
     do {
         if let search { try search.start(task) } else { try task.run() }
     } catch { return (false, error.localizedDescription) }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    task.waitUntilExit()
+    waitForExit()
     let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     return (task.terminationStatus == 0, out)
 }

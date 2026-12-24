@@ -50,6 +50,14 @@ public struct PickerEntry: Equatable {
     public let root: String
     // The folder, with ~ for the home folder.
     public let toolTip: String
+    let search: SearchText
+
+    init(name: String, root: String, toolTip: String) {
+        self.name = name
+        self.root = root
+        self.toolTip = toolTip
+        search = [name, (root as NSString).lastPathComponent]
+    }
 }
 
 // The picker's list: the default folder first (added if T3 has no project
@@ -84,6 +92,7 @@ public struct OpenThread: Equatable {
     public let updatedAt: Date?
     // The other Mac it is on (a T3 environment linked to this one); nil for this Mac.
     public let environment: LinkedEnvironment?
+    let search: SearchText
 
     public init(id: String, title: String, project: String, updatedAt: Date? = nil,
                 environment: LinkedEnvironment? = nil, state: ThreadState = .active) {
@@ -93,6 +102,7 @@ public struct OpenThread: Equatable {
         self.project = project
         self.updatedAt = updatedAt
         self.environment = environment
+        search = [title, project]
     }
 }
 
@@ -206,6 +216,11 @@ public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, inc
                                state: settled ? .settled : snoozed ? .snoozed : .active))
     }
     return rows
+}
+
+// The threads the picker lists before you search: of all that a search finds, the open ones.
+public func openThreads(_ all: [OpenThread]) -> [OpenThread] {
+    Array(all.lazy.filter { $0.state != .settled }.prefix(maxLoadedThreads))
 }
 
 // Where Enter sends the prompt.
