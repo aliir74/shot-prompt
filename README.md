@@ -174,6 +174,8 @@ swift test               # run the tests
 scripts/coverage.sh      # run them with coverage; fails below 100% of lines
 ```
 
+`bench/` times the Mac app's waits on two commits, with made-up data and a fake dispatcher. See [bench/README.md](bench/README.md).
+
 The Swift package builds the Mac app from three targets.
 
 - `Shared/ShotPromptKit` holds shared request and response types, link handling and model selection. Both iOS targets compile these sources.

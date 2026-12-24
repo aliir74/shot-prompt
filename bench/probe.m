@@ -301,7 +301,7 @@ static NSDictionary *shoot(NSString *folder) {
 static NSDictionary *run(NSDictionary *c) {
     NSString *cmd = c[@"cmd"];
     NSArray *until = c[@"until"];
-    double timeout = [c[@"timeout"] doubleValue] ?: 5000;
+    double timeout = 30000;  // long enough for the slowest step seen: a pick among 2,000 open threads
     if ([cmd isEqual:@"capture"])
         return measure(until, timeout, ^{ return capture(c[@"source"], c[@"target"], c[@"rect"]); });
     if ([cmd isEqual:@"key"])

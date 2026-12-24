@@ -38,7 +38,11 @@ STEPS = {
     "new_feedback": "Return, new thread → “Launching…” drawn",
     "new_dispatch": "Return, new thread → dispatch command running",
     "new_done": "The command ends → panel closed",
+    "send": "One send to a settled thread: all its waits together",
 }
+
+# What "send" adds up: every wait in one send to a thread you find by typing.
+SEND = ("composer_picture", "picker_open", "query_first", "query_settled_pick", "pick", "thread_feedback")
 
 # The app's own work behind them, timed by core.swift without the windows.
 CORE = {
@@ -164,6 +168,10 @@ COSTS = {
 
 
 def report(facts, samples):
+    for s in samples:
+        s["ms"]["send"] = sum(s["ms"][step] for step in SEND)
+        s["stall"]["send"] = max(s["stall"][step] for step in SEND)
+
     def times(kind, measure):
         def pick(build, step):
             # In a fresh launch these come from the second capture, so they are no first use.
