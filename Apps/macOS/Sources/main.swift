@@ -2256,8 +2256,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 return nil
             case .expandAndType:
                 trace("key on icon")
-                self.expand()
-                self.field?.keyDown(with: event)
+                self.expand(typing: event)
                 trace("panel shown with key")
                 if tracing { DispatchQueue.main.async { trace("panel runloop free") } }
                 return nil
@@ -2490,8 +2489,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                         modelBar: models, sendButton: button, status: s, chip: c)
     }
 
-    // Opens the prompt panel where the icon was.
-    private func expand() {
+    // Opens the prompt panel where the icon was, with the key that asked for it.
+    private func expand(typing key: NSEvent? = nil) {
         guard let i = icon else { return }
         let anchor = iconAnchor
         icon = nil
@@ -2552,6 +2551,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             self?.dismissIfEmpty()
         }
         armIdle()
+        if let key { c.field.keyDown(with: key) }
+        // Now, or a frame could show the panel as it was made ahead: AppKit fills it in a refresh later.
+        p.displayIfNeeded()
     }
 
     // While a menu is open, the empty-panel timers and observers must not close the panel.
@@ -2721,6 +2723,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         retarget()
         closePopup(refocus: true)
+        // Now, not a refresh later.
+        panel?.displayIfNeeded()
     }
 
     // "Add project folder…" in the popup: the same folder dialog as the menu
