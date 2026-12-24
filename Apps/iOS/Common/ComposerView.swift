@@ -99,7 +99,7 @@ struct ComposerView: View {
                 } label: {
                     HStack(spacing: 7) {
                         if composer.loading { ProgressView().controlSize(.small) }
-                        else { Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7) }
+                        else { Circle().fill(composer.rows.isEmpty || composer.refreshFailed ? Color.gray : lime).frame(width: 7, height: 7) }
                         Text(current.name).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                     }.frame(minHeight: 44).contentShape(Rectangle())
