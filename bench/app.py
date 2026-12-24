@@ -83,7 +83,7 @@ class App:
         self.captures, self.log = self.dir / "captures", self.dir / "dispatch.log"
         self.captures.mkdir()
         self.log.touch()
-        self.data, self.t3_ms, self.count, self.sends = data, t3_ms, 0, 0
+        self.name, self.data, self.t3_ms, self.count, self.sends = Path(binary).name, data, t3_ms, 0, 0
         env = {k: v for k, v in os.environ.items() if not k.startswith(("SHOT_PROMPT", "DYLD", "XPC_"))}
         env |= {"DYLD_INSERT_LIBRARIES": str(work / "probe.dylib"), "SHOT_PROMPT_CAPTURE_DIR": str(self.captures),
                 "SHOT_PROMPT_T3_DB": data["db"], "SHOT_PROMPT_DISPATCH": str(work / "t3-dispatch"),
@@ -147,4 +147,7 @@ class App:
             self.process.wait(5)
         except subprocess.TimeoutExpired:
             self.process.kill()
+        # The settings this build stored; macOS would keep an emptied file.
+        subprocess.run(["defaults", "delete", self.name], capture_output=True)
+        (Path.home() / "Library/Preferences" / f"{self.name}.plist").unlink(missing_ok=True)
         shutil.rmtree(self.dir, ignore_errors=True)
