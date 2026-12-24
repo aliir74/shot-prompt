@@ -244,7 +244,11 @@ def main():
             for b in apps:
                 usage.append({"build": b, "kind": "warm", "used": apps[b].ask(cmd="usage")})
                 apps[b].close()
-        core = {b: json.loads(sh(refs[b][2], data["db"], picture)) for b in refs}
+        core = {b: {} for b in refs}
+        for i in range(2):  # in turns too, so a busy moment does not hit one build alone
+            for b in order(i):
+                for step, ms in json.loads(sh(refs[b][2], data["db"], picture)).items():
+                    core[b][step] = core[b].get(step, []) + ms
         load.append(os.getloadavg()[0])
         t3.close()
     options = {k: str(v) for k, v in vars(a).items() if k not in ("work", "lock", "out", "show", "before", "after")}

@@ -7,11 +7,11 @@ import ShotPromptCore
 let db = CommandLine.arguments[1], picture = URL(fileURLWithPath: CommandLine.arguments[2])
 var samples: [String: [Double]] = [:]
 
-// Up to 10 samples, or as many as 3 seconds allow.
+// Up to 5 samples, or as many as 3 seconds allow.
 func time(_ step: String, _ work: () -> Void) {
     let began = DispatchTime.now().uptimeNanoseconds
     var ms: [Double] = []
-    while ms.isEmpty || ms.count < 10 && DispatchTime.now().uptimeNanoseconds - began < 3_000_000_000 {
+    while ms.isEmpty || ms.count < 5 && DispatchTime.now().uptimeNanoseconds - began < 3_000_000_000 {
         let start = DispatchTime.now().uptimeNanoseconds
         work()
         ms.append(Double((DispatchTime.now().uptimeNanoseconds - start) / 1000) / 1000)
