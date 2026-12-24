@@ -5,9 +5,11 @@
 // stdin and reads one JSON result a line from stdout.
 //
 // Every time comes from the main run loop's "about to sleep" point, after Core
-// Animation has committed the frame, and only counts once no visible view is
-// left to lay out or draw: the app has drawn the state and is free for the
-// next key. The display then shows it at its next refresh.
+// Animation has committed the frame, and only counts once no visible view in
+// that window is left to lay out or draw: the app has drawn the state and is
+// free for the next key. The display then shows it at its next refresh.
+// One view is not enough: AppKit draws typed text at once, and the rest of the
+// window up to a refresh later.
 #import <AppKit/AppKit.h>
 #import <mach/mach.h>
 #import <sys/resource.h>
@@ -29,21 +31,22 @@ static BOOL screenLocked(void) {
 }
 static BOOL locked;
 static BOOL hasKeys(NSWindow *w) { return w && (w.isKeyWindow || locked); }
-// No visible view in `v` is left to lay out or draw. AppKit raises the window's
-// own viewsNeedDisplay again while it draws, so each view is asked.
-static BOOL drawn(NSView *v) {
-    if (!v || v.isHidden) return v != nil;
+// AppKit raises the window's own viewsNeedDisplay again while it draws, so each view is asked.
+static BOOL settled(NSView *v) {
+    if (v.isHidden) return YES;
     if (v.needsDisplay || v.needsLayout) return NO;
-    for (NSView *s in v.subviews) if (!drawn(s)) return NO;
+    for (NSView *s in v.subviews) if (!settled(s)) return NO;
     return YES;
 }
+// No visible view in the window is left to lay out or draw.
+static BOOL drawn(NSWindow *w) { return w && settled(w.contentView); }
 
 // The screenshot shows in `v`: the app gives it, as an NSImage, to a layer or an
 // image view. Symbols are images too, but small.
 static BOOL showsPicture(NSView *v) {
     if (v.isHidden) return NO;
     NSImage *image = [v isKindOfClass:NSImageView.class] ? ((NSImageView *)v).image : v.layer.contents;
-    if ([image isKindOfClass:NSImage.class] && image.size.width > 60) return drawn(v);
+    if ([image isKindOfClass:NSImage.class] && image.size.width > 60) return YES;
     for (NSView *s in v.subviews) if (showsPicture(s)) return YES;
     return NO;
 }
@@ -99,29 +102,29 @@ static BOOL popupTakesKeys(void) {
 }
 
 static Condition condition(NSString *name, NSString *arg) {
-    if ([name isEqual:@"icon"]) return ^BOOL { return hasKeys(iconWindow()) && drawn(iconWindow().contentView); };
-    if ([name isEqual:@"iconPicture"]) return ^BOOL { return showsPicture(iconWindow().contentView); };
-    if ([name isEqual:@"panelPicture"]) return ^BOOL { return showsPicture(panelWindow().contentView); };
-    if ([name isEqual:@"composer"]) return ^BOOL { return [composer().string isEqual:arg] && drawn(composer()); };
+    if ([name isEqual:@"icon"]) return ^BOOL { return hasKeys(iconWindow()) && drawn(iconWindow()); };
+    if ([name isEqual:@"iconPicture"]) return ^BOOL { return showsPicture(iconWindow().contentView) && drawn(iconWindow()); };
+    if ([name isEqual:@"panelPicture"]) return ^BOOL { return showsPicture(panelWindow().contentView) && drawn(panelWindow()); };
+    if ([name isEqual:@"composer"]) return ^BOOL { return [composer().string isEqual:arg] && drawn(panelWindow()); };
     // The picker can be used: it has the keys and its rows are drawn.
     if ([name isEqual:@"popup"]) return ^BOOL {
-        return popupTakesKeys() && rowTitle(popupTable(), 1, NO) != nil && drawn(popupTable());
+        return popupTakesKeys() && rowTitle(popupTable(), 1, NO) != nil && drawn(popupWindow());
     };
     // The wanted destination is drawn and selected, so Return picks it.
     if ([name isEqual:@"selected"]) return ^BOOL {
         NSTableView *t = popupTable();
-        return [rowTitle(t, t.selectedRow, NO) isEqual:arg] && drawn(t);
+        return [rowTitle(t, t.selectedRow, NO) isEqual:arg] && drawn(popupWindow());
     };
     // The wanted destination is drawn, on whichever row.
     if ([name isEqual:@"row"]) return ^BOOL {
         NSTableView *t = popupTable();
-        for (NSInteger i = 0; i < t.numberOfRows; i++) if ([rowTitle(t, i, NO) isEqual:arg]) return drawn(t);
+        for (NSInteger i = 0; i < t.numberOfRows; i++) if ([rowTitle(t, i, NO) isEqual:arg]) return drawn(popupWindow());
         return NO;
     };
     // A label or a button's title in the panel holds this text.
     if ([name isEqual:@"label"]) return ^BOOL {
-        for (NSTextField *l in views(panelWindow(), NSTextField.class)) if ([l.stringValue containsString:arg]) return drawn(l);
-        for (NSButton *b in views(panelWindow(), NSButton.class)) if ([b.title containsString:arg]) return drawn(b);
+        for (NSTextField *l in views(panelWindow(), NSTextField.class)) if ([l.stringValue containsString:arg]) return drawn(panelWindow());
+        for (NSButton *b in views(panelWindow(), NSButton.class)) if ([b.title containsString:arg]) return drawn(panelWindow());
         return NO;
     };
     if ([name isEqual:@"closed"]) return ^BOOL {
