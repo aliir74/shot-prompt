@@ -34,7 +34,7 @@ Pick where Enter sends in the menu bar menu (the viewfinder icon), under **Send 
 - Each capture also sends where it came from (app, window title, page address or file), shown as chips you can remove before sending. See [Context and privacy](#context-and-privacy).
 - Press Enter or click the arrow to send. The arrow becomes a copy button for Clipboard. The button stays disabled until you type a prompt. The bottom row shows the target and keyboard shortcuts. Click the folder to choose a project, or the speech bubble to change the selected T3 thread. Chat apps and Clipboard have no project selector.
 - Press Tab or click the destination to search. **Continue a thread** lists up to four threads, including your current selection. Each row shows the project, last activity when available, and the Mac for linked results. **New thread in** lists up to five recent or detected projects. Other targets with a project show only folders.
-- Type to search titles and projects, including snoozed and settled T3 threads. With a compatible `t3-dispatch`, queries of 2 to 200 characters also search T3 messages and go to linked T3 environments. The picker shows up to 50 threads. Use the arrow keys and Enter to choose, or Esc to return to the prompt. **Add project folder…** opens a folder chooser.
+- Type to search titles and projects, including snoozed and settled T3 threads. With a compatible `t3-dispatch`, queries of 2 to 200 characters also search T3 messages and go to linked T3 environments. The picker shows up to 50 threads. A direct local match is ready to choose while T3 searches messages. For a typo-only match, Enter waits for the message ranking unless you move the selection yourself. Use the arrow keys and Enter to choose, or Esc to return to the prompt. **Add project folder…** opens a folder chooser.
 - For a **new T3 thread**, the model and reasoning effort start with the project’s T3 defaults, then the global defaults. Choose a provider and model from the model menu, then choose an effort if supported. **Reset** restores both defaults. Use **Refresh models** in the model menu to reload available choices. Choices apply to this capture and project only. Existing threads keep their own settings.
 - The panel starts on the last target you sent to (a thread or a project) for 15 minutes; after that, when that thread is no longer open, or when the current Send to target cannot add to threads, it starts on the project the captured window belongs to, else on `$SHOT_PROMPT_CWD`, else the last folder you sent to. The time is in the settings menu (Off, 5, 15, 30 or 60 minutes). Off also skips the last folder you sent to: the panel starts on the detected project, else `$SHOT_PROMPT_CWD`, else your home folder.
 - A send into an existing thread goes in as the thread's next message, on the thread's own model. Unlike [Paste into T3](#paste-into-t3), this works from any app and does not need T3 in front or the thread on screen.
@@ -173,6 +173,8 @@ Uninstall: `launchctl bootout gui/$(id -u)/io.github.aliir74.shot-prompt`, then 
 swift test               # run the tests
 scripts/coverage.sh      # run them with coverage; fails below 100% of lines
 ```
+
+The [Mac benchmark](scripts/mac-bench/README.md) times capture, typing, search and dispatch in offscreen AppKit panels with synthetic data.
 
 The Swift package builds the Mac app from three targets.
 
