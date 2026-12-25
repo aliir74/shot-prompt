@@ -876,10 +876,23 @@ final class PopupCell: NSTableCellView {
 // All access to SQLite and the index stays on this capture's serial worker.
 private final class TitleLookup {
     let worker = DispatchQueue(label: "ShotPrompt.titles", qos: .userInitiated)
-    let catalog = ThreadCatalog(databasePath: config.t3Database)
+    private(set) var catalog = ThreadCatalog(databasePath: config.t3Database)
 
     init() {
-        worker.async { [weak self] in _ = self?.catalog.index() }
+        worker.async { [weak self] in _ = self?.index() }
+    }
+
+    func index() -> ThreadSearchIndex? {
+        let index = catalog.index()
+        if index == nil { reset() }
+        return index
+    }
+
+    // On macOS a failed lock can leave later readers reporting
+    // SQLITE_IOERR_LOCK until the last connection to this file closes.
+    // Drop the connection and its data version together, on their owner queue.
+    func reset() {
+        catalog = ThreadCatalog(databasePath: config.t3Database)
     }
 }
 
@@ -950,7 +963,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         results = localSearchResults(query: term, catalog: preview.filter { !live || $0.environment == nil }, ids: [])
         spinner.startAnimation(nil)
         let work = DispatchWorkItem { [weak self] in
-            let local = lookup.catalog.index()?.search(term)
+            let local = lookup.index()?.search(term)
             let linked = live ? [] : localSearchResults(query: term, catalog: recent.filter { $0.environment != nil }, ids: [])
             DispatchQueue.main.async {
                 guard let self, self.generation == request else { return }
@@ -2794,6 +2807,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if thread?.environment != nil { return .current }
         let result = thread.map { validateThread($0, databasePath: config.t3Database) } ?? .changed
         if result == .current { return result }
+        if result == .unavailable, let titles { titles.worker.async { titles.reset() } }
         showFailureAction(nil)
         status?.toolTip = nil
         setStatus(result == .changed ? "Thread changed · Choose again" : "Can’t verify thread · Retry", tone: .error)

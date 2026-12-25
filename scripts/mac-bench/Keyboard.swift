@@ -87,11 +87,19 @@ extension Controller {
         command("moveDown:")
         let next = popupTarget(locked.rows, at: locked.selected)
         precondition(next == .thread(id: "demo-1"))
+        // The catalog keeps a reader open. After a lock failure even a
+        // fresh validation can hit SQLITE_IOERR_LOCK until that reader closes.
+        let lookup = titles!
+        let readerStillOpen = lookup.worker.sync {
+            { [weak reader = lookup.catalog] in reader != nil }
+        }
+        precondition(readerStillOpen())
         precondition(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
         command("insertNewline:")
         precondition(statusText.contains("verify") && popup === locked && target == destination)
         precondition(popupTarget(locked.rows, at: locked.selected) == next)
         precondition(sqlite3_exec(db, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+        precondition(lookup.worker.sync { !readerStillOpen() })
         command("insertNewline:")
         precondition(popup == nil && target == next && f.isEditable)
         openPopup()
