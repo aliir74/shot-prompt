@@ -53,14 +53,14 @@ final class LinkedThreadsTests: XCTestCase {
         XCTAssertEqual(threadDetail(t, now: now), "Office Mac · app · 2m")
         XCTAssertEqual(threadDetail(OpenThread(id: "y", title: "F", project: "app", environment: office), now: now),
                        "Office Mac · app")
-        XCTAssertEqual(targetChip(.thread(id: "x"), threads: [t], entries: []).toolTip,
+        XCTAssertEqual(targetChip(t.target, threads: [t], entries: []).toolTip,
                        "Adds to: Fix · app on Office Mac (Tab to change)")
     }
 
     func testThreadEnvironment() {
         let threads = [OpenThread(id: "x", title: "X", project: "q", environment: office),
                        OpenThread(id: "l", title: "L", project: "p")]
-        XCTAssertEqual(threadEnvironment(.thread(id: "x"), threads: threads), office)
+        XCTAssertEqual(threadEnvironment(threads[0].target, threads: threads), office)
         XCTAssertNil(threadEnvironment(.thread(id: "l"), threads: threads))
         XCTAssertNil(threadEnvironment(.thread(id: "gone"), threads: threads))
         XCTAssertNil(threadEnvironment(.newThread(root: "/tmp"), threads: threads))

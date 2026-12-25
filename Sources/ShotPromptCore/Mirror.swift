@@ -54,7 +54,7 @@ public func mirrorStart(ok: Bool, output: String, target: SendTarget, mirrors: B
     guard ok, mirrors else { return nil }
     let link = threadLink(dispatchOutput: output)
     switch target {
-    case .thread(let id):
+    case .thread(let id, _):
         return MirrorStart(threadID: id, url: link?.id == id ? link?.url : nil)
     case .newThread:
         return link.map { MirrorStart(threadID: $0.id, url: $0.url) }

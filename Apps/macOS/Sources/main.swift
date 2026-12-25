@@ -99,18 +99,13 @@ var recentFolders: [String] { UserDefaults.standard.stringArray(forKey: recentFo
 var linkedThreadCache: [OpenThread] = []
 
 // Only t3-dispatch knows --list-threads: another command might take it for a prompt.
-func refreshLinkedThreads(then done: @escaping () -> Void) {
+func refreshLinkedThreads(then done: @escaping ([OpenThread]) -> Void) {
     guard listsLinkedThreads(dispatchBin: config.dispatchBin) else { return }
     DispatchQueue.global().async {
         let (ok, out) = runDispatcher(executable: config.dispatchBin, arguments: listThreadsArguments,
-                                      environment: config.environment, home: config.home)
+                                      environment: config.environment, home: config.home, search: SearchRequest())
         let found = ok ? linkedThreads(dispatchOutput: out) : []
-        if !ok { NSLog("ShotPrompt: listing other Macs' threads failed: %@", out) }
-        DispatchQueue.main.async {
-            // A failed ask keeps the last list rather than dropping every other Mac.
-            if ok { linkedThreadCache = found }
-            done()
-        }
+        DispatchQueue.main.async { done(found) }
     }
 }
 
@@ -221,7 +216,7 @@ private func animateCapture(_ panel: NSPanel, visible: NSRect) {
     let start = CACurrentMediaTime()
     let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak panel] timer in
         let t = CACurrentMediaTime() - start
-        guard let panel, panel.isVisible, t < 1.6 else {
+        guard let panel, panel.isVisible, panel.alphaValue > 0, t < 1.6 else {
             timer.invalidate()
             if let panel, panel.isVisible, panel.frame.origin != rest.origin {
                 panel.setFrameOrigin(rest.origin)
@@ -867,6 +862,17 @@ final class PopupCell: NSTableCellView {
     }
 }
 
+// Prepare the local index alongside the thumbnail and recent destinations.
+// All access to SQLite and the index stays on this capture's serial worker.
+private final class TitleLookup {
+    let worker = DispatchQueue(label: "ShotPrompt.titles", qos: .userInitiated)
+    let catalog = ThreadCatalog(databasePath: config.t3Database)
+
+    init() {
+        worker.async { [weak self] in _ = self?.catalog.index() }
+    }
+}
+
 // The target popup under the panel: a search field over a list of open
 // threads and projects. It is a non-activating panel too, so it takes the
 // keys without bringing this app forward. Every decision is in Core
@@ -881,39 +887,21 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     var onResize: () -> Void = {}
     private(set) var rows: [PopupRow] = []
     private var selected: Int?
-    private var navigated = false
+    private var selection = PickerSearch()
     private let spinner = NSProgressIndicator()
     var onSearch: ((String) -> Void)?
     var results: [OpenThread]?
     private var generation = 0
-    private var pending = 0
+    private var pending: Int { selection.pending }
     private var requests: [SearchRequest] = []
-    // Each popup owns its index. Only the serial worker touches its contents.
-    // Drop the old snapshot when the destinations change, even mid-query.
-    private final class Catalog {
-        private var index: ThreadSearchIndex?
-
-        func search(_ query: String, recent: [OpenThread]) -> ThreadMatches {
-            if let index { return index.search(query) }
-            let all = loadThreads(databasePath: config.t3Database, limit: -1, includeSettled: true)
-            let threads = all.isEmpty ? recent : all + recent.filter { $0.environment != nil }
-            let built = ThreadSearchIndex(threads)
-            index = built
-            return built.search(query)
-        }
-    }
-
-    private let worker = DispatchQueue(label: "ShotPrompt.titles", qos: .userInitiated)
-    private var catalog = Catalog()
     private var ranking: DispatchWorkItem?
     private var matches: ThreadMatches?
-    private var messageIDs: [String]?
+    private var messageIDs: [String] = []
     private var remoteHits: [OpenThread] = []
-    private var provisional = false
 
     func destinationsChanged(current: SendTarget) {
-        catalog = Catalog()
-        if !search.stringValue.isEmpty { onSearch?(search.stringValue) }
+        // Background recent-list refreshes do not own the typed search.
+        // Restarting it here can lose a Return or reset a deliberate choice.
         refresh(current: current)
     }
 
@@ -923,58 +911,67 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         ranking = nil
         requests.forEach { $0.cancel() }
         requests.removeAll()
-        pending = 0
-        provisional = false
+        selection = PickerSearch()
         spinner.stopAnimation(nil)
     }
 
     // Local titles never wait for a subprocess. Only the latest query may
     // update this popup, whichever order the three sources complete in.
-    func searchT3(_ query: String, recent: [OpenThread]) {
+    fileprivate func searchT3(_ query: String, recent: [OpenThread], lookup: TitleLookup) {
         cancelSearch()
         let request = generation
         matches = nil
+        messageIDs = []
         remoteHits = []
         let previous = Array((results ?? []).prefix(50))
         results = nil
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
-        // Bound synchronous work to the last page and the recent shortcuts.
-        // A non-nil page also stops popupRows ranking the entire list again.
-        results = localSearchResults(query: term, catalog: previous + recent.prefix(maxThreads), ids: [])
+        // An instant preview is never evidence that ranking has finished.
         let live = (2...200).contains(term.unicodeScalars.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
-        pending = live ? 3 : 1
-        provisional = true
-        messageIDs = live ? nil : []
+        selection = PickerSearch(live: live)
+        results = localSearchResults(query: term, catalog: previous + recent.prefix(maxThreads), ids: [])
         spinner.startAnimation(nil)
-        let work = DispatchWorkItem { [weak self, catalog] in
-            let local = catalog.search(term, recent: recent)
+        let work = DispatchWorkItem { [weak self] in
+            let local = lookup.catalog.index()?.search(term)
+            let linked = live ? [] : localSearchResults(query: term, catalog: recent.filter { $0.environment != nil }, ids: [])
             DispatchQueue.main.async {
                 guard let self, self.generation == request else { return }
-                self.matches = local
+                self.matches = local ?? ThreadSearchIndex([]).search(term)
+                if !live { self.remoteHits = linked }
+                self.selection.finish(.titles, directMatch: local?.hasDirectMatch == true, failed: local == nil)
                 self.searchPartArrived(term)
             }
         }
         ranking = work
-        worker.async(execute: work)
+        lookup.worker.async(execute: work)
 
         // Keep the debounce and length limits for queries sent to T3.
         guard live else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
             guard let self, self.generation == request else { return }
             for linked in [false, true] {
+                let source: PickerSearch.Source = linked ? .linked : .messages
                 let lookup = SearchRequest()
                 self.requests.append(lookup)
+                // A child can ignore termination or leave a pipe open. Bound
+                // the UI wait independently, and accept each completion once.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                    guard let self, self.generation == request,
+                          self.selection.finish(source, failed: true) else { return }
+                    self.searchPartArrived(term)
+                }
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
                     let response = runDispatcher(executable: config.dispatchBin, arguments: args,
                                                  environment: config.environment, home: config.home, search: lookup)
                     let output = response.ok ? response.output : ""
-                    let remote = linked ? linkedThreads(dispatchOutput: output) : []
-                    let ids = linked ? [] : (try? JSONDecoder().decode([String].self, from: Data(output.utf8))) ?? []
+                    let remote = linked ? linkedSearchResponse(output) : []
+                    let ids = linked ? [] : try? JSONDecoder().decode([String].self, from: Data(output.utf8))
                     DispatchQueue.main.async {
-                        guard let self, self.generation == request else { return }
-                        if linked { self.remoteHits = remote } else { self.messageIDs = ids }
+                        guard let self, self.generation == request,
+                              self.selection.finish(source, failed: remote == nil || ids == nil) else { return }
+                        if linked { self.remoteHits = remote ?? [] } else { self.messageIDs = ids ?? [] }
                         self.searchPartArrived(term)
                     }
                 }
@@ -983,15 +980,12 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     private func searchPartArrived(_ term: String) {
-        pending -= 1
         if pending == 0 { spinner.stopAnimation(nil) }
         guard let matches else { return }
-        let local = matches.results(ids: messageIDs ?? [], limit: 50)
-        // A direct local title leads both message hits and linked results.
-        // Keep Return inert for guesses until their ranking is known.
-        provisional = pending > 0 && !matches.hasDirectMatch && (messageIDs == nil || local.isEmpty)
+        let local = matches.results(ids: messageIDs, limit: 50)
         results = combinedSearchResults(local: local, remote: remoteHits, query: term)
         refresh(current: nil)
+        if selection.takePick() { choose(selected) }
     }
 
     override init() {
@@ -1110,33 +1104,33 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     func refresh(current: SendTarget?) {
         var r = rowsFor(search.stringValue)
         if pending > 0, r.first == .header("No match") { r[0] = .header("Searching…") }
-        let keep = navigated ? popupTarget(rows, at: selected) : nil
-        let folder = navigated && popupChoice(rows, at: selected) == .addFolder
-        // Return must not silently pick a provisional match during a search.
-        let selection = folder ? r.lastIndex(of: .addFolder) :
-            popupSelection(r, current: keep ?? (search.stringValue.isEmpty ? current : nil))
-        show(r, selected: provisional && !navigated ? nil : selection)
+        if pending == 0, selection.incomplete, !r.isEmpty {
+            r[0] = .header("Search incomplete · Check the destination")
+        }
+        let current = search.stringValue.isEmpty ? current : nil
+        show(r, selected: selection.selection(in: r, current: current))
     }
 
-    // Typing filters the rows and selects the first match.
     func controlTextDidChange(_ obj: Notification) {
-        navigated = false
+        selection = PickerSearch()
         onSearch?(search.stringValue)
         refresh(current: nil)
     }
 
+    private func choose(_ index: Int?) {
+        guard let choice = popupChoice(rows, at: index) else { return }
+        onPick(choice)
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch popupCommand(NSStringFromSelector(selector)) {
-        case .up:
-            navigated = true
-            selected = movedSelection(rows, from: selected, by: -1)
-            select()
-        case .down:
-            navigated = true
-            selected = movedSelection(rows, from: selected, by: 1)
+        let command = popupCommand(NSStringFromSelector(selector))
+        switch command {
+        case .up, .down:
+            selected = movedSelection(rows, from: selected, by: command == .up ? -1 : 1)
+            selection.navigate(to: popupChoice(rows, at: selected))
             select()
         case .pick:
-            if let c = popupChoice(rows, at: selected) { onPick(c) }
+            if selected == nil { selection.requestPick() } else { choose(selected) }
         case .close:
             onClose()
         case .none:
@@ -1146,7 +1140,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     @objc private func rowClicked() {
-        if let c = popupChoice(rows, at: table.clickedRow) { onPick(c) }
+        selection.navigate(to: popupChoice(rows, at: table.clickedRow))
+        choose(table.clickedRow)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -1170,6 +1165,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private let watchers = config.captureDirs.map { CaptureWatcher(directory: $0) }
     private var iconAnchor = NSRect.zero
     private var icon: PromptPanel?
+    private weak var retiredIcon: PromptPanel?
     private var panel: PromptPanel?
     private var field: PromptTextView?
     private var scroll: NSScrollView?
@@ -1201,15 +1197,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private let thumbQueue = DispatchQueue(label: "ShotPrompt.thumbs", qos: .userInteractive)
     // Owned by one capture. A late read cannot update a newer icon.
     private var prefetch: PickerPrefetch?
+    private var titles: TitleLookup?
     private var entries: [PickerEntry] = []
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
     private var target: SendTarget = .newThread(root: defaultFolder())
     private var picked: SendTarget? {
         didSet {
-            if let hit = searchPick, picked != .thread(id: hit.id) {
+            if let hit = searchPick, picked != hit.target {
                 searchPick = nil
-                threads = mergedThreads(local: localThreads, linked: linkedThreadCache)
+                threads = recentDestinations(local: localThreads, linked: linkedThreadCache)
             }
         }
     }
@@ -1411,11 +1408,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private final class PickerPrefetch {
         let app: Target
+        let titles: TitleLookup?
         var data: (projects: [Project], threads: [OpenThread])?
 
         init() {
             let app = currentTarget()
             self.app = app
+            titles = app.addsToThreads ? TitleLookup() : nil
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let projects = app.usesProject ? allProjects() : []
                 let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
@@ -2222,8 +2221,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let w = event.window
             // Keys typed fast after the first one were queued for the icon,
             // which the first key just closed: they belong in the new prompt.
-            if let f = self.field, let stale = w as? PromptPanel, stale !== self.panel, stale !== self.icon,
-               stale !== self.popup?.window, self.popup == nil, !self.menuOpen,
+            if let retired = self.retiredIcon, w === retired,
+               let p = self.panel, p.isKeyWindow, let f = self.field, p.firstResponder === f, f.isEditable,
+               self.popup == nil, !self.menuOpen, self.preview == nil,
                event.modifierFlags.intersection([.command, .control]).isEmpty {
                 f.keyDown(with: event)
                 return nil
@@ -2339,8 +2339,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func expand() {
         guard let i = icon, let url = image else { return }
         let anchor = iconAnchor
-        i.orderOut(nil)
+        // Already queued key events refer to the icon by window number.
+        // Keep that exact window registered while AppKit drains them.
         icon = nil
+        retiredIcon = i
+        i.keyable = false
+        i.ignoresMouseEvents = true
+        let retired = (i.childWindows ?? []) + [i]
+        retired.forEach { $0.alphaValue = 0 }
         let width = PanelMetrics.width, thumb = PanelMetrics.thumb
         // Made while the icon showed, when there was time; else now.
         let (p, content) = spare ?? Self.panelShell()
@@ -2416,23 +2422,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let pre = prefetch?.data, prefetch?.app == app {
             projects = pre.projects
             localThreads = pre.threads
-            // Read while the icon showed, up to 20 s ago: read again behind the open panel.
-            let opened = f
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let projects = app.usesProject ? allProjects() : []
-                let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
-                DispatchQueue.main.async { self?.pickerDataArrived(projects: projects, threads: threads, for: opened) }
-            }
+            // Read while the icon showed, up to 20 s ago: refresh once the panel exists.
         } else {
             projects = app.usesProject ? allProjects() : []
             localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
         }
+        let usedPrefetch = prefetch?.data != nil && prefetch?.app == app
+        titles = app.addsToThreads ? prefetch?.titles ?? TitleLookup() : nil
         prefetch = nil
-        threads = app.addsToThreads ? mergedThreads(local: localThreads, linked: linkedThreadCache) : []
+        threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
         if app.addsToThreads {
             let opened = f
-            refreshLinkedThreads { [weak self] in self?.linkedThreadsArrived(for: opened) }
+            refreshLinkedThreads { [weak self] rows in self?.linkedThreadsArrived(rows, for: opened) }
         }
         trace("expand data loaded")
         let hasPicker = app.usesProject
@@ -2504,10 +2506,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         setStatus(targetHint(hasPicker: hasPicker, app: app))
         layoutStatus()
         applyContext()
+        if usedPrefetch { refreshRecents() }
         trace("expand laid out")
         p.orderFrontRegardless()
         p.makeKey()
         p.makeFirstResponder(f)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            if self?.retiredIcon === i { self?.retiredIcon = nil }
+            retired.forEach { $0.orderOut(nil) }
+        }
 
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: p, queue: .main
@@ -2560,10 +2567,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The other Macs' threads came back: add them to the picker, unless the
     // panel closed or turned into a reply since.
-    private func linkedThreadsArrived(for opened: PromptTextView) {
+    private func linkedThreadsArrived(_ rows: [OpenThread], for opened: PromptTextView) {
         guard field === opened, mirror == nil else { return }
-        let updated = mergedThreads(local: localThreads, linked: linkedThreadCache)
+        linkedThreadCache = rows
+        let updated = recentDestinations(local: localThreads, linked: linkedThreadCache)
         guard updated != threads else { return }
+        freezeTypedTarget()
         threads = updated
         // A remembered thread on another Mac can only be found now.
         retainSearchPick()
@@ -2576,13 +2585,31 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func pickerDataArrived(projects new: [Project], threads local: [OpenThread], for opened: PromptTextView) {
         guard field === opened, mirror == nil, let app else { return }
         guard new != projects || local != localThreads else { return }
+        freezeTypedTarget()
         projects = new
         localThreads = local
-        threads = app.addsToThreads ? mergedThreads(local: localThreads, linked: linkedThreadCache) : []
+        threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
         retainSearchPick()
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
+    }
+
+    // A capture can sit open for a long time. Only the latest read for
+    // this composer may replace its recent rows, never its chosen target.
+    private var recentRead = 0
+    private func refreshRecents() {
+        guard let opened = field, let app else { return }
+        recentRead += 1
+        let request = recentRead
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let projects = app.usesProject ? allProjects() : []
+            let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+            DispatchQueue.main.async {
+                guard let self, self.recentRead == request else { return }
+                self.pickerDataArrived(projects: projects, threads: threads, for: opened)
+            }
+        }
     }
 
     private func openPopup() {
@@ -2590,10 +2617,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         idleTimer?.invalidate()
         let pop = sparePopup ?? TargetPopup()
         sparePopup = nil
-        if app.addsToThreads {
+        if let titles {
             pop.onSearch = { [weak self, weak pop] query in
                 guard let self else { return }
-                pop?.searchT3(query, recent: self.threads)
+                pop?.searchT3(query, recent: self.threads, lookup: titles)
             }
         }
         pop.rowsFor = { [weak self, weak pop] query in
@@ -2614,6 +2641,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // Before the popup takes the keys: the panel's resign-key observer
         // fires at once, and dismissIfEmpty() must see the popup by then.
         popup = pop
+        refreshRecents()
         pop.show(rows, selected: popupSelection(rows, current: target))
         p.addChildWindow(pop.window, ordered: .above)
         pop.window.makeKey()
@@ -2666,15 +2694,43 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // A search-only thread must survive late project and linked-Mac refreshes
     // so dispatch still has its correct title and environment.
     private var searchPick: OpenThread?
+    private func freezeTypedTarget() {
+        if hasText, picked == nil { picked = target }
+        if let picked, searchPick == nil { searchPick = threads.first { $0.target == picked } }
+    }
+
     private func retainSearchPick() {
-        if let t = searchPick, !threads.contains(where: { $0.id == t.id }) { threads.append(t) }
+        guard let t = searchPick else { return }
+        if let i = threads.firstIndex(where: { $0.target == t.target }) {
+            threads[i] = t
+        } else {
+            threads.append(t)
+        }
+    }
+
+    private func destinationChanged() {
+        setStatus("Thread changed · Choose again", tone: .error)
+        layoutStatus()
     }
 
     private func pick(_ choice: SendTarget) {
-        picked = choice
-        if case .thread(let id) = choice, let hit = popup?.results?.first(where: { $0.id == id }) {
+        if case .thread = choice {
+            guard let pop = popup else { return }
+            guard let hit = (pop.results ?? threads).first(where: { $0.target == choice }),
+                  hit.environment != nil || currentThread(hit, databasePath: config.t3Database) else {
+                // Refresh the same query without carrying Return over to a
+                // replacement ID, even when its visible title is identical.
+                destinationChanged()
+                pop.onSearch?(pop.search.stringValue)
+                pop.refresh(current: nil)
+                refreshRecents()
+                return
+            }
+            picked = choice
             searchPick = hit
             retainSearchPick()
+        } else {
+            picked = choice
         }
         if let s = status, statusTone == .error {
             showFailureAction(nil)
@@ -2791,7 +2847,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // The destination outranks the hint: a thread chip keeps a short title
         // and its whole project, and the hint (or failure text) is cut instead.
         var hintWidth = l.hintWidth
-        if case .thread(let id) = target, let t = threads.first(where: { $0.id == id }), let bc = b.cell {
+        if let t = threads.first(where: { $0.target == target }), let bc = b.cell {
             let keep = b.attributedTitle
             b.attributedTitle = destinationTitle(minThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)),
                                                  font: chipFont)
@@ -2812,7 +2868,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // destination takes its own row above the status, whole and wrapped,
         // and the status keeps the full width for the error and its button.
         var row: CGFloat = modelBar.flatMap { $0.isHidden ? nil : $0.frame.height } ?? 0
-        if case .thread(let id) = target, let t = threads.first(where: { $0.id == id }), let bc = b.cell,
+        if let t = threads.first(where: { $0.target == target }), let bc = b.cell,
            bc.cellSize.width + 6 > b.frame.width, let content = s.superview {
             // Lined up with the prompt and the context chips above it.
             let x = PanelMetrics.inputX(mirroring: false)
@@ -2858,7 +2914,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func otherNames(of t: OpenThread) -> [ChipName] {
-        threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+        threads.filter { $0.target != t.target }.map { ChipName(title: $0.title, project: $0.project) }
     }
 
     // The chip's whole label; a shrunk thread chip shows a shorter one.
@@ -2866,7 +2922,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var chipFont: NSFont { chip?.font ?? .systemFont(ofSize: 11, weight: .medium) }
     // A shrunk thread chip keeps its project: the title is cut, not the end.
     private func fitThreadChip(_ b: NSButton) {
-        guard case .thread(let id) = target, let t = threads.first(where: { $0.id == id }),
+        guard let t = threads.first(where: { $0.target == target }),
               b.attributedTitle.length > 0 else { return }
         // The button's own cell says what fits, insets included.
         let label = fitThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)) {
@@ -3020,6 +3076,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         trace("send start")
         guard let url = image, let f = field else { return }
         guard f.isEditable, !settling, let typed = sendablePrompt(f.string) else { return }
+        guard popup == nil else { return }
+        if mirror == nil, case .thread(_, nil) = target {
+            guard let chosen = threads.first(where: { $0.target == target }),
+                  currentThread(chosen, databasePath: config.t3Database) else {
+                destinationChanged()
+                return
+            }
+        }
         // A follow-up in a reply panel carries what you typed and the captures added since.
         let payload = followupPayload(typed: typed, context: context,
                                       images: [url] + [context.windowShot].compactMap { $0 },
@@ -3033,7 +3097,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let app = self.app ?? currentTarget()
         let started = Date()
         // A thread on another Mac: its reply is in that Mac's database, not this one's.
-        let otherMac = threadEnvironment(sentTo, threads: threads)
+        let otherMac = sentTo.environmentID
         let mirrors = otherMac == nil
             && mirrorsReply(setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
                             shift: shift, app: app)
@@ -3052,7 +3116,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         DispatchQueue.global().async {
             let (ok, out) = Self.deliver(app, prompt: prompt, images: images, cwd: cwd, thread: thread,
-                                         threadEnvironment: otherMac?.id, modelChoice: modelChoice)
+                                         threadEnvironment: otherMac, modelChoice: modelChoice)
             trace("deliver done ok=\(ok)")
             DispatchQueue.main.async {
                 let outcome = sendOutcome(ok: ok, output: out, target: sentTo, threads: self.threads,
@@ -3080,7 +3144,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     if self.mirror != nil { self.mirrorGen += 1 }
                     var whole: String?
                     // The thread's name measured in the status line, not counted.
-                    if case .thread(let id) = sentTo, let t = self.threads.first(where: { $0.id == id }),
+                    if let t = self.threads.first(where: { $0.target == sentTo }),
                        let s = self.status, let content = s.superview {
                         let font = s.font ?? NSFont.systemFont(ofSize: 11)
                         let room = self.noticeRoom(s, in: content)
@@ -3206,7 +3270,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // chip, keeping what tells it from the other open threads; never tail-cut.
         let subFont = NSFont.systemFont(ofSize: 11)
         var fullSubtitle = subtitle
-        if case .thread(let id) = sentTo, let t = threads.first(where: { $0.id == id }) {
+        if let t = threads.first(where: { $0.target == sentTo }) {
             fullSubtitle = "in \(t.title) \u{00B7} \(t.project)"
             func fits(_ text: String) -> Bool {
                 NSAttributedString(string: text, attributes: [.font: subFont]).size().width <= labelWidth - 12
@@ -3918,6 +3982,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         returnTo = nil
         if let o = handBackObserver { NotificationCenter.default.removeObserver(o) }
         handBackObserver = nil
+        retiredIcon = nil
         icon?.orderOut(nil)
         icon = nil
         preview?.close()
@@ -3927,6 +3992,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; modelBar = nil; image = nil
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
         prefetch = nil
+        titles = nil
         searchPick = nil; threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1

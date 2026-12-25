@@ -1,0 +1,97 @@
+import XCTest
+@testable import ShotPromptCore
+
+final class PickerSearchTests: XCTestCase {
+    let typo = OpenThread(id: "guess", title: "Marigold", project: "Shop")
+    let message = OpenThread(id: "hit", title: "Notes", project: "Shop", state: .settled)
+    let peer = OpenThread(id: "hit", title: "Mariglod", project: "Shop",
+                          environment: LinkedEnvironment(id: "mini", label: "Mini"))
+
+    func testBothCompletionOrdersAndEmptyResults() {
+        for order: [PickerSearch.Source] in [
+            [.titles, .messages, .linked], [.titles, .linked, .messages],
+            [.messages, .linked, .titles], [.linked, .titles, .messages]
+        ] {
+            var search = PickerSearch(live: true)
+            search.requestPick()
+            search.requestPick()
+            for part in order.dropLast() {
+                XCTAssertTrue(search.finish(part))
+                XCTAssertTrue(search.provisional)
+                XCTAssertNil(search.selection(in: [.addFolder], current: nil))
+                XCTAssertFalse(search.takePick())
+            }
+            XCTAssertTrue(search.finish(order.last!))
+            XCTAssertFalse(search.provisional)
+            XCTAssertEqual(search.pending, 0)
+            XCTAssertTrue(search.takePick())
+            XCTAssertFalse(search.takePick())
+        }
+        let hits = ThreadSearchIndex([typo, message]).search("mariglod")
+        XCTAssertFalse(hits.hasDirectMatch)
+        XCTAssertEqual(hits.results(ids: []), [typo])
+        XCTAssertEqual(hits.results(ids: ["hit"]).first, message)
+        XCTAssertEqual(combinedSearchResults(local: [typo], remote: [peer], query: "mariglod").first, peer)
+        XCTAssertEqual(combinedSearchResults(local: [message, typo], remote: [peer], query: "mariglod").first, peer)
+    }
+
+    func testDirectTitleDoesNotWaitEvenIfAnotherSourceFailed() {
+        var state = PickerSearch(live: true)
+        state.requestPick()
+        state.finish(.messages, failed: true)
+        state.finish(.titles, directMatch: true)
+        XCTAssertEqual(state.pending, 1)
+        XCTAssertFalse(state.provisional)
+        XCTAssertTrue(state.takePick())
+        state.finish(.linked)
+        XCTAssertFalse(state.takePick())
+        var offline = PickerSearch(live: false)
+        offline.requestPick()
+        offline.finish(.titles)
+        XCTAssertTrue(offline.takePick())
+    }
+
+    func testTimeoutAndLateAnswerCannotCommitAGuess() {
+        var search = PickerSearch(live: true)
+        search.finish(.titles)
+        search.requestPick()
+        search.finish(.linked, failed: true)
+        XCTAssertFalse(search.finish(.linked))
+        XCTAssertTrue(search.provisional)
+        search.finish(.messages)
+        XCTAssertTrue(search.incomplete)
+        XCTAssertFalse(search.takePick())
+        XCTAssertFalse(search.provisional)
+        XCTAssertNil(linkedSearchResponse("broken"))
+        XCTAssertEqual(linkedSearchResponse("[]"), [])
+    }
+
+    func testManualChoiceIsBoundToEnvironmentEvenWhenRowsDisappear() {
+        func rows(_ threads: [OpenThread]) -> [PopupRow] {
+            popupRows(threads: threads, entries: [], detectedRoot: nil, current: message.target,
+                      query: "", now: Date())
+        }
+        let both = recentDestinations(local: [message], linked: [peer, peer])
+        XCTAssertEqual(both, [message, peer])
+        XCTAssertEqual(peer.target.environmentID, "mini")
+        XCTAssertNil(message.target.environmentID)
+        XCTAssertNil(SendTarget.newThread(root: "/").environmentID)
+        XCTAssertEqual(ThreadSearchIndex([peer, message]).search("absent").results(ids: ["hit"]), [message])
+        XCTAssertEqual(localSearchResults(query: "shop", catalog: both, ids: []), both)
+        XCTAssertEqual(combinedSearchResults(local: [message], remote: [peer]), both)
+        var search = PickerSearch(live: true)
+        search.requestPick()
+        search.navigate(to: .target(peer.target))
+        XCTAssertEqual(search.selection(in: rows(both), current: nil), 2)
+        XCTAssertNil(search.selection(in: rows([message]), current: nil))
+        XCTAssertEqual(search.selection(in: rows(both.reversed()), current: nil), 1)
+        search.finish(.titles, directMatch: true)
+        XCTAssertFalse(search.takePick())
+        search.navigate(to: .addFolder)
+        XCTAssertEqual(search.selection(in: rows(both), current: nil), 3)
+        let next = PickerSearch()
+        XCTAssertEqual(next.selection(in: rows(both), current: peer.target), 2)
+        XCTAssertNil(rememberedTarget(LastTarget(target: peer.target, at: Date()), minutes: 10, now: Date(),
+                                      threads: [message], entries: []))
+    }
+}

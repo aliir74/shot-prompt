@@ -33,8 +33,7 @@ public func threadDetail(_ thread: OpenThread, now: Date) -> String {
 // The other Mac a thread target is on; nil for a new
 // thread or a thread on this Mac.
 public func threadEnvironment(_ target: SendTarget, threads: [OpenThread]) -> LinkedEnvironment? {
-    guard case .thread(let id) = target else { return nil }
-    return threads.first { $0.id == id }?.environment
+    threads.first { $0.target == target }?.environment
 }
 
 // Lower case with accents dropped, so "Annelie’s" and "annelie" compare equal.
@@ -147,7 +146,7 @@ public struct ThreadSearchIndex {
 
     public init(_ threads: [OpenThread]) {
         rows = threads.map { ($0, SearchText([$0.title, $0.project])) }
-        byID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        byID = Dictionary(threads.filter { $0.environment == nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     public func search(_ query: String) -> ThreadMatches {
@@ -168,9 +167,9 @@ public struct ThreadMatches {
     public func results(ids: [String], limit: Int = .max) -> [OpenThread] {
         guard limit > 0 else { return [] }
         var rows: [OpenThread] = []
-        var seen = Set<String>()
+        var seen = Set<SendTarget>()
         for batch in [direct, ids.compactMap({ byID[$0] }), titles] {
-            for row in batch where seen.insert(row.id).inserted {
+            for row in batch where seen.insert(row.target).inserted {
                 rows.append(row)
                 if rows.count == limit { return rows }
             }
@@ -185,18 +184,18 @@ public func localSearchResults(query: String, catalog: [OpenThread], ids: [Strin
 
 // Interleave the two sources so a full page of local results can't hide a linked Mac.
 public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], query: String = "") -> [OpenThread] {
-    var seen = Set<String>()
+    var seen = Set<SendTarget>()
     var results: [OpenThread] = []
-    let known = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let known = Dictionary(local.map { ($0.target, $0) }, uniquingKeysWith: { first, _ in first })
     for i in 0..<max(local.count, remote.count) {
-        for batch in [local, remote] where i < batch.count && seen.insert(batch[i].id).inserted {
+        for batch in [local, remote] where i < batch.count && seen.insert(batch[i].target).inserted {
             let row = batch[i]
-            if let cached = known[row.id], row.environment != nil, cached.environment == row.environment {
+            if let cached = known[row.target], row.environment != nil, cached.environment == row.environment {
                 results.append(OpenThread(id: row.id, title: row.title, project: row.project.isEmpty ? cached.project : row.project,
                                           updatedAt: row.updatedAt ?? cached.updatedAt, environment: row.environment,
                                           state: row.state == .active ? cached.state : row.state))
             } else {
-                results.append(known[row.id] ?? row)
+                results.append(known[row.target] ?? row)
             }
         }
     }
@@ -268,12 +267,12 @@ public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoo
                       results: [OpenThread]? = nil) -> [PopupRow] {
     let blank = query.allSatisfy(\.isWhitespace)
     var shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
-    if blank, case .thread(let id) = current,
-       let index = shownThreads.firstIndex(where: { $0.id == id }), index >= maxThreads {
+    if blank, case .thread = current,
+       let index = shownThreads.firstIndex(where: { $0.target == current }), index >= maxThreads {
         shownThreads.insert(shownThreads.remove(at: index), at: 0)
     }
     let threadRows = shownThreads.prefix(blank ? maxThreads : 50).map {
-        PopupRow.item(PopupItem(target: .thread(id: $0.id), title: $0.title, detail: threadDetail($0, now: now),
+        PopupRow.item(PopupItem(target: $0.target, title: $0.title, detail: threadDetail($0, now: now),
                                 toolTip: "\($0.title) · \($0.project)", state: $0.state, linked: $0.environment != nil))
     }
     var currentRoot: String?
@@ -347,7 +346,7 @@ public func addedFolderTarget(_ added: [String], entries: [PickerEntry]) -> Send
 public func sendArguments(_ target: SendTarget, app: Target, defaultRoot: String) -> (cwd: String, thread: String?) {
     switch target {
     case .newThread(let root): return (root, nil)
-    case .thread(let id): return (defaultRoot, app.addsToThreads ? id : nil)
+    case .thread(let id, _): return (defaultRoot, app.addsToThreads ? id : nil)
     }
 }
 
@@ -411,7 +410,7 @@ public func rememberedTarget(_ last: LastTarget?, minutes: Int, now: Date, threa
                              entries: [PickerEntry]) -> SendTarget? {
     guard let last, now.timeIntervalSince(last.at) < Double(minutes * 60) else { return nil }
     switch last.target {
-    case .thread(let id): return threads.contains { $0.id == id } ? last.target : nil
+    case .thread: return threads.contains { $0.target == last.target } ? last.target : nil
     case .newThread(let root): return entries.contains { $0.root == root } ? last.target : nil
     }
 }
@@ -604,12 +603,12 @@ public func lateMatchKeepsTarget(hasText: Bool, picked: Bool) -> Bool {
 public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry],
                        app: Target = .command) -> TargetChip {
     switch target {
-    case .thread(let id):
-        guard let t = threads.first(where: { $0.id == id }) else {
+    case .thread:
+        guard let t = threads.first(where: { $0.target == target }) else {
             return TargetChip(label: "→ thread", toThread: true, toolTip: "Adds to an open thread (Tab to change)")
         }
         // The project too, so the chip alone says where it goes.
-        let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+        let others = threads.filter { $0.target != t.target }.map { ChipName(title: $0.title, project: $0.project) }
         let mac = t.environment.map { " on \($0.label)" } ?? ""
         return TargetChip(label: threadChipLabel(title: t.title, project: t.project, others: others), toThread: true,
                           toolTip: "Adds to: \(t.title) · \(t.project)\(mac) (Tab to change)")
@@ -637,8 +636,8 @@ public func targetHint(hasPicker: Bool, app: Target = .command, target: SendTarg
 // The line under the prompt in a reply panel's header: where the reply comes from.
 public func replySubtitle(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry]) -> String {
     switch target {
-    case .thread(let id):
-        guard let t = threads.first(where: { $0.id == id }) else { return "in an open T3 thread" }
+    case .thread:
+        guard let t = threads.first(where: { $0.target == target }) else { return "in an open T3 thread" }
         return "in \(t.title) \u{00B7} \(t.project)"
     case .newThread(let root):
         let name = entries.first { $0.root == root }?.name ?? (root as NSString).lastPathComponent
@@ -720,7 +719,7 @@ public func threadName(_ t: OpenThread, threads: [OpenThread],
                        fits: (String) -> Bool = { $0.count <= 48 }) -> String {
     let full = "\(t.title) \u{00B7} \(t.project)"
     if fits(full) { return full }
-    let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+    let others = threads.filter { $0.target != t.target }.map { ChipName(title: $0.title, project: $0.project) }
     let label = fitThreadChipLabel(title: t.title, project: t.project, others: others,
                                    maxTitleChars: t.title.count) { fits(String($0.dropFirst(2))) }
     return String(label.dropFirst(2))
@@ -729,7 +728,7 @@ public func threadName(_ t: OpenThread, threads: [OpenThread],
 public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
                         t3Installed: Bool = true) -> SendOutcome {
     guard ok else { return .failure(sendFailure(output: output, t3Installed: t3Installed)) }
-    guard case .thread(let id) = target else { return .close }
-    guard let t = threads.first(where: { $0.id == id }) else { return .notice("✓ Added to thread") }
+    guard case .thread = target else { return .close }
+    guard let t = threads.first(where: { $0.target == target }) else { return .notice("✓ Added to thread") }
     return .notice("✓ Added to " + threadName(t, threads: threads))
 }
