@@ -11,6 +11,25 @@ final class DispatchTests: XCTestCase {
 
     let home = URL(fileURLWithPath: "/Users/someone")
 
+    func testPartialLinkedListRetainsDestinationsUntilAConfirmedEmptyReply() throws {
+        let last = OpenThread(id: "a", title: "Existing", project: "Demo",
+                              environment: LinkedEnvironment(id: "home", label: "Home"))
+        let bin = try script("""
+            echo 't3-dispatch: Home: unavailable' >&2
+            echo '[{"environmentId":"work","environment":"Work","id":"a","title":"New","project":"Demo","updatedAt":""}]'
+            """)
+        for args in [listThreadsArguments, listThreadsArguments + ["--search-threads=demo"]] {
+            let r = runDispatcher(executable: bin, arguments: args, environment: [:], home: home, search: SearchRequest())
+            XCTAssertTrue(r.ok)
+            let reply = LinkedThreadListing(ok: r.ok, output: r.output)
+            XCTAssertFalse(reply.complete)
+            XCTAssertEqual(reply.refreshing([last]).map { $0.environment?.id }, ["work", "home"])
+        }
+        XCTAssertEqual(LinkedThreadListing(ok: false, output: "[]").refreshing([last]), [last])
+        XCTAssertEqual(LinkedThreadListing(ok: true, output: "broken").refreshing([last]), [last])
+        XCTAssertEqual(LinkedThreadListing(ok: true, output: "[]").refreshing([last]), [])
+    }
+
     func testSearchCancellationTimeoutAndWarnings() throws {
         let request = SearchRequest()
         request.cancel()
@@ -78,6 +97,21 @@ final class DispatchTests: XCTestCase {
                          cwd: "/", environment: [:], home: home)
         XCTAssertFalse(r.ok)
         XCTAssertEqual(r.output, "out\nboom")
+    }
+
+    func testEarlyPipeCloseStillWaitsForFailure() throws {
+        let bin = try script("echo partial; exec 1>&- 2>&-; /bin/sleep 0.03; exit 7")
+        let result = runDispatcher(executable: bin, arguments: [], environment: [:], home: home)
+        XCTAssertFalse(result.ok)
+        XCTAssertEqual(result.output, "partial")
+    }
+
+    func testProcessWithoutCapturedOutput() throws {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "exit 7"]
+        XCTAssertEqual(try runAndDrain(task), Data())
+        XCTAssertEqual(task.terminationStatus, 7)
     }
 
     func testLargeOutputDoesNotHang() throws {

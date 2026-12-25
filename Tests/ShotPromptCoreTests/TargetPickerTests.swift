@@ -60,11 +60,38 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertFalse(matchesQuery("fxi", fields: ["Fix the bug"]), "a typo needs 4 letters")
     }
 
-    func testEditDistance() {
-        XCTAssertEqual(editDistance([], Array("abc")), 3)
-        XCTAssertEqual(editDistance(Array("ab"), []), 2)
-        XCTAssertEqual(editDistance(Array("urgnet"), Array("urgent")), 1, "a swap is one edit")
-        XCTAssertEqual(editDistance(Array("kitten"), Array("sitting")), 3)
+    // Reference implementation kept out of the hot path. Exhaust all short
+    // prefixes, including repeated letters and a composed Unicode character.
+    func testSingleEditMatchesDistanceMatrix() {
+        func strings(_ n: Int) -> [[Character]] {
+            guard n > 0 else { return [[]] }
+            return strings(n - 1).flatMap { s in [s + ["a"], s + ["é"]] }
+        }
+        let terms = strings(4) + strings(5)
+        let words = (0...7).flatMap(strings)
+        for t in terms {
+            for w in words {
+                let reference = (t.count - 1...t.count + 1).contains { width in
+                    width <= w.count && editDistance(t, Array(w.prefix(width))) <= 1
+                }
+                XCTAssertEqual(matchesWithOneEdit(t, w), reference, "\(t), \(w)")
+            }
+        }
+    }
+
+    func testIndexKeepsStableFirstHitWhenMessageIDsArrive() {
+        let a = OpenThread(id: "1", title: "Modal", project: "Demo")
+        let b = OpenThread(id: "2", title: "Checkout layout", project: "Café", state: .settled)
+        let c = OpenThread(id: "3", title: "Checkuot", project: "Demo")
+        let index = ThreadSearchIndex([a, b, c, b])
+        let hits = index.search("checkout")
+        XCTAssertTrue(hits.hasDirectMatch)
+        XCTAssertTrue(hits.results(ids: ["1"], limit: 0).isEmpty)
+        XCTAssertEqual(hits.results(ids: [], limit: 1), [b])
+        XCTAssertEqual(hits.results(ids: ["1", "2", "missing", "1"]), [b, a, c])
+        XCTAssertEqual(index.search("cafe layout").results(ids: []), [b])
+        XCTAssertFalse(index.search("chekout").hasDirectMatch)
+        XCTAssertEqual(index.search("chekout").results(ids: ["1"]).first, a)
     }
 
     func testFuzzyRanking() {
@@ -481,6 +508,42 @@ final class TargetPickerTests: XCTestCase {
                        "→ " + cutTitle("Fix checkout total rounding", to: threadChipMinTitleChars) + " \u{00B7} storefront")
     }
 
+    // Compare the grouped search with the original all-pairs definition.
+    // Both sides of " · " are user text, including separators and ellipses.
+    func testChipMatchesExhaustiveComparison() {
+        let names = [
+            ChipName(title: "Fix checkout totals for winter", project: "North · Store"),
+            ChipName(title: "Fix checkout totals for summer", project: "North · Store"),
+            ChipName(title: "Fix checkout totals for winter · North", project: "Store"),
+            ChipName(title: "Fix checkout totals for winter", project: "North · Store"),
+            ChipName(title: "Plan itinerary", project: "Atlas preview design 1"),
+            ChipName(title: "Plan itinerary", project: "Atlas preview design 2"),
+            ChipName(title: "abcdefghijk", project: "Atlas"),
+            ChipName(title: "abcdefg…", project: "Atlas"),
+            ChipName(title: "Admin", project: "tools"),
+            ChipName(title: "Admin · tools", project: "Beta"),
+            ChipName(title: "Admin", project: "tools · Beta")
+        ]
+        for width in [8, 14, 22, 40] {
+            for limit in threadChipProjectSteps {
+                func reference(_ n: ChipName) -> String {
+                    let siblings = names.filter { $0.project == n.project && $0 != n }.map(\.title)
+                    let t = distinctCut(n.title, to: width, siblings: siblings)
+                    let p = limit.map { distinctCut(n.project, to: $0, siblings: Array(Set(names.map(\.project)))) } ?? n.project
+                    return "→ \(t) · \(p)"
+                }
+                for n in names {
+                    let short = reference(n)
+                    let clash = names.contains { $0 != n && reference($0) == short }
+                    let others = names.filter { $0 != n }
+                    XCTAssertEqual(threadChipLabel(title: n.title, project: n.project, chars: width,
+                                                   projectChars: limit, others: others),
+                                   clash ? "→ \(n.title) · \(n.project)" : short)
+                }
+            }
+        }
+    }
+
     func testShortTitleTellsSiblingThreadsApart() {
         let a = "Fix checkout total rounding", b = "Fix checkout tax calculation"
         let ca = distinctCut(a, to: threadChipMinTitleChars, siblings: [b])
@@ -578,4 +641,22 @@ final class TargetPickerTests: XCTestCase {
         XCTAssertGreaterThan(name.count, 40, name)
         XCTAssertLessThanOrEqual(name.count, 50, name)
     }
+}
+
+// Edits (insert, delete, change, swap two neighbours) between two short strings.
+private func editDistance(_ a: [Character], _ b: [Character]) -> Int {
+    if a.isEmpty || b.isEmpty { return max(a.count, b.count) }
+    var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
+    for i in 0...a.count { d[i][0] = i }
+    for j in 0...b.count { d[0][j] = j }
+    for i in 1...a.count {
+        for j in 1...b.count {
+            let cost = a[i - 1] == b[j - 1] ? 0 : 1
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+            }
+        }
+    }
+    return d[a.count][b.count]
 }

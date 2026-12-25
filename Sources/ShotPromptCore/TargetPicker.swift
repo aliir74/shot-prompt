@@ -33,8 +33,7 @@ public func threadDetail(_ thread: OpenThread, now: Date) -> String {
 // The other Mac a thread target is on; nil for a new
 // thread or a thread on this Mac.
 public func threadEnvironment(_ target: SendTarget, threads: [OpenThread]) -> LinkedEnvironment? {
-    guard case .thread(let id) = target else { return nil }
-    return threads.first { $0.id == id }?.environment
+    threads.first { $0.target == target }?.environment
 }
 
 // Lower case with accents dropped, so "Annelie’s" and "annelie" compare equal.
@@ -42,22 +41,20 @@ func normalized(_ text: String) -> String {
     text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
 }
 
-// Edits (insert, delete, change, swap two neighbours) between two short strings.
-func editDistance(_ a: [Character], _ b: [Character]) -> Int {
-    if a.isEmpty || b.isEmpty { return max(a.count, b.count) }
-    var d = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
-    for i in 0...a.count { d[i][0] = i }
-    for j in 0...b.count { d[0][j] = j }
-    for i in 1...a.count {
-        for j in 1...b.count {
-            let cost = a[i - 1] == b[j - 1] ? 0 : 1
-            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
-            if i > 1, j > 1, a[i - 1] == b[j - 2], a[i - 2] == b[j - 1] {
-                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
-            }
-        }
-    }
-    return d[a.count][b.count]
+// Only a distance of at most one matters. At the first mismatch, try
+// dropping a character from either string, replacing one, or swapping two.
+// Any remaining characters in the word are outside the matched prefix.
+func matchesWithOneEdit(_ term: [Character], _ word: [Character]) -> Bool {
+    guard word.count >= term.count - 1 else { return false }
+    var i = 0
+    while i < term.count && i < word.count && term[i] == word[i] { i += 1 }
+    if i >= term.count - 1 { return true }
+    let rest = term.dropFirst(i + 1)
+    return word.dropFirst(i).starts(with: rest)
+        || word.dropFirst(i + 1).starts(with: rest)
+        || word.dropFirst(i + 1).starts(with: term.dropFirst(i))
+        || (i + 1 < word.count && word[i] == term[i + 1] && word[i + 1] == term[i]
+            && word.dropFirst(i + 2).starts(with: rest.dropFirst()))
 }
 
 // Whether `term` is `word`'s first letter followed by more of its letters in order: "rvw" in "review".
@@ -68,50 +65,69 @@ func isWordSubsequence(_ term: [Character], of word: [Character]) -> Bool {
     return rest.isEmpty
 }
 
-// How well one typed word matches, best first: the start of a word (100),
-// anywhere (70), one typo in a word's start (40, for 4+ letters), a word's
-// letters in order or the first letters of words in a row (30). nil: no match.
-func termScore(_ term: String, text: String, words: [[Character]]) -> Int? {
-    let t = Array(term)
-    if words.contains(where: { $0.starts(with: t) }) { return 100 }
-    if text.contains(term) { return 70 }
-    if t.count >= 4, words.contains(where: { w in
-        (t.count - 1...t.count + 1).contains { n in n <= w.count && editDistance(t, Array(w.prefix(n))) <= 1 }
-    }) { return 40 }
-    if t.count >= 2 {
-        if words.contains(where: { isWordSubsequence(t, of: $0) }) { return 30 }
-        let initials = words.compactMap(\.first)
-        if initials.count >= t.count, (0...initials.count - t.count).contains(where: {
-            Array(initials[$0..<$0 + t.count]) == t
-        }) { return 30 }
+private struct SearchTerm {
+    let text: String
+    let letters: [Character]
+
+    static func parse(_ query: String) -> [SearchTerm] {
+        normalized(query).split(whereSeparator: \.isWhitespace).map {
+            SearchTerm(text: String($0), letters: Array($0))
+        }
     }
-    return nil
 }
 
-// How well the query matches the fields, higher is better, or nil when a typed
-// word matches nothing. Words match in any order and in any field, ignoring
-// case and accents. An empty query matches everything with 0.
-public func fuzzyScore(_ query: String, fields: [String]) -> Int? {
-    let text = normalized(fields.joined(separator: "\n"))
-    let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(Array.init)
-    var total = 0
-    for term in normalized(query).split(whereSeparator: \.isWhitespace) {
-        guard let s = termScore(String(term), text: text, words: words) else { return nil }
-        total += s
+private struct SearchText {
+    let text: String
+    let words: [[Character]]
+
+    init(_ fields: [String]) {
+        text = normalized(fields.joined(separator: "\n"))
+        words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(Array.init)
     }
-    return total
+
+    // Best first: word prefix, substring, one typo in a prefix, then a
+    // subsequence or consecutive initials. All query terms must match.
+    private func score(_ term: SearchTerm) -> Int? {
+        let t = term.letters
+        if words.contains(where: { $0.starts(with: t) }) { return 100 }
+        if text.contains(term.text) { return 70 }
+        if t.count >= 4, words.contains(where: { matchesWithOneEdit(t, $0) }) { return 40 }
+        if t.count >= 2 {
+            if words.contains(where: { isWordSubsequence(t, of: $0) }) { return 30 }
+            if words.count >= t.count, (0...words.count - t.count).contains(where: { start in
+                t.indices.allSatisfy { words[start + $0].first == t[$0] }
+            }) { return 30 }
+        }
+        return nil
+    }
+
+    func score(_ terms: [SearchTerm]) -> Int? {
+        var total = 0
+        for term in terms {
+            guard let s = score(term) else { return nil }
+            total += s
+        }
+        return total
+    }
+}
+
+public func fuzzyScore(_ query: String, fields: [String]) -> Int? {
+    SearchText(fields).score(SearchTerm.parse(query))
 }
 
 public func matchesQuery(_ query: String, fields: [String]) -> Bool {
     fuzzyScore(query, fields: fields) != nil
 }
 
-// The items that match the query, best match first; equal scores keep their order.
+// Swift's sort is stable, so equally good matches stay in catalog order.
+private func ranked<T>(_ items: [T], query: String, text: (T) -> SearchText) -> [T] {
+    let terms = SearchTerm.parse(query)
+    return items.compactMap { item in text(item).score(terms).map { ($0, item) } }
+        .sorted { $0.0 > $1.0 }.map(\.1)
+}
+
 public func rankedMatches<T>(_ items: [T], query: String, fields: (T) -> [String]) -> [T] {
-    items.enumerated()
-        .compactMap { i, item in fuzzyScore(query, fields: fields(item)).map { (i, $0, item) } }
-        .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
-        .map(\.2)
+    ranked(items, query: query) { SearchText(fields($0)) }
 }
 
 private func directMatch(_ query: String) -> (OpenThread) -> Bool {
@@ -122,30 +138,68 @@ private func directMatch(_ query: String) -> (OpenThread) -> Bool {
     }
 }
 
-// Keep T3 message hits even if no word appears in the title. Prefer direct
-// title matches to message hits, and both to typo-only matches.
+// Prepared once per popup on a background queue. No titles, queries or
+// message text are written to disk. The order is the database's recency order.
+public struct ThreadSearchIndex {
+    private let rows: [(thread: OpenThread, text: SearchText)]
+    private let byID: [String: OpenThread]
+
+    public init(_ threads: [OpenThread]) {
+        rows = threads.map { ($0, SearchText([$0.title, $0.project])) }
+        byID = Dictionary(threads.filter { $0.environment == nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    public func search(_ query: String) -> ThreadMatches {
+        let titles = ranked(rows, query: query) { $0.text }.map(\.thread)
+        return ThreadMatches(direct: titles.filter(directMatch(query)), titles: titles, byID: byID)
+    }
+}
+
+// Direct hits cannot be displaced by later message hits. Until those arrive,
+// a typo-only result is provisional and must not be picked by Return.
+public struct ThreadMatches {
+    fileprivate let direct: [OpenThread]
+    fileprivate let titles: [OpenThread]
+    fileprivate let byID: [String: OpenThread]
+
+    public var hasDirectMatch: Bool { !direct.isEmpty }
+
+    public func results(ids: [String], limit: Int = .max) -> [OpenThread] {
+        guard limit > 0 else { return [] }
+        var rows: [OpenThread] = []
+        var seen = Set<SendTarget>()
+        for batch in [direct, ids.compactMap({ byID[$0] }), titles] {
+            for row in batch where seen.insert(row.target).inserted {
+                rows.append(row)
+                if rows.count == limit { return rows }
+            }
+        }
+        return rows
+    }
+}
+
 public func localSearchResults(query: String, catalog: [OpenThread], ids: [String]) -> [OpenThread] {
-    let lookup = Dictionary(catalog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let titles = rankedMatches(catalog, query: query) { [$0.title, $0.project] }
-    let direct = titles.filter(directMatch(query))
-    var seen = Set<String>()
-    return (direct + ids.compactMap { lookup[$0] } + titles).filter { seen.insert($0.id).inserted }
+    ThreadSearchIndex(catalog).search(query).results(ids: ids)
 }
 
 // Interleave the two sources so a full page of local results can't hide a linked Mac.
-public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], query: String = "") -> [OpenThread] {
-    var seen = Set<String>()
+public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], query: String = "",
+                                  cachedLinked: [OpenThread] = []) -> [OpenThread] {
+    var seen = Set<SendTarget>()
     var results: [OpenThread] = []
-    let known = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    // The linked search response can omit project, activity and state.
+    // Use the list only for metadata, never to add unreturned candidates.
+    let metadata = remote.isEmpty ? local : local + cachedLinked
+    let known = Dictionary(metadata.map { ($0.target, $0) }, uniquingKeysWith: { first, _ in first })
     for i in 0..<max(local.count, remote.count) {
-        for batch in [local, remote] where i < batch.count && seen.insert(batch[i].id).inserted {
+        for batch in [local, remote] where i < batch.count && seen.insert(batch[i].target).inserted {
             let row = batch[i]
-            if let cached = known[row.id], row.environment != nil, cached.environment == row.environment {
+            if let cached = known[row.target], row.environment != nil {
                 results.append(OpenThread(id: row.id, title: row.title, project: row.project.isEmpty ? cached.project : row.project,
                                           updatedAt: row.updatedAt ?? cached.updatedAt, environment: row.environment,
                                           state: row.state == .active ? cached.state : row.state))
             } else {
-                results.append(known[row.id] ?? row)
+                results.append(known[row.target] ?? row)
             }
         }
     }
@@ -217,12 +271,12 @@ public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoo
                       results: [OpenThread]? = nil) -> [PopupRow] {
     let blank = query.allSatisfy(\.isWhitespace)
     var shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
-    if blank, case .thread(let id) = current,
-       let index = shownThreads.firstIndex(where: { $0.id == id }), index >= maxThreads {
+    if blank, case .thread = current,
+       let index = shownThreads.firstIndex(where: { $0.target == current }), index >= maxThreads {
         shownThreads.insert(shownThreads.remove(at: index), at: 0)
     }
     let threadRows = shownThreads.prefix(blank ? maxThreads : 50).map {
-        PopupRow.item(PopupItem(target: .thread(id: $0.id), title: $0.title, detail: threadDetail($0, now: now),
+        PopupRow.item(PopupItem(target: $0.target, title: $0.title, detail: threadDetail($0, now: now),
                                 toolTip: "\($0.title) · \($0.project)", state: $0.state, linked: $0.environment != nil))
     }
     var currentRoot: String?
@@ -296,7 +350,7 @@ public func addedFolderTarget(_ added: [String], entries: [PickerEntry]) -> Send
 public func sendArguments(_ target: SendTarget, app: Target, defaultRoot: String) -> (cwd: String, thread: String?) {
     switch target {
     case .newThread(let root): return (root, nil)
-    case .thread(let id): return (defaultRoot, app.addsToThreads ? id : nil)
+    case .thread(let id, _): return (defaultRoot, app.addsToThreads ? id : nil)
     }
 }
 
@@ -360,7 +414,7 @@ public func rememberedTarget(_ last: LastTarget?, minutes: Int, now: Date, threa
                              entries: [PickerEntry]) -> SendTarget? {
     guard let last, now.timeIntervalSince(last.at) < Double(minutes * 60) else { return nil }
     switch last.target {
-    case .thread(let id): return threads.contains { $0.id == id } ? last.target : nil
+    case .thread: return threads.contains { $0.target == last.target } ? last.target : nil
     case .newThread(let root): return entries.contains { $0.root == root } ? last.target : nil
     }
 }
@@ -405,8 +459,9 @@ public struct ChipName: Equatable {
 // first differing character in view.
 public func distinctCut(_ title: String, to chars: Int, siblings: [String] = []) -> String {
     let plain = cutTitle(title, to: chars)
+    guard title.count > chars else { return plain }
     let clashing = siblings.filter { $0 != title && cutTitle($0, to: chars) == plain }
-    guard !clashing.isEmpty, title.count > chars else { return plain }
+    guard !clashing.isEmpty else { return plain }
     // Names made of parts ("service-production-us-east-1-cluster-b") that
     // differ in more than one place keep every differing part.
     if let parts = differingParts(title, clashing: clashing), parts.count <= chars + 8 { return parts }
@@ -466,11 +521,42 @@ func differingParts(_ name: String, clashing: [String]) -> String? {
 // Project sizes the chip tries, longest first; nil is the whole name.
 public let threadChipProjectSteps: [Int?] = [nil, 24, 16, 12]
 
-func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipName]) -> String {
-    let siblings = all.filter { $0.project == n.project && $0 != n }.map(\.title)
-    let projects = Array(Set(all.map(\.project)))
-    let project = projectChars.map { distinctCut(n.project, to: $0, siblings: projects) } ?? n.project
-    return "→ \(distinctCut(n.title, to: chars, siblings: siblings)) \u{00B7} \(project)"
+// Compare only names that can end in the same displayed project. Reuse the
+// grouping across all widths tried by the fitter, never across captures.
+private struct ChipNames {
+    let me: ChipName
+    let titles: [String: [String]]
+
+    init(title: String, project: String, others: [ChipName]) {
+        me = ChipName(title: title, project: project)
+        var groups = [project: [title]]
+        for n in others { groups[n.project, default: []].append(n.title) }
+        titles = groups
+    }
+
+    func label(chars: Int, projectChars: Int?) -> String {
+        let projects = Array(titles.keys)
+        func shown(_ project: String) -> String {
+            projectChars.map { distinctCut(project, to: $0, siblings: projects) } ?? project
+        }
+
+        // init always seeds this group with the current title.
+        let title = distinctCut(me.title, to: chars, siblings: titles[me.project]!)
+        let label = "→ \(title) · \(shown(me.project))"
+        for (project, names) in titles {
+            let suffix = " · " + shown(project)
+            // A project or a title can itself contain the separator.
+            guard label.hasSuffix(suffix) else { continue }
+            let grouped = Dictionary(grouping: names) { cutTitle($0, to: chars) }
+            for (plain, siblings) in grouped {
+                for other in siblings where other != me.title || project != me.project {
+                    let cut = siblings.count == 1 ? plain : distinctCut(other, to: chars, siblings: siblings)
+                    if "→ " + cut + suffix == label { return "→ \(me.title) · \(me.project)" }
+                }
+            }
+        }
+        return label
+    }
 }
 
 // The thread chip's label with the title cut to `chars` and the project to
@@ -479,13 +565,7 @@ func shortChipLabel(_ n: ChipName, chars: Int, projectChars: Int?, all: [ChipNam
 // of theirs at the same sizes, the whole title and project show instead.
 public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars,
                             projectChars: Int? = nil, others: [ChipName] = []) -> String {
-    let me = ChipName(title: title, project: project)
-    let all = others + [me]
-    let label = shortChipLabel(me, chars: chars, projectChars: projectChars, all: all)
-    let clash = others.contains {
-        $0 != me && shortChipLabel($0, chars: chars, projectChars: projectChars, all: all) == label
-    }
-    return clash ? "→ \(title) \u{00B7} \(project)" : label
+    ChipNames(title: title, project: project, others: others).label(chars: chars, projectChars: projectChars)
 }
 
 // The smallest label the chip shows; the footer makes room for it.
@@ -508,9 +588,10 @@ public func fitThreadChipLabel(title: String, project: String, others: [ChipName
 public func distinctThreadChipLabel(title: String, project: String, others: [ChipName] = [],
                                     maxTitleChars: Int = threadChipTitleChars,
                                     fits: (String) -> Bool) -> String? {
+    let names = ChipNames(title: title, project: project, others: others)
     for pc in threadChipProjectSteps {
         for chars in stride(from: max(maxTitleChars, threadChipMinTitleChars), through: threadChipMinTitleChars, by: -1) {
-            let label = threadChipLabel(title: title, project: project, chars: chars, projectChars: pc, others: others)
+            let label = names.label(chars: chars, projectChars: pc)
             if fits(label) { return label }
         }
     }
@@ -526,12 +607,12 @@ public func lateMatchKeepsTarget(hasText: Bool, picked: Bool) -> Bool {
 public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry],
                        app: Target = .command) -> TargetChip {
     switch target {
-    case .thread(let id):
-        guard let t = threads.first(where: { $0.id == id }) else {
+    case .thread:
+        guard let t = threads.first(where: { $0.target == target }) else {
             return TargetChip(label: "→ thread", toThread: true, toolTip: "Adds to an open thread (Tab to change)")
         }
         // The project too, so the chip alone says where it goes.
-        let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+        let others = threads.filter { $0.target != t.target }.map { ChipName(title: $0.title, project: $0.project) }
         let mac = t.environment.map { " on \($0.label)" } ?? ""
         return TargetChip(label: threadChipLabel(title: t.title, project: t.project, others: others), toThread: true,
                           toolTip: "Adds to: \(t.title) · \(t.project)\(mac) (Tab to change)")
@@ -559,8 +640,8 @@ public func targetHint(hasPicker: Bool, app: Target = .command, target: SendTarg
 // The line under the prompt in a reply panel's header: where the reply comes from.
 public func replySubtitle(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry]) -> String {
     switch target {
-    case .thread(let id):
-        guard let t = threads.first(where: { $0.id == id }) else { return "in an open T3 thread" }
+    case .thread:
+        guard let t = threads.first(where: { $0.target == target }) else { return "in an open T3 thread" }
         return "in \(t.title) \u{00B7} \(t.project)"
     case .newThread(let root):
         let name = entries.first { $0.root == root }?.name ?? (root as NSString).lastPathComponent
@@ -642,7 +723,7 @@ public func threadName(_ t: OpenThread, threads: [OpenThread],
                        fits: (String) -> Bool = { $0.count <= 48 }) -> String {
     let full = "\(t.title) \u{00B7} \(t.project)"
     if fits(full) { return full }
-    let others = threads.filter { $0.id != t.id }.map { ChipName(title: $0.title, project: $0.project) }
+    let others = threads.filter { $0.target != t.target }.map { ChipName(title: $0.title, project: $0.project) }
     let label = fitThreadChipLabel(title: t.title, project: t.project, others: others,
                                    maxTitleChars: t.title.count) { fits(String($0.dropFirst(2))) }
     return String(label.dropFirst(2))
@@ -651,7 +732,7 @@ public func threadName(_ t: OpenThread, threads: [OpenThread],
 public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
                         t3Installed: Bool = true) -> SendOutcome {
     guard ok else { return .failure(sendFailure(output: output, t3Installed: t3Installed)) }
-    guard case .thread(let id) = target else { return .close }
-    guard let t = threads.first(where: { $0.id == id }) else { return .notice("✓ Added to thread") }
+    guard case .thread = target else { return .close }
+    guard let t = threads.first(where: { $0.target == target }) else { return .notice("✓ Added to thread") }
     return .notice("✓ Added to " + threadName(t, threads: threads))
 }
