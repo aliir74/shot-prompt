@@ -15,13 +15,11 @@ import sys
 import tempfile
 import zlib
 
+from lock import locked
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BASE = "125f8bfcc72e3cc996c128bbbca81cc77b2a07b9"
-
-
-def locked(*cmd, **kwargs):
-    return subprocess.run([sys.executable, HERE / "lock.py", *cmd], check=True, **kwargs)
 
 
 def fixture(home):
