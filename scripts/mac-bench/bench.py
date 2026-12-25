@@ -76,6 +76,7 @@ def fixture(home):
 case "$1" in
   --list-models) echo '{"models":[{"instance":"demo","provider":"Demo","id":"demo","name":"Example","efforts":[]}],"instance":"demo","model":"demo"}' ;;
   --list-threads)
+    if [ -f "$HOME/fail-list" ]; then exit 7; fi
     case "$2" in
       --search-threads=harbor) echo '[{"environmentId":"peer","environment":"Demo Mac","id":"linked","title":"Harbor","project":"Atlas","updatedAt":"2026-12-20T12:00:00.000Z"}]' ;;
       *) echo '[]' ;;
@@ -141,9 +142,11 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
         assert code.count(monitor) == 1
         code = code.replace(monitor, "recordKeyMonitor")
         code = code.replace("p.isKeyWindow, let f = self.field", "testHasKeys, let f = self.field")
+        code = code.replace("pop.window.isKeyWindow, let editor", "testHasKeys, let editor")
         code = code.replace("    private var pending: Int", "    fileprivate var pending: Int")
-        driver = driver.replace("// CHECK_HANDOFF", "try checkHandoff()")
+        driver = driver.replace("// CHECK_HANDOFF", "try checkHandoff()\n        try checkRenamedDestination()")
         driver = driver.replace("// CHECK_QUEUED", "precondition(popup == nil)")
+        driver = driver.replace("// CHECK_FAILED_LISTING", "try checkFailedListing()")
         code += (HERE / "Keyboard.swift").read_text()
     if "func decodeThenShow(" not in code:
         driver = driver.replace("decodeThenShow(", "show(")

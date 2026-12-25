@@ -1,4 +1,6 @@
 
+import SQLite3
+
 // Included only in the offscreen test copy. Deliver AppKit key events to
 // the registered local monitor without posting to the system event queue.
 private var testHasKeys = false
@@ -14,7 +16,7 @@ extension Controller {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                              context: nil, characters: String(c), charactersIgnoringModifiers: String(c),
-                             isARepeat: false, keyCode: c == " " ? 49 : 0)!
+                             isARepeat: false, keyCode: c == "\t" ? 48 : c == " " ? 49 : 0)!
         }
         for text in ["Ch", "Check total 12", String(repeating: "Check café 1234 ", count: 64)] {
             decodeThenShow(home.appendingPathComponent("fixture.png"))
@@ -39,6 +41,80 @@ extension Controller {
             testHasKeys = false
             let unfocused = key(retiredIcon!, "y")
             precondition(monitor!(unfocused) === unfocused && field?.string == text)
+            dismiss()
+        }
+
+        decodeThenShow(home.appendingPathComponent("fixture.png"))
+        pump { self.icon != nil }
+        testHasKeys = true
+        for event in "hi\tcheck".map({ key(icon!, $0) }) {
+            precondition(monitor!(event) == nil)
+        }
+        precondition(field?.string == "hi" && popup?.search.stringValue == "check")
+        let foreign = key(Self.panelShell().0, "x")
+        precondition(monitor!(foreign) === foreign)
+        testHasKeys = false
+        let unfocused = key(retiredIcon!, "z")
+        precondition(monitor!(unfocused) === unfocused && popup?.search.stringValue == "check")
+        dismiss()
+    }
+
+    func checkRenamedDestination() throws {
+        let file = home.appendingPathComponent("fixture.png")
+        let destination = SendTarget.thread(id: "demo-0")
+        let received = home.appendingPathComponent("received")
+        let original = try Data(contentsOf: received)
+        lastTarget = nil
+        decodeThenShow(file)
+        pump { self.icon != nil }
+        expand()
+        let f = field!
+        f.insertText("Check totals", replacementRange: NSRange(location: 0, length: 0))
+        openPopup()
+        pick(destination)
+        precondition(target == destination && popup == nil)
+        var db: OpaquePointer?
+        precondition(config.t3Database == home.appendingPathComponent("demo.db").path)
+        precondition(sqlite3_open(config.t3Database, &db) == SQLITE_OK)
+        let sql = "UPDATE orchestration_v2_projection_threads SET title='Updated totals' WHERE thread_id='demo-0'"
+        precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        defer {
+            let restore = "UPDATE orchestration_v2_projection_threads SET title='Review dashboard filters 0000' WHERE thread_id='demo-0'"
+            precondition(sqlite3_exec(db, restore, nil, nil, nil) == SQLITE_OK)
+            sqlite3_close(db)
+        }
+        send(shift: false)
+        precondition(statusText.contains("Thread changed") && f.isEditable)
+        openPopup()
+        pump { self.popup?.rows.contains { row in
+            if case .item(let item) = row { return item.target == destination && item.title == "Updated totals" }
+            return false
+        } == true }
+        closePopup(refocus: true)
+        send(shift: false)
+        precondition(statusText.contains("Thread changed") && f.isEditable && f.string == "Check totals")
+        let unchanged = try Data(contentsOf: received)
+        precondition(unchanged == original)
+        openPopup()
+        pick(destination)
+        precondition(popup == nil && target == destination && searchPick?.title == "Updated totals")
+        precondition(chip?.toolTip?.contains("Updated totals") == true)
+        dismiss()
+    }
+
+    func checkFailedListing() throws {
+        let marker = home.appendingPathComponent("fail-list")
+        try Data().write(to: marker)
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let remembered = SendTarget.thread(id: "linked", environmentID: "peer")
+        for typed in [false, true] {
+            decodeThenShow(home.appendingPathComponent("fixture.png"))
+            pump { self.icon != nil }
+            expand()
+            precondition(target == remembered)
+            if typed { field!.insertText("Continue", replacementRange: NSRange(location: 0, length: 0)) }
+            pump { self.linkedListingComplete != nil }
+            precondition(linkedListingComplete == false && target == remembered)
             dismiss()
         }
     }

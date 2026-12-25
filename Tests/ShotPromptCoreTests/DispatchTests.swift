@@ -11,6 +11,25 @@ final class DispatchTests: XCTestCase {
 
     let home = URL(fileURLWithPath: "/Users/someone")
 
+    func testPartialLinkedListRetainsDestinationsUntilAConfirmedEmptyReply() throws {
+        let last = OpenThread(id: "a", title: "Existing", project: "Demo",
+                              environment: LinkedEnvironment(id: "home", label: "Home"))
+        let bin = try script("""
+            echo 't3-dispatch: Home: unavailable' >&2
+            echo '[{"environmentId":"work","environment":"Work","id":"a","title":"New","project":"Demo","updatedAt":""}]'
+            """)
+        for args in [listThreadsArguments, listThreadsArguments + ["--search-threads=demo"]] {
+            let r = runDispatcher(executable: bin, arguments: args, environment: [:], home: home, search: SearchRequest())
+            XCTAssertTrue(r.ok)
+            let reply = LinkedThreadListing(ok: r.ok, output: r.output)
+            XCTAssertFalse(reply.complete)
+            XCTAssertEqual(reply.refreshing([last]).map { $0.environment?.id }, ["work", "home"])
+        }
+        XCTAssertEqual(LinkedThreadListing(ok: false, output: "[]").refreshing([last]), [last])
+        XCTAssertEqual(LinkedThreadListing(ok: true, output: "broken").refreshing([last]), [last])
+        XCTAssertEqual(LinkedThreadListing(ok: true, output: "[]").refreshing([last]), [])
+    }
+
     func testSearchCancellationTimeoutAndWarnings() throws {
         let request = SearchRequest()
         request.cancel()

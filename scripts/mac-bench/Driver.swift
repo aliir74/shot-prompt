@@ -242,6 +242,7 @@ extension Controller {
         precondition(args == ["--thread", "linked", "--environment", "peer", "--cwd", config.threadCwd,
                               "--image", first.path, "--image", second.path, "--", expectedPrompt])
         dismiss()
+        // CHECK_FAILED_LISTING
     }
 
     func prepare() {

@@ -1,15 +1,15 @@
 # Mac capture and picker benchmark
 
-Reproduce the recorded comparison on macOS from a checkout that contains both commits. Use a fresh output directory.
+Compare the current source with the original base on macOS. Use a fresh output directory.
 
 ```bash
 python3 scripts/mac-bench/bench.py "$TMPDIR/shotprompt-$(uuidgen)" \
-    --candidate 57d48c7f436165f2ea3bb3a162a9a3f71793fe20 --warm 10 --frames
+    --warm 10 --frames
 python3 scripts/mac-bench/bench.py "$TMPDIR/shotprompt-$(uuidgen)" \
-    --candidate 57d48c7f436165f2ea3bb3a162a9a3f71793fe20 --warm 10 --direct
+    --warm 10 --direct
 ```
 
-The default base is `125f8bfcc72e3cc996c128bbbca81cc77b2a07b9`, the original `origin/main`. Omit `--candidate` to compare the current sources. Omit `--frames` to skip separate offscreen captures. The driver depends on the Mac source layout at these revisions.
+The default base is `125f8bfcc72e3cc996c128bbbca81cc77b2a07b9`, the original `origin/main`. Use `--candidate REV` for another available revision. Omit `--frames` to skip separate offscreen captures. The driver depends on the Mac source layout at these revisions. The checked-in CSVs and tables below are historical measurements of development build `57d48c7`. The commands above produce new measurements and work after a squash merge.
 
 - The runner copies each version to a temporary directory and builds with `swift build -c release -j 2 --product ShotPrompt`. [lock.py](lock.py) takes an exclusive lock on the shared lock file separately for each build, timed run and capture.
 - Each executable runs the real AppKit views and controller offscreen. The runner substitutes [Driver.swift](Driver.swift) for normal startup in the disposable copy. It disables ordering windows onto the display, taking keys, capture animations and accessibility announcements. It supplies no foreground app. The installed app, capture directories, clipboard, live database, login items and receiver are outside the test.

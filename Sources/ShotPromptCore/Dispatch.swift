@@ -92,7 +92,13 @@ public func runDispatcher(executable: String, arguments: [String], environment: 
     childEnv["PATH"] = childPath(home: home)
     task.environment = childEnv
     let pipe = Pipe()
-    if search != nil && arguments.first != "--list-models" { task.standardError = FileHandle.nullDevice } else { task.standardError = pipe }
+    // A linked list can exit successfully after skipping a failed Mac.
+    // Keep its warnings alongside the JSON. Local ID search needs pure JSON.
+    if search != nil && arguments.first != "--list-models" && arguments.first != "--list-threads" {
+        task.standardError = FileHandle.nullDevice
+    } else {
+        task.standardError = pipe
+    }
     let data: Data
     do { data = try runAndDrain(task, output: pipe, search: search) }
     catch { return (false, error.localizedDescription) }

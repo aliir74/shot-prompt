@@ -1,7 +1,7 @@
 // One session per text edit. A late reply belongs to the session that
 // launched it. Empty answers count as answers, missing ones do not.
 public struct PickerSearch {
-    public enum Source: Hashable { case titles, messages, linked }
+    public enum Source: Hashable { case titles, messages, linked, listing }
 
     private var waiting: Set<Source>
     private var direct = false
@@ -11,8 +11,14 @@ public struct PickerSearch {
 
     public init() { waiting = [] }
 
-    public init(live: Bool) {
+    public init(live: Bool, listingComplete: Bool? = true) {
         waiting = live ? [.titles, .messages, .linked] : [.titles]
+        // The dispatcher's unfiltered list can report an unreachable Mac
+        // even when its query returns a successful empty array.
+        if live {
+            if let listingComplete { incomplete = !listingComplete }
+            else { waiting.insert(.listing) }
+        }
     }
 
     public var pending: Int { waiting.count }

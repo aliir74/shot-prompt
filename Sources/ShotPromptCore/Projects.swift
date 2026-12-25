@@ -172,19 +172,42 @@ public func recentDestinations(local: [OpenThread], linked: [OpenThread]) -> [Op
     }.map(\.element)
 }
 
+// A partial list can still contain fresh rows from reachable Macs. Preserve
+// the other destinations until the dispatcher confirms a complete list.
+public struct LinkedThreadListing {
+    public let rows: [OpenThread]
+    public let complete: Bool
+
+    public init(ok: Bool, output: String) {
+        let decoded = ok ? linkedSearchResponse(output) : nil
+        rows = decoded ?? []
+        complete = decoded != nil && !output.split(separator: "\n").contains { $0.hasPrefix("t3-dispatch:") }
+    }
+
+    public func refreshing(_ previous: [OpenThread]) -> [OpenThread] {
+        complete ? rows : recentDestinations(local: rows, linked: previous)
+    }
+}
+
 // How many threads the picker lists.
 public let maxThreads = 4
 
 // How many open threads the picker reads, so a search finds old ones too.
 public let maxLoadedThreads = 2000
 
-// Recent destinations exclude settled threads. Search includes them but still
-// omits deleted and archived rows, side chats and subagents.
-public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false) -> [OpenThread] {
+// Include the selected thread even when settled or beyond the recent list.
+// Refresh it from the same catalog so an old title cannot mask a rename.
+public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false,
+                        including selectedID: String? = nil) -> [OpenThread] {
     guard let db = openCatalog(databasePath) else { return [] }
     defer { sqlite3_close(db) }
     sqlite3_busy_timeout(db, 500)
-    return readThreads(db, limit: limit, includeSettled: includeSettled) ?? []
+    var rows = readThreads(db, limit: limit, includeSettled: includeSettled) ?? []
+    if let selectedID, !rows.contains(where: { $0.id == selectedID }),
+       let current = readThreads(db, limit: 1, includeSettled: true, id: selectedID)?.first {
+        rows.append(current)
+    }
+    return rows
 }
 
 private func openCatalog(_ path: String) -> OpaquePointer? {

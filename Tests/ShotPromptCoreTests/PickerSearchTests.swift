@@ -51,6 +51,29 @@ final class PickerSearchTests: XCTestCase {
         XCTAssertTrue(offline.takePick())
     }
 
+    func testListingFailurePreventsEarlyPickEvenIfTheQueryExitedSuccessfully() {
+        for complete in [true, false] {
+            for listingFirst in [true, false] {
+                var search = PickerSearch(live: true, listingComplete: listingFirst ? complete : nil)
+                search.requestPick()
+                for part in [PickerSearch.Source.titles, .messages, .linked] { search.finish(part) }
+                if !listingFirst {
+                    XCTAssertTrue(search.provisional)
+                    XCTAssertFalse(search.takePick())
+                    XCTAssertTrue(search.finish(.listing, failed: !complete))
+                }
+                XCTAssertEqual(search.incomplete, !complete)
+                XCTAssertEqual(search.takePick(), complete)
+                XCTAssertFalse(search.takePick())
+            }
+        }
+        var direct = PickerSearch(live: true, listingComplete: nil)
+        direct.requestPick()
+        direct.finish(.titles, directMatch: true)
+        XCTAssertTrue(direct.takePick())
+        XCTAssertFalse(direct.provisional)
+    }
+
     func testTimeoutAndLateAnswerCannotCommitAGuess() {
         var search = PickerSearch(live: true)
         search.finish(.titles)
