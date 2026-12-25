@@ -2356,8 +2356,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         retiredIcon = i
         i.keyable = false
         i.ignoresMouseEvents = true
-        let retired = (i.childWindows ?? []) + [i]
-        retired.forEach { $0.alphaValue = 0 }
+        ((i.childWindows ?? []) + [i]).forEach { $0.alphaValue = 0 }
         let width = PanelMetrics.width, thumb = PanelMetrics.thumb
         // Made while the icon showed, when there was time; else now.
         let (p, content) = spare ?? Self.panelShell()
@@ -2522,10 +2521,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         p.orderFrontRegardless()
         p.makeKey()
         p.makeFirstResponder(f)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            if self?.retiredIcon === i { self?.retiredIcon = nil }
-            retired.forEach { $0.orderOut(nil) }
-        }
+        finishHandoff(i)
 
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: p, queue: .main
@@ -2537,6 +2533,24 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             self?.dismissIfEmpty()
         }
         armIdle()
+    }
+
+    // The timer only schedules a check. Under load a queued burst can
+    // take longer than a frame (or even 200 ms) to drain. Peek without
+    // consuming or reordering input. New keys now address the composer.
+    private func finishHandoff(_ retired: PromptPanel) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            if let self, self.retiredIcon === retired {
+                if NSApp.nextEvent(matching: .keyDown, until: .distantPast,
+                                   inMode: .default, dequeue: false)?.window === retired {
+                    self.finishHandoff(retired)
+                    return
+                }
+                self.retiredIcon = nil
+            }
+            retired.childWindows?.forEach { $0.orderOut(nil) }
+            retired.orderOut(nil)
+        }
     }
 
     // While a menu is open, the empty-panel timers and observers must not close the panel.
