@@ -259,7 +259,8 @@ final class PhoneTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         try incoming.save(to: url)
-        for source in [nil, "", "Reader", "com.example.reader&input=other", Bundle.main.bundleIdentifier] {
+        for source in [nil, "", "Reader", "com.example.reader&input=other", "com.apple.springboard",
+                       "com.apple.SpringBoard", Bundle.main.bundleIdentifier, Bundle.main.bundleIdentifier?.uppercased()] {
             let composer = Composer(defaults: .standard)
             try composer.receiveCapture(url, returnApp: source)
             composer.receipt = PhoneReceipt(.sent, "Sent")

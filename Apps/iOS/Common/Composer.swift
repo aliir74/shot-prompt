@@ -192,7 +192,8 @@ final class Composer: ObservableObject {
     }
 
     private func rememberSource(_ id: String?, images: [Data]) {
-        guard let id, id != Bundle.main.bundleIdentifier,
+        guard let id, id.lowercased() != Bundle.main.bundleIdentifier?.lowercased(),
+              id.lowercased() != "com.apple.springboard",
               id.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil else { return }
         var components = URLComponents()
         components.scheme = "shortcuts"
