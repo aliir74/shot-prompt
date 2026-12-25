@@ -208,7 +208,6 @@ public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, inc
                         including selectedID: String? = nil) -> [OpenThread] {
     guard let db = openCatalog(databasePath) else { return [] }
     defer { sqlite3_close(db) }
-    sqlite3_busy_timeout(db, 500)
     var rows = readThreads(db, limit: limit, includeSettled: includeSettled) ?? []
     if let selectedID, !rows.contains(where: { $0.id == selectedID }),
        let current = readThreads(db, limit: 1, includeSettled: true, id: selectedID)?.first {
@@ -223,6 +222,9 @@ private func openCatalog(_ path: String) -> OpaquePointer? {
         sqlite3_close(db)
         return nil
     }
+    // Confirmation reads must tolerate the same brief checkpoint locks
+    // as the catalog. A failed read is not proof that a thread changed.
+    sqlite3_busy_timeout(db, 500)
     return db
 }
 
@@ -271,11 +273,14 @@ private func readThreads(_ db: OpaquePointer, limit: Int, includeSettled: Bool, 
 
 // A missing, moved, archived or renamed thread requires another explicit
 // choice. Activity and snooze updates alone do not change a destination.
-public func currentThread(_ thread: OpenThread, databasePath: String) -> Bool {
-    guard thread.environment == nil, let db = openCatalog(databasePath) else { return false }
+public enum ThreadValidation { case current, changed, unavailable }
+
+public func validateThread(_ thread: OpenThread, databasePath: String) -> ThreadValidation {
+    guard thread.environment == nil, let db = openCatalog(databasePath) else { return .unavailable }
     defer { sqlite3_close(db) }
-    let row = readThreads(db, limit: 1, includeSettled: true, id: thread.id)?.first
-    return row?.title == thread.title && row?.project == thread.project
+    guard let rows = readThreads(db, limit: 1, includeSettled: true, id: thread.id) else { return .unavailable }
+    guard let row = rows.first, row.title == thread.title, row.project == thread.project else { return .changed }
+    return .current
 }
 
 // Confined to one serial worker. data_version is comparable only on the same
@@ -298,7 +303,6 @@ public final class ThreadCatalog {
         }
         if connection == nil { connection = openCatalog(path) }
         guard let db = connection else { return nil }
-        sqlite3_busy_timeout(db, 500)
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "PRAGMA data_version", -1, &statement, nil) == SQLITE_OK,

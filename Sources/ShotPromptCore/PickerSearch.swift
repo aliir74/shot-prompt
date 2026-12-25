@@ -46,6 +46,9 @@ public struct PickerSearch {
             // the first row, even one with the same ID on another Mac.
             return rows.indices.first { popupChoice(rows, at: $0) == manual }
         }
+        // A refreshed blank picker may have lost the draft's thread.
+        // Return must not pick the first unrelated recent thread instead.
+        if case .thread = current { return rows.indices.first { popupTarget(rows, at: $0) == current } }
         return provisional ? nil : popupSelection(rows, current: current)
     }
 

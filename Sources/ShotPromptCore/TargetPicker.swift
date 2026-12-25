@@ -183,14 +183,18 @@ public func localSearchResults(query: String, catalog: [OpenThread], ids: [Strin
 }
 
 // Interleave the two sources so a full page of local results can't hide a linked Mac.
-public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], query: String = "") -> [OpenThread] {
+public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], query: String = "",
+                                  cachedLinked: [OpenThread] = []) -> [OpenThread] {
     var seen = Set<SendTarget>()
     var results: [OpenThread] = []
-    let known = Dictionary(local.map { ($0.target, $0) }, uniquingKeysWith: { first, _ in first })
+    // The linked search response can omit project, activity and state.
+    // Use the list only for metadata, never to add unreturned candidates.
+    let metadata = remote.isEmpty ? local : local + cachedLinked
+    let known = Dictionary(metadata.map { ($0.target, $0) }, uniquingKeysWith: { first, _ in first })
     for i in 0..<max(local.count, remote.count) {
         for batch in [local, remote] where i < batch.count && seen.insert(batch[i].target).inserted {
             let row = batch[i]
-            if let cached = known[row.target], row.environment != nil, cached.environment == row.environment {
+            if let cached = known[row.target], row.environment != nil {
                 results.append(OpenThread(id: row.id, title: row.title, project: row.project.isEmpty ? cached.project : row.project,
                                           updatedAt: row.updatedAt ?? cached.updatedAt, environment: row.environment,
                                           state: row.state == .active ? cached.state : row.state))

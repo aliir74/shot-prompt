@@ -79,7 +79,7 @@ extension Controller {
         let sql = "UPDATE orchestration_v2_projection_threads SET title='Updated totals' WHERE thread_id='demo-0'"
         precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         defer {
-            let restore = "UPDATE orchestration_v2_projection_threads SET title='Review dashboard filters 0000', payload_json='{}' WHERE thread_id='demo-0'"
+            let restore = "UPDATE orchestration_v2_projection_threads SET title='Review dashboard filters 0000', payload_json='{}', deleted_at=NULL WHERE thread_id='demo-0'"
             precondition(sqlite3_exec(db, restore, nil, nil, nil) == SQLITE_OK)
             sqlite3_close(db)
         }
@@ -106,13 +106,32 @@ extension Controller {
         let oldRead = loadThreads(databasePath: config.t3Database)
         precondition(!oldRead.contains { $0.target == destination })
         pickerDataArrived(projects: projects, threads: oldRead, for: f)
-        linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: f)
+        linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: f, lastAtStart: nil)
         openPopup()
         let pop = popup!
         precondition(popupTarget(pop.rows, at: pop.selected) == destination)
         precondition(pop.control(pop.search, textView: f, doCommandBy: NSSelectorFromString("insertNewline:")))
         precondition(popup == nil && target == destination && f.isEditable)
         precondition(threads.contains { $0.target == destination && $0.title == "Updated totals" })
+        // A read explicitly including the chosen ID can confirm it is gone.
+        // The draft stays bound to it and a late listing cannot revive it.
+        let failure = sendFailure(output: "Synthetic failure")
+        status?.toolTip = "Synthetic failure"
+        showFailureAction(failure, output: "Synthetic failure")
+        precondition(failButton != nil)
+        precondition(sqlite3_exec(db, "UPDATE orchestration_v2_projection_threads SET deleted_at='gone' WHERE thread_id='demo-0'", nil, nil, nil) == SQLITE_OK)
+        send(shift: false)
+        precondition(failButton == nil && status?.toolTip == nil && failureAction == nil)
+        precondition(statusText.contains("Thread changed") && f.isEditable)
+        openPopup()
+        pump { self.popup?.rows.contains { row in
+            if case .item(let item) = row { return item.target == destination }
+            return false
+        } == false }
+        linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: f, lastAtStart: nil)
+        precondition(popup?.selected == nil && !threads.contains { $0.target == destination })
+        precondition(popup!.control(popup!.search, textView: f, doCommandBy: NSSelectorFromString("insertNewline:")))
+        precondition(popup != nil && target == destination && f.string == "Check totals")
         dismiss()
     }
 

@@ -1002,7 +1002,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         if pending == 0 { spinner.stopAnimation(nil) }
         guard let matches else { return }
         let local = matches.results(ids: messageIDs, limit: 50)
-        results = combinedSearchResults(local: local, remote: remoteHits, query: term)
+        results = combinedSearchResults(local: local, remote: remoteHits, query: term, cachedLinked: linkedThreadCache)
         refresh(current: nil)
         if selection.takePick() { choose(selected) }
     }
@@ -2468,7 +2468,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if app.addsToThreads {
             let opened = f
             linkedListingComplete = nil
-            refreshLinkedThreads { [weak self] rows in self?.linkedThreadsArrived(rows, for: opened) }
+            linkedRead += 1
+            let request = linkedRead, prior = lastTarget
+            refreshLinkedThreads { [weak self] listing in
+                guard let self, request == self.linkedRead else { return }
+                self.linkedThreadsArrived(listing, for: opened, lastAtStart: prior)
+            }
         }
         trace("expand data loaded")
         let hasPicker = app.usesProject
@@ -2614,38 +2619,52 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if chipClickToggles(closedAt: popupClosedAt, now: Date()) { togglePopup() }
     }
 
-    // The other Macs' threads came back: add them to the picker, unless the
-    // panel closed or turned into a reply since.
+    // A fast send may close the panel before the latest listing arrives.
+    // Refresh the cache without touching a closed or newer composer.
+    private var linkedRead = 0
     private var linkedListingComplete: Bool?
-    private func linkedThreadsArrived(_ listing: LinkedThreadListing, for opened: PromptTextView) {
+    private func linkedThreadsArrived(_ listing: LinkedThreadListing, for opened: PromptTextView, lastAtStart: LastTarget?) {
+        var refreshed = listing.refreshing(linkedThreadCache)
+        if let lastTarget, lastTarget != lastAtStart, lastTarget.target.environmentID != nil {
+            // The listing may predate a successful send to a search-only hit.
+            retainDestination(linkedThreadCache.first { $0.target == lastTarget.target }, in: &refreshed)
+        }
+        linkedThreadCache = refreshed
         guard field === opened, mirror == nil else { return }
         linkedListingComplete = listing.complete
-        linkedThreadCache = listing.refreshing(linkedThreadCache)
         // Finish pending selections only after installing any new rows.
         defer { popup?.listingComplete = listing.complete }
         let updated = recentDestinations(local: localThreads, linked: linkedThreadCache)
         guard updated != threads else { return }
         freezeTypedTarget()
-        threads = updated
-        // A remembered thread on another Mac can only be found now.
-        retainDestination(searchPick, in: &threads)
+        replaceRecents(updated)
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
     }
 
     // The picker's data, read again after the panel opened on what was read
     // while the icon showed. Ignored if the panel closed or became a reply.
-    private func pickerDataArrived(projects new: [Project], threads local: [OpenThread], for opened: PromptTextView) {
+    private func pickerDataArrived(projects new: [Project], threads local: [OpenThread], for opened: PromptTextView,
+                                   checking selectedID: String? = nil) {
         guard field === opened, mirror == nil, let app else { return }
         guard new != projects || local != localThreads || searchPick != nil else { return }
         freezeTypedTarget()
         projects = new
         localThreads = local
-        threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
+        let updated = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
+        replaceRecents(updated, checking: selectedID)
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
-        retainDestination(searchPick, in: &threads)
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
+    }
+
+    // Only a read that explicitly looked up this local ID can remove a
+    // search-only choice. Never revive a removed row from the draft snapshot.
+    private func replaceRecents(_ rows: [OpenThread], checking selectedID: String? = nil) {
+        let previous = picked.flatMap { t in threads.first { $0.target == t } }
+        threads = rows
+        if let selectedID, picked == .thread(id: selectedID) { return }
+        retainDestination(previous, in: &threads)
     }
 
     // A capture can sit open for a long time. Only the latest read for
@@ -2662,7 +2681,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database, including: selectedID) }
             DispatchQueue.main.async {
                 guard let self, self.recentRead == request else { return }
-                self.pickerDataArrived(projects: projects, threads: threads, for: opened)
+                self.pickerDataArrived(projects: projects, threads: threads, for: opened, checking: selectedID)
             }
         }
     }
@@ -2698,7 +2717,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // fires at once, and dismissIfEmpty() must see the popup by then.
         popup = pop
         refreshRecents()
-        pop.show(rows, selected: popupSelection(rows, current: target))
+        pop.show(rows, selected: PickerSearch().selection(in: rows, current: target))
         p.addChildWindow(pop.window, ordered: .above)
         pop.window.makeKey()
         pop.window.makeFirstResponder(pop.search)
@@ -2762,21 +2781,26 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let picked, searchPick == nil { searchPick = threads.first { $0.target == picked } }
     }
 
-    private func destinationChanged() {
-        setStatus("Thread changed · Choose again", tone: .error)
+    private func confirmThread(_ thread: OpenThread?) -> Bool {
+        if thread?.environment != nil { return true }
+        let result = thread.map { validateThread($0, databasePath: config.t3Database) } ?? .changed
+        if result == .current { return true }
+        showFailureAction(nil)
+        status?.toolTip = nil
+        setStatus(result == .changed ? "Thread changed · Choose again" : "Can’t verify thread · Retry", tone: .error)
         layoutStatus()
+        return false
     }
 
     private func pick(_ choice: SendTarget) {
         if case .thread = choice {
             guard let pop = popup else { return }
-            guard let hit = (pop.results ?? threads).first(where: { $0.target == choice }),
-                  hit.environment != nil || currentThread(hit, databasePath: config.t3Database) else {
+            let candidate = (pop.results ?? threads).first { $0.target == choice }
+            guard confirmThread(candidate), let hit = candidate else {
                 // Refresh the same query without carrying Return over to a
                 // replacement ID, even when its visible title is identical.
-                destinationChanged()
                 pop.onSearch?(pop.search.stringValue)
-                pop.refresh(current: nil)
+                pop.refresh(current: target)
                 refreshRecents()
                 return
             }
@@ -3135,12 +3159,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if mirror == nil, case .thread(_, nil) = target {
             // Validate the snapshot the user chose, even if Tab has already
             // refreshed its title and the user dismissed without choosing.
-            guard let chosen = chosenThread,
-                  chosen.target == target,
-                  currentThread(chosen, databasePath: config.t3Database) else {
-                destinationChanged()
-                return
-            }
+            let chosen = chosenThread
+            guard confirmThread(chosen?.target == target ? chosen : nil) else { return }
         }
         // A follow-up in a reply panel carries what you typed and the captures added since.
         let payload = followupPayload(typed: typed, context: context,

@@ -233,21 +233,21 @@ extension ThreadTests {
         let selected = try hit()
         XCTAssertEqual(selected.id, "b")
         XCTAssertEqual(try hit(), selected)
-        XCTAssertTrue(currentThread(selected, databasePath: path))
+        XCTAssertEqual(validateThread(selected, databasePath: path), .current)
         XCTAssertEqual(loadThreads(databasePath: path, including: "b").map(\.id), ["a", "b"])
         XCTAssertEqual(loadThreads(databasePath: path, including: "a").map(\.id), ["a"])
         _ = try makeDB(["UPDATE orchestration_v2_projection_threads SET title = CASE thread_id WHEN 'a' THEN 'Lavender' ELSE 'Spruce' END"])
-        XCTAssertFalse(currentThread(selected, databasePath: path))
+        XCTAssertEqual(validateThread(selected, databasePath: path), .changed)
         XCTAssertEqual(loadThreads(databasePath: path, including: "b").last?.title, "Spruce")
         let replacement = try hit()
         XCTAssertEqual(replacement.id, "a")
         _ = try makeDB(["UPDATE projection_projects SET title = 'Other'"])
-        XCTAssertFalse(currentThread(replacement, databasePath: path))
+        XCTAssertEqual(validateThread(replacement, databasePath: path), .changed)
         XCTAssertEqual(try hit().project, "Other")
         _ = try makeDB(["UPDATE orchestration_v2_projection_threads SET deleted_at = 'now'"])
         XCTAssertTrue(loadThreads(databasePath: path, including: "b").isEmpty)
         XCTAssertEqual(catalog.index()?.search("lavender").results(ids: []), [])
-        XCTAssertFalse(currentThread(replacement, databasePath: path))
+        XCTAssertEqual(validateThread(replacement, databasePath: path), .changed)
         // Checkpoint before replacing the file. Pairing a different main
         // database with an old WAL is an invalid SQLite restore.
         _ = try makeDB(["PRAGMA wal_checkpoint(TRUNCATE)"])
@@ -261,10 +261,36 @@ extension ThreadTests {
         XCTAssertEqual(try hit().id, "b")
     }
 
+    func testThreadValidationWaitsForBriefLocksAndDistinguishesFailedReads() throws {
+        let path = try makeDB(["PRAGMA journal_mode=DELETE"] + schema + [thread("a", "Review", updated: "2026-02-01")])
+        let row = try XCTUnwrap(loadThreads(databasePath: path).first)
+        let ready = DispatchSemaphore(value: 0)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+            XCTAssertEqual(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
+            ready.signal()
+            Thread.sleep(forTimeInterval: 0.12)
+            XCTAssertEqual(sqlite3_exec(db, "ROLLBACK", nil, nil, nil), SQLITE_OK)
+            sqlite3_close(db)
+            done.signal()
+        }
+        XCTAssertEqual(ready.wait(timeout: .now() + 3), .success)
+        XCTAssertEqual(validateThread(row, databasePath: path), .current)
+        XCTAssertEqual(done.wait(timeout: .now() + 3), .success)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(validateThread(row, databasePath: path), .unavailable)
+        XCTAssertEqual(sqlite3_exec(db, "ROLLBACK", nil, nil, nil), SQLITE_OK)
+    }
+
     func testCatalogDoesNotAcceptUnreadableOrMissingData() throws {
         let path = dir.appendingPathComponent("missing").path
         XCTAssertNil(ThreadCatalog(databasePath: path).index())
-        XCTAssertFalse(currentThread(OpenThread(id: "a", title: "T", project: "P"), databasePath: path))
+        XCTAssertEqual(validateThread(OpenThread(id: "a", title: "T", project: "P"), databasePath: path), .unavailable)
         XCTAssertNil(ThreadCatalog(databasePath: try makeDB(["CREATE TABLE other (x)"])).index())
         let invalid = dir.appendingPathComponent("invalid")
         try Data(repeating: 123, count: 1024).write(to: invalid)
