@@ -2628,7 +2628,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         freezeTypedTarget()
         threads = updated
         // A remembered thread on another Mac can only be found now.
-        retainLinkedPick()
+        retainSearchPick()
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
     }
@@ -2643,7 +2643,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         localThreads = local
         threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
-        retainLinkedPick()
+        retainSearchPick()
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
     }
@@ -2762,9 +2762,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let picked, searchPick == nil { searchPick = threads.first { $0.target == picked } }
     }
 
-    private func retainLinkedPick() {
-        guard let t = searchPick, t.environment != nil,
-              !threads.contains(where: { $0.target == t.target }) else { return }
+    // A late list can predate the choice or omit settled threads. Keep
+    // that choice selectable without overwriting an updated title.
+    private func retainSearchPick() {
+        guard let t = searchPick, !threads.contains(where: { $0.target == t.target }) else { return }
         threads.append(t)
     }
 

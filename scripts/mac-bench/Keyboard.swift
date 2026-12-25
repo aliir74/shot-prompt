@@ -79,7 +79,7 @@ extension Controller {
         let sql = "UPDATE orchestration_v2_projection_threads SET title='Updated totals' WHERE thread_id='demo-0'"
         precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         defer {
-            let restore = "UPDATE orchestration_v2_projection_threads SET title='Review dashboard filters 0000' WHERE thread_id='demo-0'"
+            let restore = "UPDATE orchestration_v2_projection_threads SET title='Review dashboard filters 0000', payload_json='{}' WHERE thread_id='demo-0'"
             precondition(sqlite3_exec(db, restore, nil, nil, nil) == SQLITE_OK)
             sqlite3_close(db)
         }
@@ -99,6 +99,20 @@ extension Controller {
         pick(destination)
         precondition(popup == nil && target == destination && searchPick?.title == "Updated totals")
         precondition(chip?.toolTip?.contains("Updated totals") == true)
+        // A read begun before this choice, followed by a late peer list,
+        // cannot make a settled thread disappear for even the first frame.
+        let settle = #"UPDATE orchestration_v2_projection_threads SET payload_json='{"settledAt":"2026-12-20"}' WHERE thread_id='demo-0'"#
+        precondition(sqlite3_exec(db, settle, nil, nil, nil) == SQLITE_OK)
+        let oldRead = loadThreads(databasePath: config.t3Database)
+        precondition(!oldRead.contains { $0.target == destination })
+        pickerDataArrived(projects: projects, threads: oldRead, for: f)
+        linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: f)
+        openPopup()
+        let pop = popup!
+        precondition(popupTarget(pop.rows, at: pop.selected) == destination)
+        precondition(pop.control(pop.search, textView: f, doCommandBy: NSSelectorFromString("insertNewline:")))
+        precondition(popup == nil && target == destination && f.isEditable)
+        precondition(threads.contains { $0.target == destination && $0.title == "Updated totals" })
         dismiss()
     }
 
