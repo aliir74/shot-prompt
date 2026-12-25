@@ -147,6 +147,9 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
         driver = driver.replace("// CHECK_HANDOFF", "try checkHandoff()")
         driver = driver.replace("// CHECK_QUEUED", "precondition(popup == nil)")
         code += (HERE / "Keyboard.swift").read_text()
+    if "func decodeThenShow(" not in code:
+        driver = driver.replace("decodeThenShow(", "show(")
+        code = code.replace("decodeThenShow(", "show(")
     main.write_text(code + driver)
     dispatch = folder / "Sources/ShotPromptCore/Dispatch.swift"
     anchor = "else { try task.run() }"

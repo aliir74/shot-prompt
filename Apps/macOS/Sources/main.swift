@@ -923,14 +923,15 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         matches = nil
         messageIDs = []
         remoteHits = []
-        let previous = Array((results ?? []).prefix(50))
+        let previous = Array((results ?? []).prefix(maxThreads))
         results = nil
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
         // An instant preview is never evidence that ranking has finished.
         let live = (2...200).contains(term.unicodeScalars.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
         selection = PickerSearch(live: live)
-        results = localSearchResults(query: term, catalog: previous + recent.prefix(maxThreads), ids: [])
+        let preview = previous + recent.prefix(maxThreads)
+        results = localSearchResults(query: term, catalog: preview.filter { !live || $0.environment == nil }, ids: [])
         spinner.startAnimation(nil)
         let work = DispatchWorkItem { [weak self] in
             let local = lookup.catalog.index()?.search(term)
@@ -944,7 +945,9 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
             }
         }
         ranking = work
-        lookup.worker.async(execute: work)
+        // One short burst should rank the final text once. The preview
+        // and arrow keys are already live, and Return belongs to this edit.
+        lookup.worker.asyncAfter(deadline: .now() + .milliseconds(10), execute: work)
 
         // Keep the debounce and length limits for queries sent to T3.
         guard live else { return }
@@ -1108,7 +1111,13 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
             r[0] = .header("Search incomplete · Check the destination")
         }
         let current = search.stringValue.isEmpty ? current : nil
-        show(r, selected: selection.selection(in: r, current: current))
+        let next = selection.selection(in: r, current: current)
+        if rows != r {
+            show(r, selected: next)
+        } else if selected != next {
+            selected = next
+            select()
+        }
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -1171,6 +1180,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var scroll: NSScrollView?
     private var clipObservers: [NSObjectProtocol] = []
     private var thumbnail: ThumbView?
+    private var thumbnailToken: UUID?
     private var status: NSTextField?
     private var gear: NSButton?
     private weak var sendButton: NSButton?
@@ -1342,7 +1352,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     func start() {
         for watcher in watchers {
-            watcher.onCapture = { [weak self] url in trace("file written"); self?.decodeThenShow(url) }
+            watcher.onCapture = { [weak self] url in trace("file written"); self?.show(url) }
             // A folder that is missing, or that macOS keeps from this app, is skipped.
             do { try watcher.start() } catch { NSLog("ShotPrompt: cannot watch %@", watcher.directory.path) }
         }
@@ -1378,32 +1388,28 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    // Decodes the capture's thumbnail off the main thread, then shows it.
-    // One serial queue keeps the captures in the order they came.
-    private func decodeThenShow(_ url: URL) {
-        // Overlap two independent reads for a fresh prompt. An attachment
-        // or a possible direct paste into T3 needs no picker data here.
-        let preload = panel == nil && !UserDefaults.standard.bool(forKey: pasteIntoT3Key)
-            ? PickerPrefetch() : nil
-        thumbQueue.async { [weak self] in
+    // Register complete files in watcher order, so a slow decode cannot
+    // attach a screenshot to a later draft. The icon takes keys immediately.
+    private func loadThumbnail(_ url: URL, iconView: NSView? = nil) {
+        let token = thumbnailToken
+        thumbQueue.async { [weak self, weak iconView] in
             let cg = captureThumbnail(of: url)
             DispatchQueue.main.async {
-                guard let self else { return }
-                if let cg { self.thumbs[url] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)) }
-                self.show(url, preload: preload)
-                // Only the captures still on screen keep theirs.
-                self.thumbs = self.thumbs.filter { $0.key == self.image || self.extraImages.contains($0.key) }
+                guard let self, self.thumbnailToken == token,
+                      self.image == url || self.extraImages.contains(url) else { return }
+                let picture = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+                    ?? NSImage(contentsOf: url)
+                self.thumbs[url] = picture
+                if url == self.image {
+                    iconView?.layer?.contents = picture
+                    self.thumbnail?.image = picture
+                } else {
+                    let focused = self.chipViews.firstIndex { self.panel?.firstResponder === $0 }
+                    self.layoutChips()
+                    if let focused { self.refocusAfterRemoving(focused) }
+                }
             }
         }
-    }
-
-    // The capture's small copy: decoded already, else now.
-    private func thumb(_ url: URL) -> NSImage? {
-        if let t = thumbs[url] { return t }
-        guard let cg = captureThumbnail(of: url) else { return NSImage(contentsOf: url) }
-        let t = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        thumbs[url] = t
-        return t
     }
 
     private final class PickerPrefetch {
@@ -1489,7 +1495,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private var hasText: Bool { !(field?.string.isEmpty ?? true) }
 
-    private func show(_ url: URL, preload: PickerPrefetch?) {
+    private func show(_ url: URL) {
         trace("show start")
         defer { trace("show end"); if tracing { DispatchQueue.main.async { trace("show runloop free") } } }
         captures += 1
@@ -1511,7 +1517,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             return
         case .addImage:
             extraImages.append(url)
+            thumbs = thumbs.filter { $0.key == image || extraImages.contains($0.key) }
             layoutChips()
+            loadThumbnail(url)
         case .full:
             showFailureAction(nil)
             status?.toolTip = nil
@@ -1527,7 +1535,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             dismiss()
             paste(url, into: app!)
         case .showIcon:
-            showIcon(url, preload: preload)
+            showIcon(url)
             readContext(app, image: url)
         }
     }
@@ -1769,7 +1777,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             return b
         }
         for (i, url) in extraImages.enumerated() {
-            let small = self.thumb(url)
+            let small = thumbs[url]
             let thumb = NSImage(size: NSSize(width: 22, height: 12), flipped: false) { r in
                 small?.draw(in: r)
                 return true
@@ -2125,9 +2133,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     // The icon at the top-left corner of a new capture.
-    private func showIcon(_ url: URL, preload: PickerPrefetch? = nil) {
+    private func showIcon(_ url: URL) {
         dismiss()
         image = url
+        prefetch = PickerPrefetch()
+        // Use a capture token as well as the URL. A new screenshot can
+        // replace the old one at the same path before decoding finishes.
+        thumbnailToken = UUID()
         let size = iconSize
         let p = PromptPanel(
             contentRect: NSRect(x: 0, y: 0, width: size, height: size),
@@ -2151,7 +2163,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A wide or tall one is cropped to the square, its middle kept.
         let iv = NSView(frame: content.bounds)
         iv.wantsLayer = true
-        iv.layer?.contents = thumb(url)
+        loadThumbnail(url, iconView: iv)
         iv.layer?.contentsGravity = .resizeAspectFill
         iv.layer?.masksToBounds = true
         iv.layer?.cornerRadius = 12
@@ -2302,7 +2314,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             }
         }
         armIdle(iconSeconds)
-        prefetch = preload ?? PickerPrefetch()
         // After the icon is drawn, so it does not wait for this.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.icon === p, self.spare == nil else { return }
@@ -2353,8 +2364,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         spare = nil
 
         trace("expand window built")
-        let picture = self.thumb(url)
-        let iv = ThumbView(frame: thumbFrame(image: picture?.size ?? .zero,
+        let picture = thumbs[url]
+        let iv = ThumbView(frame: thumbFrame(image: picture?.size ?? pixelSize(of: url) ?? .zero,
                                              in: NSRect(x: 14, y: PanelMetrics.minHeight - thumb - 12, width: thumb, height: thumb), alignTop: true))
         iv.image = picture
         iv.imageScaling = .scaleProportionallyUpOrDown
@@ -3993,6 +4004,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
         prefetch = nil
         titles = nil
+        thumbnailToken = nil
+        thumbs.removeAll()
         searchPick = nil; threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
         Self.discard(window?.windowShot)
         contextReads += 1
