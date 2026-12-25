@@ -18,9 +18,16 @@ struct ShotPromptApp: App {
                         composer.syncDefault()
                         consumeCapture()
                     }
-                    if value == .background && !composer.draft.isEmpty && composer.receipt == nil {
-                        _ = composer.store()
+                    if value == .background {
+                        CaptureIntent.source = nil
+                        composer.cancelReturn()
+                        if !composer.draft.isEmpty && composer.receipt == nil { _ = composer.store() }
                     }
+                }
+                .onChange(of: composer.receipt?.state) { _, _ in
+                    guard let url = composer.takeReturnURL(), phase == .active,
+                          UIApplication.shared.applicationState == .active else { return }
+                    UIApplication.shared.open(url)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .captureReady)) { _ in consumeCapture() }
                 .onChange(of: composer.importing) { _, importing in if !importing { consumeCapture() } }
@@ -31,8 +38,11 @@ struct ShotPromptApp: App {
     private func consumeCapture() {
         guard !composer.busy, !composer.importing, let id = Draft.defaults.string(forKey: "capture"),
               UUID(uuidString: id) != nil else { return }
+        let source = CaptureIntent.source
+        CaptureIntent.source = nil
         do {
-            try composer.receiveCapture(Draft.folder.appendingPathComponent(id))
+            try composer.receiveCapture(Draft.folder.appendingPathComponent(id),
+                                        returnApp: source?.id.uuidString == id ? source?.bundleID : nil)
             Draft.defaults.removeObject(forKey: "capture")
         } catch {
             if (error as? CocoaError)?.code == .fileReadNoSuchFile {
@@ -57,6 +67,13 @@ struct CaptureIntent: ForegroundContinuableIntent {
 
     @Parameter(title: "Screenshot or recording", supportedContentTypes: [.image, .movie])
     var screenshot: IntentFile
+
+    @Parameter(title: "Return App Bundle ID", description: "Use Get Current App’s Bundle Identifier with the ShotPrompt Return shortcut.")
+    var returnApp: String?
+
+    // Foreground intent and scene share a process. Never persist the source
+    // app with the draft or include it in the request sent to the Mac.
+    @MainActor static var source: (id: UUID, bundleID: String)?
 
     @MainActor func perform() async throws -> some IntentResult {
         let movie = Recording.isMovie(type: screenshot.type, filename: screenshot.filename)
@@ -87,6 +104,7 @@ struct CaptureIntent: ForegroundContinuableIntent {
             try draft.addImage(screenshot.data)
         }
         try draft.save()
+        Self.source = returnApp.map { (draft.id, $0) }
         Draft.defaults.set(draft.id.uuidString, forKey: "capture")
         NotificationCenter.default.post(name: .captureReady, object: nil)
         return .result()

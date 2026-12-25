@@ -179,10 +179,39 @@ final class Composer: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
+    // A capture can merge into another draft, and a failed send can change
+    // the draft ID. Keep the return tied to the attachment through retries.
+    private var returnTarget: (url: URL, images: [Data])?
+
+    func cancelReturn() { returnTarget = nil }
+
+    func takeReturnURL() -> URL? {
+        guard receipt?.state == .sent, let target = returnTarget else { return nil }
+        cancelReturn()
+        return target.images.contains(where: draft.images.contains) ? target.url : nil
+    }
+
+    private func rememberSource(_ id: String?, images: [Data]) {
+        guard let id, id != Bundle.main.bundleIdentifier,
+              id.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil else { return }
+        var components = URLComponents()
+        components.scheme = "shortcuts"
+        components.host = "run-shortcut"
+        components.queryItems = [URLQueryItem(name: "name", value: "ShotPrompt Return"),
+                                 URLQueryItem(name: "input", value: "text"),
+                                 URLQueryItem(name: "text", value: id)]
+        if let url = components.url { returnTarget = (url, images) }
+    }
+
     // The intent opens the app before its capture is ready. Never
     // replace text entered while waiting. The intent already saved the file.
-    func receiveCapture(_ url: URL) throws {
-        if receipt != nil || draft.isEmpty { return try load(url) }
+    func receiveCapture(_ url: URL, returnApp: String? = nil) throws {
+        cancelReturn()
+        if receipt != nil || draft.isEmpty {
+            try load(url)
+            rememberSource(returnApp, images: draft.images)
+            return
+        }
         let incoming = try Draft.read(url)
         guard incoming.id != draft.id else { return }
         guard draft.submittedTo == nil, draft.images.count + incoming.images.count <= PhoneShot.maxImages else {
@@ -194,6 +223,7 @@ final class Composer: ObservableObject {
         // Save the combined draft before retiring the intent's temporary copy.
         try merged.save(to: url.deletingLastPathComponent().appendingPathComponent(merged.id.uuidString))
         draft = merged
+        rememberSource(returnApp, images: incoming.images)
         do { try FileManager.default.removeItem(at: url) }
         catch { notice = "A separate copy of this capture remains in Saved." }
     }
@@ -204,6 +234,7 @@ final class Composer: ObservableObject {
         models = nil
         modelError = nil
         modelGeneration = UUID()
+        cancelReturn()
         draft = saved
         if receiver != nil { restoreReceiver() }
         receipt = nil
@@ -212,6 +243,7 @@ final class Composer: ObservableObject {
     }
 
     func reset() {
+        cancelReturn()
         draft = Draft()
         models = nil
         modelError = nil
