@@ -234,6 +234,54 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(share.receiver, home)
     }
 
+    @MainActor func testReturnToSourceOnlyOnceAfterConfirmedSend() throws {
+        let composer = Composer(defaults: .standard)
+        var incoming = Draft()
+        incoming.images = [Data([1])]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try incoming.save(to: url)
+        try composer.receiveCapture(url, returnApp: "com.example.reader")
+        for state in [PhoneReceipt.State.pending, .failed] {
+            composer.receipt = PhoneReceipt(state, "Not sent")
+            XCTAssertNil(composer.takeReturnURL())
+        }
+        composer.draft.id = UUID() // A rejection rotates the submission ID.
+        composer.receipt = PhoneReceipt(.sent, "Sent")
+        XCTAssertEqual(composer.takeReturnURL()?.absoluteString,
+                       "shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader")
+        XCTAssertNil(composer.takeReturnURL())
+    }
+
+    @MainActor func testNoReturnForInvalidSourceOrAbandonedCapture() throws {
+        var incoming = Draft()
+        incoming.images = [Data([1])]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try incoming.save(to: url)
+        for source in [nil, "", "Reader", "com.example.reader&input=other", "com.apple.springboard",
+                       "com.apple.SpringBoard", Bundle.main.bundleIdentifier, Bundle.main.bundleIdentifier?.uppercased()] {
+            let composer = Composer(defaults: .standard)
+            try composer.receiveCapture(url, returnApp: source)
+            composer.receipt = PhoneReceipt(.sent, "Sent")
+            XCTAssertNil(composer.takeReturnURL())
+        }
+        for abandon in ["background", "reset", "removed", "saved", "full"] {
+            let composer = Composer(defaults: .standard)
+            if abandon == "full" { composer.draft.images = Array(repeating: Data([2]), count: PhoneShot.maxImages) }
+            try composer.receiveCapture(url, returnApp: "com.example.reader")
+            switch abandon {
+            case "background": composer.cancelReturn()
+            case "reset": composer.reset()
+            case "removed": composer.draft.images = [Data([2])]
+            case "saved": try composer.load(url)
+            default: break
+            }
+            composer.receipt = PhoneReceipt(.sent, "Sent")
+            XCTAssertNil(composer.takeReturnURL(), abandon)
+        }
+    }
+
     @MainActor func testLateCaptureDoesNotReplaceTyping() throws {
         let composer = Composer(defaults: .standard)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -243,7 +291,7 @@ final class PhoneTests: XCTestCase {
         try PropertyListEncoder().encode(incoming).write(to: url)
         let id = composer.draft.id
         composer.draft.prompt = "Keep typing"
-        try composer.receiveCapture(url)
+        try composer.receiveCapture(url, returnApp: "com.example.reader")
         XCTAssertEqual(composer.draft.prompt, "Keep typing")
         XCTAssertEqual(composer.draft.id, id)
         XCTAssertEqual(composer.draft.images, incoming.images)
@@ -252,6 +300,8 @@ final class PhoneTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: merged) }
         XCTAssertEqual(try Draft.read(merged).prompt, "Keep typing")
         XCTAssertEqual(try Draft.read(merged).images, incoming.images)
+        composer.receipt = PhoneReceipt(.sent, "Sent")
+        XCTAssertNotNil(composer.takeReturnURL())
     }
 
     @MainActor func testLateCaptureStaysSavedForFullOrSubmittedDraft() throws {

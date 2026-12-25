@@ -30,6 +30,16 @@ If your Mac’s name changes, including after a receiver update, you may need to
 
 For automatic capture, make a Shortcut with **Take Screenshot → Compose in ShotPrompt** and assign it to Back Tap or the Action button. On iOS 27 you can also pass a screenshot automation’s image into **Compose in ShotPrompt**. You can also pass a screen recording to the same action. Shortcuts asks whether to open ShotPrompt and attach the capture. Cancel to leave the app closed and the draft untouched. Confirm to review it. Remove any separate **Open App** step from the automation. If you start typing before the capture arrives, the capture joins your prompt. If the draft has too few free image slots or is awaiting confirmation, the capture waits in **Saved**. It does not send automatically.
 
+### Return to the captured app after sending
+
+1. Install [ShotPrompt Return](ShotPrompt%20Return.shortcut) on the iPhone. Keep that name. It opens the app identified by its input and returns no output.
+2. In the screenshot automation, add **Get Current App** before **Compose in ShotPrompt**. Leave **Open When Run** on. Pass the screenshot from the trigger to **Screenshot or recording**.
+3. In **Return App Bundle ID**, insert the **Current App** variable. Tap that variable and select **Bundle Identifier**. Keep **Compose in ShotPrompt** as the last action.
+
+After the Mac confirms the send, Shortcuts briefly opens and switches back to the app that was active when the automation ran. That app controls which screen it restores. The identifier stays on the phone. A failed send leaves the composer open for retry. Switching apps, saving for later or removing the capture cancels the return. Leave the field empty for the usual receipt with **Open in T3**.
+
+To recreate the helper, run `python3 scripts/make-shortcut.py --capture return --output "ShotPrompt Return.shortcut"` on a Mac signed into iCloud.
+
 ### Receiver API
 
 All native endpoints use authenticated JSON POSTs. `/v1/environments` returns the configured receiver URLs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary images after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.

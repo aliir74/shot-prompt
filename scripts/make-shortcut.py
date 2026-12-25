@@ -18,6 +18,7 @@ the defaults. Without --token the file holds no secret.
 
   scripts/make-shortcut.py --output ios/ShotPrompt.shortcut
   scripts/make-shortcut.py --capture take --output ShotPrompt-BackTap.shortcut
+  scripts/make-shortcut.py --capture return --output "ShotPrompt Return.shortcut"
   scripts/make-shortcut.py --url https://mac.tailnet.ts.net:8444 --token "$(defaults read io.github.aliir74.shot-prompt receiverToken)" --vpn-id <id> --output /tmp/mine.shortcut
 """
 import argparse
@@ -170,18 +171,38 @@ def build(url, token, capture, vpn_id=None):
     }
 
 
+def return_shortcut():
+    # Open App accepts the bundle identifier as text. Nothing keeps Shortcuts
+    # from asking to share the opened app as output with the calling app.
+    return {
+        "WFWorkflowActions": [
+            action("openapp", WFSelectedApp={"Value": {"Type": "ExtensionInput"},
+                                             "WFSerializationType": "WFTextTokenAttachment"}),
+            action("nothing"),
+        ],
+        "WFWorkflowClientVersion": "2607.0.2",
+        "WFWorkflowMinimumClientVersion": 900,
+        "WFWorkflowHasShortcutInputVariables": True,
+        "WFWorkflowInputContentItemClasses": ["WFStringContentItem"],
+        "WFWorkflowOutputContentItemClasses": [],
+        "WFWorkflowTypes": [],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", default="https://your-mac.your-tailnet.ts.net:8444")
     parser.add_argument("--token", default="")
-    parser.add_argument("--capture", choices=["latest", "take"], default="latest",
-                        help="latest: for the screenshot automation; take: for Back Tap or the Action button")
+    parser.add_argument("--capture", choices=["latest", "take", "return"], default="latest",
+                        help="latest: screenshot automation, take: Back Tap, return: native app return helper")
     parser.add_argument("--vpn-id", help="connect this Tailscale VPN profile first: the identifier of an existing "
                         "Set VPN action for Tailscale on the phone (each device has its own)")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--unsigned", action="store_true", help="write the plist without signing")
     args = parser.parse_args()
-    data = plistlib.dumps(build(args.url.rstrip("/"), args.token, args.capture, args.vpn_id), fmt=plistlib.FMT_BINARY)
+    workflow = return_shortcut() if args.capture == "return" else build(
+        args.url.rstrip("/"), args.token, args.capture, args.vpn_id)
+    data = plistlib.dumps(workflow, fmt=plistlib.FMT_BINARY)
     if args.unsigned:
         args.output.write_bytes(data)
         return
