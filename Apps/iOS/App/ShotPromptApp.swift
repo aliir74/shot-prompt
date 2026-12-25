@@ -39,16 +39,17 @@ struct ShotPromptApp: App {
         guard !composer.busy, !composer.importing, let id = Draft.defaults.string(forKey: "capture"),
               UUID(uuidString: id) != nil else { return }
         let source = CaptureIntent.source
-        CaptureIntent.source = nil
         do {
             try composer.receiveCapture(Draft.folder.appendingPathComponent(id),
                                         returnApp: source?.id.uuidString == id ? source?.bundleID : nil)
-            Draft.defaults.removeObject(forKey: "capture")
         } catch {
-            if (error as? CocoaError)?.code == .fileReadNoSuchFile {
-                Draft.defaults.removeObject(forKey: "capture")
-            } else { composer.error = error.localizedDescription }
+            guard (error as? CocoaError)?.code == .fileReadNoSuchFile else {
+                composer.error = error.localizedDescription
+                return // Retain both the capture and its source for retry.
+            }
         }
+        Draft.defaults.removeObject(forKey: "capture")
+        if source?.id.uuidString == id { CaptureIntent.source = nil }
     }
 }
 
@@ -90,6 +91,11 @@ struct CaptureIntent: ForegroundContinuableIntent {
         try await requestToContinueInForeground(question)
         #endif
         var draft = Draft()
+        // Set this before frame extraction can suspend. Leaving the app
+        // clears it, even if the import finishes after we come back.
+        Self.source = returnApp.map { (draft.id, $0) }
+        var saved = false
+        defer { if !saved, Self.source?.id == draft.id { Self.source = nil } }
         if movie {
             if let url = screenshot.fileURL {
                 draft.images = try await Recording.frames(from: url, limit: PhoneShot.maxImages)
@@ -104,7 +110,7 @@ struct CaptureIntent: ForegroundContinuableIntent {
             try draft.addImage(screenshot.data)
         }
         try draft.save()
-        Self.source = returnApp.map { (draft.id, $0) }
+        saved = true
         Draft.defaults.set(draft.id.uuidString, forKey: "capture")
         NotificationCenter.default.post(name: .captureReady, object: nil)
         return .result()
