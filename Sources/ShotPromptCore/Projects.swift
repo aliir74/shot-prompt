@@ -206,12 +206,19 @@ public let maxLoadedThreads = 2000
 // Refresh it from the same catalog so an old title cannot mask a rename.
 public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false,
                         including selectedID: String? = nil) -> [OpenThread] {
-    guard let db = openCatalog(databasePath) else { return [] }
+    readCatalogThreads(databasePath: databasePath, limit: limit, includeSettled: includeSettled, including: selectedID) ?? []
+}
+
+// An unavailable catalog must leave the open picker untouched. Only a
+// completed read can establish that a selected thread is no longer visible.
+public func readCatalogThreads(databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false,
+                               including selectedID: String? = nil) -> [OpenThread]? {
+    guard let db = openCatalog(databasePath) else { return nil }
     defer { sqlite3_close(db) }
-    var rows = readThreads(db, limit: limit, includeSettled: includeSettled) ?? []
-    if let selectedID, !rows.contains(where: { $0.id == selectedID }),
-       let current = readThreads(db, limit: 1, includeSettled: true, id: selectedID)?.first {
-        rows.append(current)
+    guard var rows = readThreads(db, limit: limit, includeSettled: includeSettled) else { return nil }
+    if let selectedID, !rows.contains(where: { $0.id == selectedID }) {
+        guard let selected = readThreads(db, limit: 1, includeSettled: true, id: selectedID) else { return nil }
+        rows += selected
     }
     return rows
 }

@@ -246,6 +246,7 @@ extension ThreadTests {
         XCTAssertEqual(try hit().project, "Other")
         _ = try makeDB(["UPDATE orchestration_v2_projection_threads SET deleted_at = 'now'"])
         XCTAssertTrue(loadThreads(databasePath: path, including: "b").isEmpty)
+        XCTAssertEqual(readCatalogThreads(databasePath: path, including: "b"), [])
         XCTAssertEqual(catalog.index()?.search("lavender").results(ids: []), [])
         XCTAssertEqual(validateThread(replacement, databasePath: path), .changed)
         // Checkpoint before replacing the file. Pairing a different main
@@ -284,7 +285,9 @@ extension ThreadTests {
         defer { sqlite3_close(db) }
         XCTAssertEqual(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil), SQLITE_OK)
         XCTAssertEqual(validateThread(row, databasePath: path), .unavailable)
+        XCTAssertNil(readCatalogThreads(databasePath: path, including: row.id))
         XCTAssertEqual(sqlite3_exec(db, "ROLLBACK", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(readCatalogThreads(databasePath: path, including: row.id), [row])
     }
 
     func testCatalogDoesNotAcceptUnreadableOrMissingData() throws {

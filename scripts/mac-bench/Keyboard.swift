@@ -76,6 +76,26 @@ extension Controller {
         var db: OpaquePointer?
         precondition(config.t3Database == home.appendingPathComponent("demo.db").path)
         precondition(sqlite3_open(config.t3Database, &db) == SQLITE_OK)
+        // A failed Return during contention must retry the highlighted row,
+        // never the old chip or whichever row now occupies its position.
+        sqlite3_busy_timeout(db, 1000)
+        openPopup()
+        let locked = popup!
+        func command(_ name: String) {
+            precondition(locked.control(locked.search, textView: f, doCommandBy: NSSelectorFromString(name)))
+        }
+        command("moveDown:")
+        let next = popupTarget(locked.rows, at: locked.selected)
+        precondition(next == .thread(id: "demo-1"))
+        precondition(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
+        command("insertNewline:")
+        precondition(statusText.contains("verify") && popup === locked && target == destination)
+        precondition(popupTarget(locked.rows, at: locked.selected) == next)
+        precondition(sqlite3_exec(db, "ROLLBACK", nil, nil, nil) == SQLITE_OK)
+        command("insertNewline:")
+        precondition(popup == nil && target == next && f.isEditable)
+        openPopup()
+        pick(destination)
         let sql = "UPDATE orchestration_v2_projection_threads SET title='Updated totals' WHERE thread_id='demo-0'"
         precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         defer {

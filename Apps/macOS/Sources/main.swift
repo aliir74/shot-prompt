@@ -1147,6 +1147,14 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         onPick(choice)
     }
 
+    func keepChoice(_ choice: SendTarget, reload: Bool) {
+        if reload { onSearch?(search.stringValue) }
+        // A failed confirmation does not authorize another default.
+        // Only a fresh Return can retry this exact row.
+        selection.navigate(to: .target(choice))
+        refresh(current: nil)
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         let command = popupCommand(NSStringFromSelector(selector))
         switch command {
@@ -2678,7 +2686,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if case .thread(let id, nil) = target { selectedID = id } else { selectedID = nil }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let projects = app.usesProject ? allProjects() : []
-            let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database, including: selectedID) }
+            guard let threads = app.addsToThreads
+                ? readCatalogThreads(databasePath: config.t3Database, including: selectedID) : [] else { return }
             DispatchQueue.main.async {
                 guard let self, self.recentRead == request else { return }
                 self.pickerDataArrived(projects: projects, threads: threads, for: opened, checking: selectedID)
@@ -2781,27 +2790,27 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let picked, searchPick == nil { searchPick = threads.first { $0.target == picked } }
     }
 
-    private func confirmThread(_ thread: OpenThread?) -> Bool {
-        if thread?.environment != nil { return true }
+    private func confirmThread(_ thread: OpenThread?) -> ThreadValidation {
+        if thread?.environment != nil { return .current }
         let result = thread.map { validateThread($0, databasePath: config.t3Database) } ?? .changed
-        if result == .current { return true }
+        if result == .current { return result }
         showFailureAction(nil)
         status?.toolTip = nil
         setStatus(result == .changed ? "Thread changed · Choose again" : "Can’t verify thread · Retry", tone: .error)
         layoutStatus()
-        return false
+        return result
     }
 
     private func pick(_ choice: SendTarget) {
         if case .thread = choice {
             guard let pop = popup else { return }
             let candidate = (pop.results ?? threads).first { $0.target == choice }
-            guard confirmThread(candidate), let hit = candidate else {
+            let validation = confirmThread(candidate)
+            guard validation == .current, let hit = candidate else {
                 // Refresh the same query without carrying Return over to a
                 // replacement ID, even when its visible title is identical.
-                pop.onSearch?(pop.search.stringValue)
-                pop.refresh(current: target)
-                refreshRecents()
+                pop.keepChoice(choice, reload: validation == .changed)
+                if validation == .changed { refreshRecents() }
                 return
             }
             picked = choice
@@ -3160,7 +3169,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // Validate the snapshot the user chose, even if Tab has already
             // refreshed its title and the user dismissed without choosing.
             let chosen = chosenThread
-            guard confirmThread(chosen?.target == target ? chosen : nil) else { return }
+            guard confirmThread(chosen?.target == target ? chosen : nil) == .current else { return }
         }
         // A follow-up in a reply panel carries what you typed and the captures added since.
         let payload = followupPayload(typed: typed, context: context,
