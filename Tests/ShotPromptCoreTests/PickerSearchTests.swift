@@ -89,6 +89,18 @@ final class PickerSearchTests: XCTestCase {
         XCTAssertEqual(linkedSearchResponse("[]"), [])
     }
 
+    func testRetainMissingChoiceWithoutOverwritingARefreshedTitle() {
+        let renamed = OpenThread(id: peer.id, title: "New title", project: peer.project, environment: peer.environment)
+        var rows = [renamed]
+        retainDestination(message, in: &rows) // Same ID on a different Mac.
+        retainDestination(nil, in: &rows)
+        retainDestination(peer, in: &rows) // A successful send from an older draft.
+        XCTAssertEqual(rows, [renamed, message])
+        var empty: [OpenThread] = []
+        retainDestination(peer, in: &empty)
+        XCTAssertEqual(empty, [peer])
+    }
+
     func testManualChoiceIsBoundToEnvironmentEvenWhenRowsDisappear() {
         func rows(_ threads: [OpenThread]) -> [PopupRow] {
             popupRows(threads: threads, entries: [], detectedRoot: nil, current: message.target,

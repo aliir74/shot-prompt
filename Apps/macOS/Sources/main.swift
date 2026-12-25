@@ -2628,7 +2628,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         freezeTypedTarget()
         threads = updated
         // A remembered thread on another Mac can only be found now.
-        retainSearchPick()
+        retainDestination(searchPick, in: &threads)
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
     }
@@ -2643,7 +2643,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         localThreads = local
         threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
-        retainSearchPick()
+        retainDestination(searchPick, in: &threads)
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
     }
@@ -2760,13 +2760,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func freezeTypedTarget() {
         if hasText, picked == nil { picked = target }
         if let picked, searchPick == nil { searchPick = threads.first { $0.target == picked } }
-    }
-
-    // A late list can predate the choice or omit settled threads. Keep
-    // that choice selectable without overwriting an updated title.
-    private func retainSearchPick() {
-        guard let t = searchPick, !threads.contains(where: { $0.target == t.target }) else { return }
-        threads.append(t)
     }
 
     private func destinationChanged() {
@@ -3192,9 +3185,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     if app.usesProject { self.lastTarget = LastTarget(target: sentTo, at: Date()) }
                     // A search-only linked hit may never have appeared in the
                     // last listing. A successful send confirms that identity.
-                    if let linkedDestination {
-                        linkedThreadCache = recentDestinations(local: [linkedDestination], linked: linkedThreadCache)
-                    }
+                    retainDestination(linkedDestination, in: &linkedThreadCache)
                 case .failure: NSLog("ShotPrompt dispatch failed: %@", out)
                 }
                 // Esc during the send closed this panel, and a newer capture

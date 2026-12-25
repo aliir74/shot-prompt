@@ -172,6 +172,13 @@ public func recentDestinations(local: [OpenThread], linked: [OpenThread]) -> [Op
     }.map(\.element)
 }
 
+// A list can predate a choice or omit settled threads. Keep the choice
+// available, but never let a draft overwrite newer metadata for that Mac.
+public func retainDestination(_ choice: OpenThread?, in rows: inout [OpenThread]) {
+    guard let choice, !rows.contains(where: { $0.target == choice.target }) else { return }
+    rows.append(choice)
+}
+
 // A partial list can still contain fresh rows from reachable Macs. Preserve
 // the other destinations until the dispatcher confirms a complete list.
 public struct LinkedThreadListing {
