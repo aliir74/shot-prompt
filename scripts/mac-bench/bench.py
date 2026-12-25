@@ -48,6 +48,7 @@ def fixture(home):
     png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
     (home / "fixture.png").write_bytes(png)
+    (home / "second.png").write_bytes(png[:-12] + chunk(b"tEXt", b"Capture\x00second") + png[-12:])
     db = sqlite3.connect(home / "demo.db")
     db.executescript("""
         CREATE TABLE projection_projects(project_id TEXT PRIMARY KEY, title, workspace_root,
@@ -83,6 +84,14 @@ case "$1" in
     esac ;;
   --search-threads=checkuot) echo '["demo-6"]' ;;
   --search-threads=*) echo '[]' ;;
+  --thread)
+    if [ "$2" = linked ]; then
+      [ "$3" = --environment ] && [ "$4" = peer ] || exit 11
+      /usr/bin/cmp -s "$8" "$HOME/fixture.png" || exit 12
+      /usr/bin/cmp -s "${10}" "$HOME/second.png" || exit 13
+      echo sent >> "$HOME/linked-calls"
+    fi
+    printf '%s\\0' "$@" > "$HOME/received" ;;
   *) printf '%s\\0' "$@" > "$HOME/received" ;;
 esac
 """)
@@ -126,7 +135,19 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     code = code.replace("    private var pending = 0", "    fileprivate var pending = 0")
     code = code.replace("    private var selected: Int?", "    fileprivate var selected: Int?")
     assert "p.orderFrontRegardless()" not in code and "let app = appInFront" not in code
-    main.write_text(code + (HERE / "Driver.swift").read_text())
+    driver = (HERE / "Driver.swift").read_text()
+    if "private weak var retiredIcon" in code:
+        # Only in this unordered test process, record the real key handler
+        # and give its hidden composer simulated key-window ownership.
+        monitor = "NSEvent.addLocalMonitorForEvents(matching: .keyDown)"
+        assert code.count(monitor) == 1
+        code = code.replace(monitor, "recordKeyMonitor")
+        code = code.replace("p.isKeyWindow, let f = self.field", "testHasKeys, let f = self.field")
+        code = code.replace("    private var pending: Int", "    fileprivate var pending: Int")
+        driver = driver.replace("// CHECK_HANDOFF", "try checkHandoff()")
+        driver = driver.replace("// CHECK_QUEUED", "precondition(popup == nil)")
+        code += (HERE / "Keyboard.swift").read_text()
+    main.write_text(code + driver)
     dispatch = folder / "Sources/ShotPromptCore/Dispatch.swift"
     anchor = "else { try task.run() }"
     assert dispatch.read_text().count(anchor) == 1

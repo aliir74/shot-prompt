@@ -1,6 +1,6 @@
 
 // Appended only to disposable copies of main.swift. No menu, agent, receiver,
-// global monitors, key events, Accessibility client or visible window.
+// global monitors, system input, Accessibility client or visible window.
 let runByLaunchAgent = true
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
@@ -187,10 +187,13 @@ extension Controller {
 
     // Untimed integration checks after each process's last sample.
     func checkRouting() throws {
+        // CHECK_HANDOFF
         lastTarget = nil
         let first = home.appendingPathComponent("fixture.png")
         let second = home.appendingPathComponent("Extra capture.png")
-        try source.write(to: second)
+        try Data(contentsOf: home.appendingPathComponent("second.png")).write(to: second)
+        let calls = home.appendingPathComponent("linked-calls")
+        let count = (try? Data(contentsOf: calls).count) ?? 0
         decodeThenShow(first)
         pump { self.icon != nil }
         expand()
@@ -217,16 +220,24 @@ extension Controller {
         type("checkuot") // The typo must wait for a higher-ranked message hit.
         key("insertNewline:")
         precondition(popup != nil)
-        pump { self.popup?.pending == 0 }
-        precondition(popupTarget(popup!.rows, at: popup!.selected) == .thread(id: "demo-6"))
+        pump { self.popup == nil || self.popup?.pending == 0 }
+        // CHECK_QUEUED
+        if let pop = popup { // Older builds only highlight after the lookup.
+            precondition(popupTarget(pop.rows, at: pop.selected) == .thread(id: "demo-6"))
+        } else {
+            precondition(target == .thread(id: "demo-6") && f.string == text && f.isEditable)
+            precondition(textView(f, doCommandBy: NSSelectorFromString("insertTab:")))
+        }
         type("harbor")
         pump { self.popup?.pending == 0 }
         key("insertNewline:")
-        precondition(target == .thread(id: "linked"))
+        precondition(sendArguments(target, app: .command, defaultRoot: "").thread == "linked")
         precondition(textView(f, doCommandBy: NSSelectorFromString("insertNewline:")))
         pump { self.sent }
         let args = try Data(contentsOf: home.appendingPathComponent("received")).split(separator: 0)
             .map { String(decoding: $0, as: UTF8.self) }
+        let after = try Data(contentsOf: calls)
+        precondition(after.count == count + "sent\n".utf8.count)
         let expectedPrompt = promptWithContext(text, CaptureContext(), captures: 2)
         precondition(args == ["--thread", "linked", "--environment", "peer", "--cwd", config.threadCwd,
                               "--image", first.path, "--image", second.path, "--", expectedPrompt])

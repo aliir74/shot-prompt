@@ -74,8 +74,13 @@ In the direct run, warm p95 rose from 31.6 to 42.2 ms for the icon and from 24.7
 
 ## What changed
 
-The baseline repeatedly compared a shortened thread label against the entire catalog during layout. The picker now checks possible collisions within matching project suffixes. It builds a text index on the first search in a popup and reuses it until destinations change. A direct match can take Return while the two external searches are pending. A guess still waits for higher-priority message hits. The query length limits and 180 ms delay for sending queries outside the app stay in place.
+The baseline repeatedly compared a shortened thread label against the entire catalog during layout. The picker now checks possible collisions within matching project suffixes. The current build prepares an index per capture and checks the SQLite connection’s data version on each search. A direct match can take Return while the two external searches are pending. A guess waits for both live searches. A pending Enter chooses once when ranking finishes. The query length limits and 180 ms delay for sending queries outside the app stay in place.
 
 The process helper drains output before waiting for the child’s termination callback. This avoids occasional extra run-loop waits after EOF. A successful launch alone cannot trigger the success notice.
 
-This trades memory for less repeated work. A popup keeps normalized titles and split words until it closes. One unused search window can remain ready between uses. Each fresh capture can start its local database read in parallel with the thumbnail. A miss still falls back to reading the destinations synchronously so Enter has a known route. Large groups of very similar titles in one project can still take longer to disambiguate.
+This trades memory for less repeated work. A capture keeps normalized titles and split words until dismissal. One unused search window can remain ready between uses. Each fresh capture can start its local database read in parallel with the thumbnail. A miss still falls back to reading the destinations synchronously so Enter has a known route. Large groups of very similar titles in one project can still take longer to disambiguate.
+
+
+## Keyboard regression check
+
+Run `python3 scripts/mac-bench/bench.py "$TMPDIR/shotprompt-$(uuidgen)" --only after --direct --warm 1` from the repository root. The untimed checks call the registered key monitor with two keys and a prompt burst addressed to the icon. A different panel and an unfocused composer must both reject forwarding. The picker must consume one early Return after a message beats a typo. A separate composer Return must make one call with the expected thread, linked environment, Unicode prompt, ordered paths and distinct image bytes. The driver simulates key ownership in a hidden AppKit process. The timing tables above describe the historical runs at the pinned revisions.
