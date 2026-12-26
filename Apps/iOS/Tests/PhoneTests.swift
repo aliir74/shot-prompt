@@ -234,7 +234,17 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(share.receiver, home)
     }
 
-    @MainActor func testReturnToSourceOnlyOnceAfterConfirmedSend() throws {
+    @MainActor private func assertReturn(_ composer: Composer, _ expected: [String] = [],
+                                         file: StaticString = #filePath, line: UInt = #line) async {
+        var opened: [String] = []
+        await composer.returnToSource { url in
+            opened.append(url.absoluteString)
+            return true
+        }
+        XCTAssertEqual(opened, expected, file: file, line: line)
+    }
+
+    @MainActor func testReturnToSourceOnlyOnceAfterConfirmedSend() async throws {
         let composer = Composer(defaults: .standard)
         var incoming = Draft()
         incoming.images = [Data([1])]
@@ -244,16 +254,66 @@ final class PhoneTests: XCTestCase {
         try composer.receiveCapture(url, returnApp: "com.example.reader")
         for state in [PhoneReceipt.State.pending, .failed] {
             composer.receipt = PhoneReceipt(state, "Not sent")
-            XCTAssertNil(composer.takeReturnURL())
+            await assertReturn(composer)
         }
         composer.draft.id = UUID() // A rejection rotates the submission ID.
         composer.receipt = PhoneReceipt(.sent, "Sent")
-        XCTAssertEqual(composer.takeReturnURL()?.absoluteString,
-                       "shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader")
-        XCTAssertNil(composer.takeReturnURL())
+        await assertReturn(composer, ["shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader"])
+        await assertReturn(composer)
     }
 
-    @MainActor func testNoReturnForInvalidSourceOrAbandonedCapture() throws {
+    @MainActor func testDirectReturnDoesNotOpenShortcuts() async throws {
+        var incoming = Draft()
+        incoming.images = [Data([1])]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try incoming.save(to: url)
+        let composer = Composer(defaults: .standard)
+        for (source, expected) in [("com.hammerandchisel.discord", "discord://"),
+                                   ("COM.HAMMERANDCHISEL.DISCORD", "discord://"),
+                                   ("com.apple.mobileslideshow", "photos-redirect://"),
+                                   ("md.obsidian", "obsidian://"),
+                                   ("com.tinyspeck.chatlyio", "slack://"),
+                                   ("ph.telegra.Telegraph", "tg://"),
+                                   ("net.whatsapp.WhatsApp", "whatsapp://"),
+                                   ("com.spotify.client", "spotify://"),
+                                   ("com.google.ios.youtube", "youtube://"),
+                                   ("com.burbn.instagram", "instagram://"),
+                                   ("com.google.Gmail", "googlegmail://")] {
+            try composer.receiveCapture(url, returnApp: source)
+            XCTAssertNil(composer.receipt)
+            await assertReturn(composer)
+            composer.receipt = PhoneReceipt(.pending, "Pending")
+            await assertReturn(composer)
+            composer.receipt = PhoneReceipt(.sent, "Sent")
+            await assertReturn(composer, [expected])
+            await assertReturn(composer)
+        }
+    }
+
+    @MainActor func testRejectedDirectURLFallsBackUnlessCancelled() async throws {
+        var incoming = Draft()
+        incoming.images = [Data([1])]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try incoming.save(to: url)
+        for cancel in [false, true] {
+            let composer = Composer(defaults: .standard)
+            try composer.receiveCapture(url, returnApp: "com.hammerandchisel.discord")
+            composer.receipt = PhoneReceipt(.sent, "Sent")
+            var attempts: [String] = []
+            await composer.returnToSource { url in
+                attempts.append(url.absoluteString)
+                if cancel { composer.cancelReturn() }
+                return false
+            }
+            let fallback = "shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.hammerandchisel.discord"
+            XCTAssertEqual(attempts, cancel ? ["discord://"] : ["discord://", fallback])
+            await assertReturn(composer)
+        }
+    }
+
+    @MainActor func testNoReturnForInvalidSourceOrAbandonedCapture() async throws {
         var incoming = Draft()
         incoming.images = [Data([1])]
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
@@ -264,7 +324,7 @@ final class PhoneTests: XCTestCase {
             let composer = Composer(defaults: .standard)
             try composer.receiveCapture(url, returnApp: source)
             composer.receipt = PhoneReceipt(.sent, "Sent")
-            XCTAssertNil(composer.takeReturnURL())
+            await assertReturn(composer)
         }
         for abandon in ["background", "reset", "removed", "saved", "full"] {
             let composer = Composer(defaults: .standard)
@@ -278,11 +338,11 @@ final class PhoneTests: XCTestCase {
             default: break
             }
             composer.receipt = PhoneReceipt(.sent, "Sent")
-            XCTAssertNil(composer.takeReturnURL(), abandon)
+            await assertReturn(composer)
         }
     }
 
-    @MainActor func testLateCaptureDoesNotReplaceTyping() throws {
+    @MainActor func testLateCaptureDoesNotReplaceTyping() async throws {
         let composer = Composer(defaults: .standard)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -301,7 +361,7 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(try Draft.read(merged).prompt, "Keep typing")
         XCTAssertEqual(try Draft.read(merged).images, incoming.images)
         composer.receipt = PhoneReceipt(.sent, "Sent")
-        XCTAssertNotNil(composer.takeReturnURL())
+        await assertReturn(composer, ["shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader"])
     }
 
     @MainActor func testLateCaptureStaysSavedForFullOrSubmittedDraft() throws {
