@@ -24,7 +24,10 @@ struct ShotPromptApp: App {
                         if !composer.draft.isEmpty && composer.receipt == nil { _ = composer.store() }
                     }
                 }
-                .onChange(of: composer.receipt?.state) { _, _ in
+                .onChange(of: composer.receipt?.state) { _, state in
+                    // Loading the next capture clears the previous receipt, sometimes
+                    // before the scene is active. Leave the new target intact.
+                    guard state == .sent else { return }
                     guard phase == .active else { composer.cancelReturn(); return }
                     Task { @MainActor in
                         await composer.returnToSource { url in

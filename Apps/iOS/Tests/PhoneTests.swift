@@ -268,12 +268,21 @@ final class PhoneTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         try incoming.save(to: url)
+        let composer = Composer(defaults: .standard)
         for (source, expected) in [("com.hammerandchisel.discord", "discord://"),
                                    ("COM.HAMMERANDCHISEL.DISCORD", "discord://"),
                                    ("com.apple.mobileslideshow", "photos-redirect://"),
-                                   ("md.obsidian", "obsidian://")] {
-            let composer = Composer(defaults: .standard)
+                                   ("md.obsidian", "obsidian://"),
+                                   ("com.tinyspeck.chatlyio", "slack://"),
+                                   ("ph.telegra.Telegraph", "tg://"),
+                                   ("net.whatsapp.WhatsApp", "whatsapp://"),
+                                   ("com.spotify.client", "spotify://"),
+                                   ("com.google.ios.youtube", "youtube://"),
+                                   ("com.burbn.instagram", "instagram://"),
+                                   ("com.google.Gmail", "googlegmail://")] {
             try composer.receiveCapture(url, returnApp: source)
+            XCTAssertNil(composer.receipt)
+            await assertReturn(composer)
             composer.receipt = PhoneReceipt(.pending, "Pending")
             await assertReturn(composer)
             composer.receipt = PhoneReceipt(.sent, "Sent")
