@@ -25,9 +25,13 @@ struct ShotPromptApp: App {
                     }
                 }
                 .onChange(of: composer.receipt?.state) { _, _ in
-                    guard let url = composer.takeReturnURL(), phase == .active,
-                          UIApplication.shared.applicationState == .active else { return }
-                    UIApplication.shared.open(url)
+                    guard phase == .active else { composer.cancelReturn(); return }
+                    Task { @MainActor in
+                        await composer.returnToSource { url in
+                            guard UIApplication.shared.applicationState == .active else { return false }
+                            return await UIApplication.shared.open(url)
+                        }
+                    }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .captureReady)) { _ in consumeCapture() }
                 .onChange(of: composer.importing) { _, importing in if !importing { consumeCapture() } }
@@ -69,7 +73,7 @@ struct CaptureIntent: ForegroundContinuableIntent {
     @Parameter(title: "Screenshot or recording", supportedContentTypes: [.image, .movie])
     var screenshot: IntentFile
 
-    @Parameter(title: "Return App Bundle ID", description: "Use Get Current App’s Bundle Identifier with the ShotPrompt Return shortcut.")
+    @Parameter(title: "Return App Bundle ID", description: "Use Get Current App’s Bundle Identifier. Install ShotPrompt Return for apps without a direct link.")
     var returnApp: String?
 
     // Foreground intent and scene share a process. Never persist the source

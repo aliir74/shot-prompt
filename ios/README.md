@@ -32,11 +32,12 @@ For automatic capture, make a Shortcut with **Take Screenshot → Compose in Sho
 
 ### Return to the captured app after sending
 
-1. Install [ShotPrompt Return](ShotPrompt%20Return.shortcut) on the iPhone. Keep that name. It opens the app identified by its input and returns no output.
+1. Install [ShotPrompt Return](ShotPrompt%20Return.shortcut) on the iPhone. Keep that name. ShotPrompt uses this helper only when it cannot open the app directly.
 2. In the screenshot automation, add **Get Current App** before **Compose in ShotPrompt**. Leave **Open When Run** on. Pass the screenshot from the trigger to **Screenshot or recording**.
 3. In **Return App Bundle ID**, insert the **Current App** variable. Tap that variable and select **Bundle Identifier**. Keep **Compose in ShotPrompt** as the last action.
 
-After the Mac confirms the send, Shortcuts briefly opens and switches back to the app that was active when the automation ran. That app controls which screen it restores. The identifier stays on the phone. A failed send leaves the composer open for retry. Switching apps, saving for later or removing the capture cancels the return. Leave the field empty for the usual receipt with **Open in T3**.
+After the Mac confirms the send, ShotPrompt tries to reopen Discord, Photos, Obsidian, Slack, Telegram, WhatsApp, Spotify, YouTube, Instagram and Gmail directly. Existing automations need no changes. For other apps, or if iOS rejects the link, the helper briefly opens Shortcuts and switches back to the captured app. The app controls which screen it restores. The identifier stays on the phone.
+ A failed send leaves the composer open for retry. Switching apps, saving for later or removing the capture cancels the return. Leave the field empty for the usual receipt with **Open in T3**.
 
 To recreate the helper, run `python3 scripts/make-shortcut.py --capture return --output "ShotPrompt Return.shortcut"` on a Mac signed into iCloud.
 

@@ -181,15 +181,42 @@ final class Composer: ObservableObject {
 
     // A capture can merge into another draft, and a failed send can change
     // the draft ID. Keep the return tied to the attachment through retries.
-    private var returnTarget: (url: URL, images: [Data])?
+    private var returnTarget: (urls: [URL], images: [Data])?
+    private var openingReturn: UUID?
 
-    func cancelReturn() { returnTarget = nil }
-
-    func takeReturnURL() -> URL? {
-        guard receipt?.state == .sent, let target = returnTarget else { return nil }
-        cancelReturn()
-        return target.images.contains(where: draft.images.contains) ? target.url : nil
+    func cancelReturn() {
+        returnTarget = nil
+        openingReturn = nil
     }
+
+    func returnToSource(open: (URL) async -> Bool) async {
+        guard receipt?.state == .sent, let target = returnTarget else { return }
+        returnTarget = nil
+        guard target.images.contains(where: draft.images.contains) else { return }
+
+        // A failed open can complete after backgrounding or a new capture.
+        let attempt = UUID()
+        openingReturn = attempt
+        defer { if openingReturn == attempt { openingReturn = nil } }
+        for url in target.urls {
+            guard openingReturn == attempt, !(await open(url)) else { return }
+        }
+    }
+
+    // Only fixed, bare app URLs. Never use the automation's input as a URL
+    // or forward any part of the capture to the app being reopened.
+    private static let directReturns = [
+        "com.hammerandchisel.discord": "discord://",
+        "com.apple.mobileslideshow": "photos-redirect://",
+        "md.obsidian": "obsidian://",
+        "com.tinyspeck.chatlyio": "slack://",
+        "ph.telegra.telegraph": "tg://",
+        "net.whatsapp.whatsapp": "whatsapp://",
+        "com.spotify.client": "spotify://",
+        "com.google.ios.youtube": "youtube://",
+        "com.burbn.instagram": "instagram://",
+        "com.google.gmail": "googlegmail://"
+    ]
 
     private func rememberSource(_ id: String?, images: [Data]) {
         guard let id, id.lowercased() != Bundle.main.bundleIdentifier?.lowercased(),
@@ -201,7 +228,8 @@ final class Composer: ObservableObject {
         components.queryItems = [URLQueryItem(name: "name", value: "ShotPrompt Return"),
                                  URLQueryItem(name: "input", value: "text"),
                                  URLQueryItem(name: "text", value: id)]
-        if let url = components.url { returnTarget = (url, images) }
+        let direct = Self.directReturns[id.lowercased()].flatMap(URL.init(string:))
+        returnTarget = ([direct, components.url].compactMap { $0 }, images)
     }
 
     // The intent opens the app before its capture is ready. Never
