@@ -18,14 +18,18 @@ final class ModelBar: NSView {
     typealias Fetch = @Sendable (String, SearchRequest) -> (ok: Bool, output: String)
     private let fetch: Fetch
 
-    init(
-        width: CGFloat,
-        fetch: @escaping Fetch = { folder, request in
+    convenience init(width: CGFloat, configuration: Config) {
+        let executable = configuration.dispatchBin
+        let environment = configuration.environment
+        let home = configuration.home
+        self.init(width: width) { folder, request in
             runDispatcher(
-                executable: config.dispatchBin, arguments: ["--list-models", "--cwd", folder],
-                environment: config.environment, home: config.home, search: request)
+                executable: executable, arguments: ["--list-models", "--cwd", folder],
+                environment: environment, home: home, search: request)
         }
-    ) {
+    }
+
+    init(width: CGFloat, fetch: @escaping Fetch) {
         self.fetch = fetch
         super.init(frame: NSRect(x: 14, y: PanelMetrics.footerHeight, width: width - 28, height: 38))
         for button in [model, effort, reset] {

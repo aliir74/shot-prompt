@@ -138,3 +138,59 @@ final class ModelBarTests: XCTestCase {
         XCTAssertNil(bar.catalog)
     }
 }
+
+extension ModelBarTests {
+    @MainActor
+    func testConfiguredLookupPreservesOverrideAcrossFailureAndClearsItForNewProject() async throws {
+        _ = NSApplication.shared
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let fixture = home.appendingPathComponent("lookup")
+        let folder = "/Example Project/日本語"
+        let script = """
+            #!/bin/sh
+            [ "$#" = 3 ] && [ "$1" = "--list-models" ] && [ "$2" = "--cwd" ] || exit 1
+            if [ "$3" != "$PROJECT" ] || [ -f "$FLAG" ]; then
+                echo "lookup unavailable" >&2
+                exit 1
+            fi
+            echo "$CATALOG"
+            """
+        try script.write(to: fixture, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.path)
+        let flag = home.appendingPathComponent("offline")
+        let settings = Config(
+            environment: [
+                "SHOT_PROMPT_DISPATCH": fixture.path, "PROJECT": folder, "FLAG": flag.path,
+                "CATALOG": Self.catalog.replacingOccurrences(of: "\n", with: ""),
+            ], home: home)
+        let bar = ModelBar(width: 480, configuration: settings)
+        let model = try XCTUnwrap(bar.subviews.first as? NSButton)
+        var shown: NSMenu?
+        bar.present = { menu, _ in shown = menu }
+        bar.update(for: .newThread(root: folder))
+        try await loaded(model)
+        model.performClick(nil)
+        let menu = try XCTUnwrap(shown)
+        menu.performActionForItem(at: menu.numberOfItems - 1)
+        let choice = ["instance": "b", "model": "y"]
+        XCTAssertEqual(bar.choice, choice)
+        try Data().write(to: flag)
+        menu.performActionForItem(at: 1)
+        try await loaded(model)
+        XCTAssertEqual(model.toolTip, "lookup unavailable")
+        XCTAssertEqual(bar.choice, choice)
+        try FileManager.default.removeItem(at: flag)
+        menu.performActionForItem(at: 1)
+        try await loaded(model)
+        XCTAssertEqual(model.toolTip, "Beta · Chat")
+        XCTAssertEqual(bar.choice, choice)
+        bar.update(for: .newThread(root: "/other"))
+        XCTAssertNil(bar.choice)
+        try await loaded(model)
+        XCTAssertNil(bar.catalog)
+        XCTAssertEqual(model.toolTip, "lookup unavailable")
+        XCTAssertNil(ModelBar(coder: NSCoder()))
+    }
+}

@@ -2539,7 +2539,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         divider = line
 
         if app == .command, listsLinkedThreads(dispatchBin: config.dispatchBin) {
-            let bar = ModelBar(width: width)
+            let bar = ModelBar(width: width, configuration: config)
             bar.present = { [weak self] menu, sender in
                 guard let self else { return }
                 let observers = self.holdOpen(while: menu)
