@@ -391,3 +391,76 @@ extension MacControlsTests {
         XCTAssertEqual(board.string(forType: .string), final)
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    func testFollowUpIgnoresLatePollAndKeepsLastKnownAnchor() throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board })
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+        let status = NSTextField(labelWithString: "")
+        content.addSubview(status)
+        let field = PromptTextView(frame: .zero)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let start = MirrorStart(threadID: "fixture", url: nil)
+        let link = try XCTUnwrap(URL(string: "https://example.org/thread"))
+        func follow(_ next: MirrorStart) -> Bool {
+            owner.beginFollowUp(next, typed: "Again", prompt: "Again", started: now, shown: now, field: field)
+        }
+        XCTAssertFalse(follow(start))
+        XCTAssertFalse(owner.applyMirrorPoll(nil, generation: owner.mirrorGen, now: now))
+        owner.beginMirror(
+            .init(
+                threadID: start.threadID, url: link, toThread: false,
+                since: "", prompt: "First", started: now, shown: now, typed: "First", turns: []))
+        let copy = owner.installReplyControls(in: content, status: status)
+        let gen = owner.mirrorGen
+        let anchor = ReplyAnchor(id: "one", at: "2023-11-14T22:13:20Z")
+        let done = ReplySnapshot(
+            runStatus: "completed",
+            items: [
+                ReplyItem(type: "assistant_message", status: "completed", text: "Answer")
+            ], anchor: anchor)
+        XCTAssertTrue(owner.applyMirrorPoll(done, generation: gen, now: now))
+        XCTAssertFalse(copy.isHidden)
+        XCTAssertEqual(owner.mirror?.anchor, anchor)
+        XCTAssertFalse(
+            owner.applyMirrorPoll(done, generation: gen, now: now.addingTimeInterval(mirrorSettleSeconds + 1)))
+        field.string = "Again"
+        field.isEditable = false
+        XCTAssertTrue(follow(start))
+        XCTAssertEqual(field.string, "")
+        XCTAssertTrue(field.isEditable)
+        XCTAssertEqual(field.placeholder, "Type a follow-up")
+        XCTAssertTrue(copy.isHidden)
+        XCTAssertEqual(owner.mirror?.turns, [MirrorTurn(prompt: "First", markdown: "Answer")])
+        XCTAssertEqual(owner.mirror?.url, link)
+        XCTAssertEqual(owner.mirror?.after, anchor)
+        XCTAssertNil(owner.mirror?.anchor)
+        XCTAssertNil(owner.mirror?.steadySince)
+        XCTAssertEqual(owner.mirror?.since, mirrorSince(sendStarted: now))
+        XCTAssertEqual(owner.mirror?.toThread, true)
+        XCTAssertFalse(owner.applyMirrorPoll(done, generation: gen, now: now))
+        XCTAssertTrue(copy.isHidden)
+        XCTAssertNil(owner.mirror?.anchor)
+        let nextLink = try XCTUnwrap(URL(string: "https://example.org/updated"))
+        XCTAssertTrue(follow(MirrorStart(threadID: start.threadID, url: nextLink)))
+        XCTAssertEqual(owner.mirror?.url, nextLink)
+        XCTAssertEqual(owner.mirror?.after, anchor)
+        XCTAssertEqual(owner.mirror?.turns.last, MirrorTurn(prompt: "Again", markdown: ""))
+        let latest = ReplyAnchor(id: "three", at: "2023-11-14T22:13:22Z")
+        let reply = ReplySnapshot(
+            runStatus: "completed",
+            items: [
+                ReplyItem(type: "assistant_message", status: "completed", text: "New answer")
+            ], anchor: latest)
+        XCTAssertTrue(owner.applyMirrorPoll(reply, generation: owner.mirrorGen, now: now))
+        XCTAssertFalse(owner.applyMirrorPoll(done, generation: gen, now: now))
+        XCTAssertEqual(owner.mirror?.anchor, latest)
+        XCTAssertFalse(copy.isHidden)
+        XCTAssertTrue(copy.sendAction(copy.action, to: copy.target))
+        XCTAssertEqual(board.string(forType: .string), "New answer")
+    }
+}

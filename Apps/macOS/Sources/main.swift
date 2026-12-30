@@ -1256,9 +1256,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         var typed: String
         var turns: [MirrorTurn]
     }
-    private var mirror: MirrorState?
+    private(set) var mirror: MirrorState?
     // Bumped when a turn ends or the panel closes, so a late poll is dropped.
-    private var mirrorGen = 0
+    private(set) var mirrorGen = 0
     private var mirrorView: ReplyView?
     private let mirrorQueue = DispatchQueue(label: "ShotPrompt.mirror", qos: .utility)
     private var sentLabel: NSTextField?
@@ -3323,45 +3323,52 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The send went to T3 and its reply shows here: the panel stays and
     // keeps the keys, and the prompt box takes a follow-up.
+    func beginFollowUp(
+        _ m: MirrorStart, typed: String, prompt: String, started: Date, shown: Date, field f: PromptTextView
+    ) -> Bool {
+        guard var m0 = mirror else { return false }
+        // A follow-up: the turn on screen joins the earlier ones, and its
+        // polling stops; the new turn's reply shows under it.
+        m0.turns.append(MirrorTurn(prompt: m0.typed, markdown: mirrorView?.markdown ?? ""))
+        m0.since = mirrorSince(sendStarted: started)
+        m0.prompt = prompt
+        m0.typed = typed
+        m0.started = started
+        m0.shown = shown
+        m0.after = m0.anchor ?? m0.after
+        m0.anchor = nil
+        m0.steadySince = nil
+        m0.toThread = true
+        if let u = m.url { m0.url = u }
+        mirror = m0
+        mirrorGen += 1
+        mirrorView = nil
+        openTurns = []
+        followUpSending = false
+        settleButton?.isHidden = true
+        f.string = ""
+        f.isEditable = true
+        f.placeholder = "Type a follow-up"
+        f.needsDisplay = true
+        for chip in chipViews { chip.isEnabled = true }
+        extraImages = []
+        layoutChips()
+        showFailureAction(nil)
+        setStatus(replyView(nil, waited: 0, toThread: true).status)
+        status?.toolTip = nil
+        // A new run: its tool calls start a new ticker.
+        dropActivity()
+        showReply(replyView(nil, waited: 0, toThread: true))
+        keepKeys()
+        return true
+    }
+
     private func startMirror(
         _ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool,
         sentTo: SendTarget
     ) {
         guard let p = panel, let f = field, let content = p.contentView else { return }
-        if var m0 = mirror {
-            // A follow-up: the turn on screen joins the earlier ones, and its
-            // polling stops; the new turn's reply shows under it.
-            m0.turns.append(MirrorTurn(prompt: m0.typed, markdown: mirrorView?.markdown ?? ""))
-            m0.since = mirrorSince(sendStarted: started)
-            m0.prompt = prompt
-            m0.typed = typed
-            m0.started = started
-            m0.shown = Date()
-            m0.after = m0.anchor ?? m0.after
-            m0.anchor = nil
-            m0.steadySince = nil
-            m0.toThread = true
-            if let u = m.url { m0.url = u }
-            mirror = m0
-            mirrorGen += 1
-            mirrorView = nil
-            openTurns = []
-            followUpSending = false
-            settleButton?.isHidden = true
-            f.string = ""
-            f.isEditable = true
-            f.placeholder = "Type a follow-up"
-            f.needsDisplay = true
-            for chip in chipViews { chip.isEnabled = true }
-            extraImages = []
-            layoutChips()
-            showFailureAction(nil)
-            setStatus(replyView(nil, waited: 0, toThread: true).status)
-            status?.toolTip = nil
-            // A new run: its tool calls start a new ticker.
-            dropActivity()
-            showReply(replyView(nil, waited: 0, toThread: true))
-            keepKeys()
+        if beginFollowUp(m, typed: typed, prompt: prompt, started: started, shown: Date(), field: f) {
             pollMirror()
             return
         }
@@ -3578,22 +3585,26 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         mirrorQueue.async { [weak self] in
             let snapshot = loadReply(databasePath: db, threadID: thread, since: since, prompt: prompt, after: after)
             DispatchQueue.main.async {
-                guard let self, gen == self.mirrorGen, var m = self.mirror else { return }
-                let now = Date()
-                let poll = mirrorPoll(
-                    snapshot, last: self.mirrorView, steadySince: m.steadySince,
-                    waited: now.timeIntervalSince(m.shown), toThread: m.toThread, now: now)
-                if let a = snapshot?.anchor { m.anchor = a }
-                m.steadySince = poll.steadySince
-                self.mirror = m
-                self.updateReply(poll.view)
-                guard poll.again else { return }
+                guard let self, self.applyMirrorPoll(snapshot, generation: gen, now: Date()) else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + mirrorPollSeconds) { [weak self] in
                     guard let self, gen == self.mirrorGen else { return }
                     self.pollMirror()
                 }
             }
         }
+    }
+
+    // Return whether this turn still needs another read. Ignore late results from earlier turns.
+    func applyMirrorPoll(_ snapshot: ReplySnapshot?, generation: Int, now: Date) -> Bool {
+        guard generation == mirrorGen, var m = mirror else { return false }
+        let poll = mirrorPoll(
+            snapshot, last: mirrorView, steadySince: m.steadySince,
+            waited: now.timeIntervalSince(m.shown), toThread: m.toThread, now: now)
+        if let a = snapshot?.anchor { m.anchor = a }
+        m.steadySince = poll.steadySince
+        mirror = m
+        updateReply(poll.view)
+        return poll.again
     }
 
     func beginMirror(_ state: MirrorState) {
