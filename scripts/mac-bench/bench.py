@@ -127,7 +127,9 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     code = code.replace("self.panel?.makeKey()", "()").replace("panel?.makeKey()", "()").replace("pop.window.makeKey()", "()")
     code = code.replace("p.addChildWindow(pop.window, ordered: .above)", "()")
     code = code.replace("let moment = captureMoment(", "_ = captureMoment(")
-    code = code.replace("guard let p = panel, chip != nil", "guard panel != nil, chip != nil")
+    # Removing addChildWindow leaves the panel binding unused in both picker versions.
+    for condition in ("chip != nil", "let pop = preparePopup()"):
+        code = code.replace(f"guard let p = panel, {condition}", f"guard panel != nil, {condition}")
     code = code.replace("panel?.removeChildWindow(pop.window)", "()")
     code = code.replace("animateCapture(p, visible: screen.visibleFrame)", "()")
     code = re.sub(r"NSAccessibility\.post\(\s*element:", "if false { NSAccessibility.post(element:", code)
