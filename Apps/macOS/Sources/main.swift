@@ -1234,7 +1234,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Where the last send went. It outlives the panel, in memory only.
     private var lastTarget: LastTarget?
     // A send into an open thread worked: "✓ Added to" shows until the timer closes the panel.
-    private var noticeTimer: Timer?
+    private(set) var noticeTimer: Timer?
     private var sent = false
     // The search popup Tab or a chip click opens, and when it last lost the keys.
     private var popup: TargetPopup?
@@ -1591,16 +1591,20 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Reads the captured window off the main thread (Accessibility calls can
     // take a moment), then shows its chips and picks its project. A newer
     // capture makes the result stale. An excluded app is not read at all.
-    private func readContext(_ app: NSRunningApplication?, image: URL) {
+    func beginContextRead(settings: ContextSettings) -> Int {
         contextReads += 1
-        let read = contextReads
         window = nil
         serverFolder = nil
         context = CaptureContext()
         removedKinds = []
-        let settings = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
         autoProject = settings.autoProject
         applyContext()
+        return contextReads
+    }
+
+    private func readContext(_ app: NSRunningApplication?, image: URL) {
+        let settings = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
+        let read = beginContextRead(settings: settings)
         guard let app, !settings.excludes(app.bundleIdentifier) else { return }
         let region = captureRegion(of: image)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1612,14 +1616,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let server = settings.autoProject ? Self.serverFolder(w) : nil
             trace("context read done")
             DispatchQueue.main.async {
-                guard let self, read == self.contextReads else { return Self.discard(w.windowShot) }
-                trace("context applied start")
-                defer { trace("context applied end") }
-                self.window = w
-                self.serverFolder = server
-                self.refreshContext()
+                guard let self else { return Self.discard(w.windowShot) }
+                self.finishContextRead(read, window: w, serverFolder: server)
             }
         }
+    }
+
+    func finishContextRead(_ read: Int, window: WindowInfo, serverFolder: String?, settings: ContextSettings? = nil) {
+        guard read == contextReads else { return Self.discard(window.windowShot) }
+        trace("context applied start")
+        defer { trace("context applied end") }
+        self.window = window
+        self.serverFolder = serverFolder
+        refreshContext(settings: settings)
     }
 
     // The app, and through Accessibility its focused window's title and
@@ -2118,8 +2127,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Builds the context from the window as read with the settings as they are
     // now, not as they were at the capture: a change in either menu, even
     // while the read was still running, shows in the chips and in what Enter sends.
-    private func refreshContext() {
-        let settings = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
+    func refreshContext(settings: ContextSettings? = nil) {
+        let settings = settings ?? ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
         autoProject = settings.autoProject
         if let w = window {
             context = removedKinds.reduce(buildContext(w, settings: settings)) { $0.removing($1) }
@@ -4285,18 +4294,24 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         return nil
     }
 
-    private func showNotice(_ text: String, sentTo: SendTarget) {
-        if let announcement = prepareNotice(text, sentTo: sentTo) {
+    func showNotice(
+        _ text: String, sentTo: SendTarget,
+        announce: (String) -> Void = { announcement in
             NSAccessibility.post(
                 element: NSApp as Any, notification: .announcementRequested,
                 userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        },
+        reorder: (PromptPanel) -> Void = { p in
+            p.orderOut(nil)
+            p.orderFrontRegardless()
         }
+    ) {
+        if let announcement = prepareNotice(text, sentTo: sentTo) { announce(announcement) }
         if let p = panel {
             p.keyable = false
             // No fade: the notice must not blink.
             p.animationBehavior = .none
-            p.orderOut(nil)
-            p.orderFrontRegardless()
+            reorder(p)
         }
         noticeTimer = Timer.scheduledTimer(withTimeInterval: addedNoticeSeconds, repeats: false) { [weak self] _ in
             self?.dismiss()

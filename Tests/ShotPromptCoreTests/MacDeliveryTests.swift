@@ -663,7 +663,18 @@ extension T3PasteTests {
         let content = try XCTUnwrap(panel.contentView)
         let buttons = content.subviews.compactMap { $0 as? NSButton }
         XCTAssertEqual(buttons.count, 3)
-        let announcement = owner.prepareNotice("✓ Added to thread", sentTo: target)
+        var announcement: String?
+        var reordered = false
+        owner.showNotice(
+            "✓ Added to thread", sentTo: target, announce: { announcement = $0 },
+            reorder: { shown in
+                XCTAssertNotNil(announcement)
+                XCTAssertTrue(shown === panel)
+                XCTAssertFalse(shown.keyable)
+                XCTAssertEqual(shown.animationBehavior, .none)
+                reordered = true
+            })
+        XCTAssertTrue(reordered)
         XCTAssertEqual(announcement, "Added to Review · Demo on Other Mac")
         let status = try XCTUnwrap(
             content.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("✓") })
@@ -678,6 +689,13 @@ extension T3PasteTests {
             status.attributedStringValue.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? NSColor,
             .labelColor)
         XCTAssertFalse(panel.isVisible)
+        let timer = try XCTUnwrap(owner.noticeTimer)
+        XCTAssertTrue(timer.isValid)
+        XCTAssertTrue(owner.field === field)
+        timer.fire()
+        XCTAssertFalse(timer.isValid)
+        XCTAssertNil(owner.noticeTimer)
+        XCTAssertNil(owner.field)
     }
 
     @MainActor
@@ -710,5 +728,61 @@ extension T3PasteTests {
         XCTAssertFalse(owner.applyMirrorPoll(nil, generation: generation, now: now))
         XCTAssertEqual(status.stringValue, fallback)
         XCTAssertNil(status.toolTip)
+    }
+}
+
+extension T3PasteTests {
+    @MainActor
+    func testWindowContextRespectsDraftTargetAndRemovedChipsAcrossRefreshes() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let image = root.appendingPathComponent("capture.png")
+        let stale = root.appendingPathComponent("discard.png")
+        writeImage(.png, to: image)
+        writeImage(.png, to: stale)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for typing in [true, false] {
+            let owner = Controller(
+                captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+            defer { owner.closeMirror() }
+            let (panel, field) = owner.buildPromptPanel(
+                capture: image, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+                visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+            ) { _ in }
+            let content = try XCTUnwrap(panel.contentView)
+            func chips() -> [ChipButton] { content.subviews.compactMap { $0 as? ChipButton } }
+            let project = Project(title: "Fixture", root: root.appendingPathComponent("Fixture").path)
+            owner.pickerDataArrived(projects: [project], threads: [], for: field)
+            let original = owner.target
+            let match = SendTarget.newThread(root: project.root)
+            XCTAssertNotEqual(original, match)
+            var settings = ContextSettings.defaults
+            let read = owner.beginContextRead(settings: settings)
+            if typing { field.string = "Keep the original destination" }
+            let source = WindowInfo(
+                appName: "Browser", bundleID: "org.example.fixture", title: "Issue 42",
+                webURL: "https://example.org/issues?private=hidden")
+            owner.finishContextRead(read, window: source, serverFolder: project.root, settings: settings)
+            XCTAssertEqual(owner.target, typing ? original : match)
+            let url = try XCTUnwrap(chips().first { $0.identifier?.rawValue == "url" })
+            XCTAssertFalse(try XCTUnwrap(url.toolTip).contains("hidden"))
+            XCTAssertTrue(url.sendAction(url.action, to: owner))
+            settings.urlQuery = true
+            owner.refreshContext(settings: settings)
+            XCTAssertEqual(Set(chips().compactMap { $0.identifier?.rawValue }), ["app", "title"])
+            settings.excludedApps = ["org.example.fixture"]
+            owner.refreshContext(settings: settings)
+            XCTAssertTrue(chips().isEmpty)
+            XCTAssertFalse(panel.isVisible)
+            owner.closeMirror()
+            if typing {
+                owner.finishContextRead(
+                    read, window: WindowInfo(windowShot: stale), serverFolder: nil, settings: settings)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+                XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
+                XCTAssertNil(owner.field)
+            }
+        }
     }
 }
