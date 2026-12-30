@@ -75,7 +75,7 @@ func appURL(_ t: Target) -> URL? {
 // The screenshots and prompt on the clipboard: the first image and the
 // prompt in one item (a chat box takes the image, a text field the prompt),
 // then one item per other image. Main thread.
-func copyToClipboard(images: [URL], prompt: String) -> Bool {
+func copyToClipboard(images: [URL], prompt: String, pasteboard: NSPasteboard = .general) -> Bool {
     let pngs = images.compactMap(pngData(of:))
     guard let first = pngs.first else { return false }
     let item = NSPasteboardItem()
@@ -86,8 +86,8 @@ func copyToClipboard(images: [URL], prompt: String) -> Bool {
         i.setData(png, forType: .png)
         return i
     }
-    NSPasteboard.general.clearContents()
-    return NSPasteboard.general.writeObjects([item] + rest)
+    pasteboard.clearContents()
+    return pasteboard.writeObjects([item] + rest)
 }
 
 func cliPath(_ name: String) -> String? {
