@@ -70,7 +70,10 @@ final class TargetPopupTests: XCTestCase {
         var closed = 0
         var rows: [PopupRow] = [.header("Threads"), row(first, "One"), .header("More"), row(second, "Two"), .addFolder]
         popup.rowsFor = { query in query == "missing" ? [.header("No match")] : rows }
-        popup.onSearch = { searches.append($0) }
+        popup.onSearch = { [unowned popup] query in
+            searches.append(query)
+            popup.cancelSearch()
+        }
         popup.onPick = { picks.append($0) }
         popup.onClose = { closed += 1 }
         func command(_ name: String) -> Bool {
@@ -84,23 +87,24 @@ final class TargetPopupTests: XCTestCase {
         XCTAssertEqual(table.selectedRow, 1)
         XCTAssertTrue(command("moveDown:"))
         XCTAssertEqual(table.selectedRow, 3)
-        rows.swapAt(1, 3)
+        // Keep the chosen thread distinct from both its old row and the new default.
+        rows.insert(row(.thread(id: "new"), "New"), at: 1)
         popup.destinationsChanged(current: first)
-        XCTAssertEqual(table.selectedRow, 1)
+        XCTAssertEqual(table.selectedRow, 4)
         XCTAssertTrue(command("insertNewline:"))
         XCTAssertEqual(picks, [.target(second)])
         popup.keepChoice(second, reload: true)
+        XCTAssertEqual(table.selectedRow, 4)
         XCTAssertEqual(searches, ["demo", "demo"])
         XCTAssertEqual(picks.count, 1)
         XCTAssertTrue(command("insertNewline:"))
         XCTAssertEqual(picks, [.target(second), .target(second)])
         XCTAssertTrue(command("moveDown:"))
-        XCTAssertTrue(command("moveDown:"))
-        XCTAssertEqual(table.selectedRow, 4)
+        XCTAssertEqual(table.selectedRow, 5)
         XCTAssertTrue(command("insertNewline:"))
         XCTAssertEqual(picks.last, .addFolder)
         XCTAssertTrue(command("moveUp:"))
-        XCTAssertEqual(table.selectedRow, 3)
+        XCTAssertEqual(table.selectedRow, 4)
         type("missing")
         XCTAssertEqual(table.selectedRow, -1)
         XCTAssertTrue(command("insertNewline:"))
