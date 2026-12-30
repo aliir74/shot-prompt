@@ -622,3 +622,68 @@ extension MacControlsTests {
         XCTAssertEqual(requests.count, 3)
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    func testOffscreenContextChipsRespectSendLockAndKeyboardRemoval() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: url, anchor: NSRect(x: 700, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .clipboard,
+            modelConfiguration: nil
+        ) { _ in }
+        panel.keyable = false
+        let content = try XCTUnwrap(panel.contentView)
+        func chips() -> [ChipButton] { content.subviews.compactMap { $0 as? ChipButton } }
+        let context = CaptureContext(
+            appName: "Editor", windowTitle: "Note.txt", url: "https://example.org/notes",
+            file: "/tmp/Note.txt", element: "Save", windowShot: url)
+        let images = [root.appendingPathComponent("two.png"), root.appendingPathComponent("three.png")]
+        field.isEditable = false
+        owner.replaceAttachments(context: context, images: images)
+        let locked = chips()
+        XCTAssertEqual(locked.count, 7)
+        XCTAssertTrue(locked.allSatisfy { !$0.isEnabled && !$0.acceptsFirstResponder })
+        let last = try XCTUnwrap(locked.last)
+        last.keyDown(with: try key(51))
+        XCTAssertEqual(chips().count, locked.count)
+        field.isEditable = true
+        owner.replaceAttachments(context: context, images: images)
+        XCTAssertTrue(locked.allSatisfy { $0.superview == nil })
+        let stale = try XCTUnwrap(chips().last)
+        owner.replaceAttachments(context: context, images: images)
+        stale.keyDown(with: try key(51))
+        let active = chips()
+        XCTAssertEqual(active.count, 7)
+        XCTAssertTrue(active.allSatisfy { $0.isEnabled && $0.frame.width > 0 && $0.frame.maxX <= content.bounds.width })
+        XCTAssertEqual(active.suffix(2).map(\.tag), [0, 1])
+        XCTAssertEqual(active.last?.accessibilityLabel(), "Capture 3. Space to show, Delete to remove")
+        let file = try XCTUnwrap(active.first { $0.identifier?.rawValue == "file+title" })
+        XCTAssertTrue(file.toolTip?.contains("Window title: Note.txt") == true)
+        XCTAssertTrue(panel.makeFirstResponder(file))
+        file.keyDown(with: try key(51))
+        XCTAssertEqual(chips().count, 6)
+        XCTAssertFalse(chips().contains { $0.identifier?.rawValue == "title" })
+        let whole = try XCTUnwrap(chips().first { $0.identifier?.rawValue == "windowShot" })
+        XCTAssertTrue(panel.makeFirstResponder(whole))
+        whole.keyDown(with: try key(117))
+        XCTAssertEqual(chips().count, 5)
+        let second = try XCTUnwrap(chips().first { $0.accessibilityLabel()?.hasPrefix("Capture 2.") == true })
+        XCTAssertTrue(panel.makeFirstResponder(second))
+        second.keyDown(with: try key(51))
+        XCTAssertEqual(chips().count, 4)
+        XCTAssertEqual(chips().last?.tag, 0)
+        XCTAssertEqual(chips().last?.accessibilityLabel(), "Capture 2. Space to show, Delete to remove")
+        owner.replaceAttachments(context: CaptureContext(), images: [])
+        XCTAssertTrue(chips().isEmpty)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isKeyWindow)
+    }
+}

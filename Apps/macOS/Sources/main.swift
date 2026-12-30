@@ -1769,6 +1769,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         layoutStatus()
     }
 
+    func replaceAttachments(context: CaptureContext, images: [URL]) {
+        self.context = context
+        removedKinds = []
+        extraImages = images
+        layoutChips()
+    }
+
     // One removable chip per piece of context, between the prompt and the
     // status row. The prompt moves up to make room.
     private func layoutChips() {
@@ -2022,6 +2029,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func chipKeyed(_ b: ChipButton, _ key: ChipKey, _ event: NSEvent) {
+        // A queued key may refer to a chip locked by Send or replaced by a thumbnail refresh.
+        guard b.isEnabled, chipViews.contains(where: { $0 === b }) else { return }
         if mirror == nil { armIdle() }
         let isCapture = b.action == #selector(previewImage(_:))
         let isWindow = b.action == #selector(previewWindowShot(_:))
@@ -3463,10 +3472,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         contextReads += 1
         Self.discard(window?.windowShot)
         window = nil
-        context = CaptureContext()
-        removedKinds = []
-        extraImages = []
-        layoutChips()
+        replaceAttachments(context: CaptureContext(), images: [])
 
         // One header row: a small thumbnail, the prompt as sent, then ✕.
         // The compose thumbnail keeps to its box's top edge, so its top is the header's.
