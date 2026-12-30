@@ -328,3 +328,66 @@ extension MacControlsTests {
         }
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    func testStreamingReplyKeepsStableBlocksAndCopiesOnlyLatestTurn() throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board })
+        defer { withExtendedLifetime(owner) {} }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+        let status = NSTextField(labelWithString: "")
+        content.addSubview(status)
+        let now = Date()
+        owner.beginMirror(
+            .init(
+                threadID: "fixture", url: URL(string: "https://example.org"), toThread: true,
+                since: "", prompt: "Next", started: now, shown: now, typed: "Next",
+                turns: [MirrorTurn(prompt: "First", markdown: "Old answer")]))
+        let copy = owner.installReplyControls(in: content, status: status)
+        let scroll = try XCTUnwrap(content.subviews.compactMap { $0 as? NSScrollView }.first)
+        let stack = try XCTUnwrap(scroll.documentView?.subviews.compactMap { $0 as? NSStackView }.first)
+        let buttons = content.subviews.compactMap { $0 as? NSButton }
+        let settle = try XCTUnwrap(buttons.first { $0.title == "Settle" })
+        let open = try XCTUnwrap(buttons.first { $0.title == "Open in T3" })
+        board.setString("untouched", forType: .string)
+        XCTAssertTrue(copy.sendAction(copy.action, to: copy.target))
+        XCTAssertEqual(board.string(forType: .string), "untouched")
+        func update(_ phase: ReplyPhase, _ text: String, _ message: String) {
+            owner.updateReply(
+                ReplyView(phase: phase, markdown: text, status: message, polling: phase == .working, offersOpen: false))
+        }
+        update(.waiting, "", "Waiting")
+        XCTAssertTrue(status.stringValue.hasSuffix(" Waiting"))
+        update(.stopped, "", "Stopped")
+        XCTAssertTrue(status.stringValue.hasSuffix(" Stopped"))
+        update(.working, "", "Working")
+        XCTAssertTrue(copy.isHidden && settle.isHidden && open.isHidden)
+        let ticker = try XCTUnwrap(stack.arrangedSubviews.last as? ActivityView)
+        let fold = try XCTUnwrap(stack.arrangedSubviews.first as? FoldButton)
+        update(.working, "# Result\n\nPartial", "Working")
+        XCTAssertFalse(copy.isHidden)
+        XCTAssertTrue(stack.arrangedSubviews.last === ticker)
+        let heading = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertEqual(heading.stringValue, "Result")
+        let final = "# Result\n\n**Complete**"
+        update(.done, final, "Done")
+        update(.done, final, "Done")
+        XCTAssertEqual(status.stringValue, "Done")
+        XCTAssertNil(ticker.superview)
+        XCTAssertTrue(stack.arrangedSubviews.first === fold)
+        XCTAssertTrue(stack.arrangedSubviews.contains { $0 === heading })
+        XCTAssertEqual((stack.arrangedSubviews.last as? NSTextField)?.stringValue, "Complete")
+        XCTAssertFalse(open.isHidden || copy.isHidden || settle.isHidden)
+        XCTAssertLessThanOrEqual(status.frame.maxX, open.frame.minX)
+        XCTAssertLessThanOrEqual(open.frame.maxX, copy.frame.minX)
+        XCTAssertLessThanOrEqual(copy.frame.maxX, settle.frame.minX)
+        XCTAssertTrue(fold.sendAction(fold.action, to: fold.target))
+        XCTAssertTrue(stack.arrangedSubviews.contains { ($0 as? NSTextField)?.stringValue == "Old answer" })
+        XCTAssertTrue(copy.sendAction(copy.action, to: copy.target))
+        XCTAssertEqual(copy.title, "Copied")
+        XCTAssertEqual(board.string(forType: .string), final)
+    }
+}

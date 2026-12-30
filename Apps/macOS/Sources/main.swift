@@ -1235,7 +1235,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var mouseMonitor: Any?
     // The reply panel: after a send to T3 the panel stays, shows the thread's
     // reply as it arrives and takes follow-ups into that thread.
-    private struct MirrorState {
+    struct MirrorState {
         let threadID: String
         var url: URL?
         var toThread: Bool
@@ -3366,13 +3366,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             return
         }
         // First: from now on the resign-key observer makes the panel give the keys up for good.
-        mirror = MirrorState(
-            threadID: m.threadID, url: m.url, toThread: toThread,
-            since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
-            shown: Date(), typed: typed, turns: [])
-        mirrorGen += 1
-        mirrorView = nil
-        idleTimer?.invalidate()
+        beginMirror(
+            MirrorState(
+                threadID: m.threadID, url: m.url, toThread: toThread,
+                since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
+                shown: Date(), typed: typed, turns: []))
         // Where this send went, not where the chip points now.
         var subtitle = replySubtitle(sentTo, threads: threads, entries: entries)
         picked = .thread(id: m.threadID)
@@ -3469,61 +3467,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         sentLabel = label
         closeButton = close
 
-        // The reply, between the header and the follow-up box. fitPrompt places it.
-        let rs = NSScrollView(
-            frame: NSRect(
-                x: 12, y: PanelMetrics.bottom, width: PanelMetrics.width - 24,
-                height: MirrorMetrics.minReply))
-        rs.drawsBackground = false
-        rs.borderType = .noBorder
-        rs.automaticallyAdjustsContentInsets = false
-        rs.verticalScroller = ThinScroller()
-        rs.hasVerticalScroller = false
-        rs.autohidesScrollers = true
-        rs.autoresizingMask = []
-        let doc = FlippedView(frame: NSRect(x: 0, y: 0, width: rs.contentSize.width, height: 0))
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        doc.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: doc.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
-        ])
-        rs.documentView = doc
-        content.addSubview(rs)
-        // One button style for all three, as for a failure's action.
-        let copy = FirstMouseButton(title: "Copied", target: self, action: #selector(copyReply(_:)))
-        panelButtonStyle(copy)
-        copy.toolTip = "Copy the reply's markdown"
-        // As wide as "Copied", so the word swapping in does not move it.
-        copy.sizeToFit()
-        copy.title = "Copy"
-        copy.frame.origin = NSPoint(x: PanelMetrics.width - 12 - copy.frame.width, y: 10)
-        copy.isHidden = true
-        content.addSubview(copy)
-        let open = FirstMouseButton(title: "Open in T3", target: self, action: #selector(openInT3))
-        panelButtonStyle(open)
-        open.toolTip = "Open this thread in T3 Code"
-        open.sizeToFit()
-        open.frame.origin = NSPoint(x: copy.frame.minX - 8 - open.frame.width, y: 10)
-        open.isHidden = true
-        content.addSubview(open)
-        let settle = FirstMouseButton(title: "Settle", target: self, action: #selector(settleThread))
-        panelButtonStyle(settle)
-        settle.toolTip = "Settle this thread in T3 (⌘⇧S)"
-        settle.sizeToFit()
-        settle.frame.origin = NSPoint(x: PanelMetrics.width - 12 - settle.frame.width, y: 10)
-        settle.isHidden = true
-        content.addSubview(settle)
-        replyScroll = rs
-        replyStack = stack
-        copyButton = copy
-        openButton = open
-        settleButton = settle
+        let copy = installReplyControls(in: content, status: status)
 
         let box = NSView()
         box.wantsLayer = true
@@ -3642,10 +3586,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 if let a = snapshot?.anchor { m.anchor = a }
                 m.steadySince = poll.steadySince
                 self.mirror = m
-                if poll.view != self.mirrorView {
-                    self.mirrorView = poll.view
-                    self.showReply(poll.view)
-                }
+                self.updateReply(poll.view)
                 guard poll.again else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + mirrorPollSeconds) { [weak self] in
                     guard let self, gen == self.mirrorGen else { return }
@@ -3653,6 +3594,79 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 }
             }
         }
+    }
+
+    func beginMirror(_ state: MirrorState) {
+        mirror = state
+        mirrorGen += 1
+        mirrorView = nil
+        idleTimer?.invalidate()
+    }
+
+    func installReplyControls(in content: NSView, status: NSTextField?) -> NSButton {
+        self.status = status
+        // The reply, between the header and the follow-up box. fitPrompt places it.
+        let rs = NSScrollView(
+            frame: NSRect(
+                x: 12, y: PanelMetrics.bottom, width: PanelMetrics.width - 24,
+                height: MirrorMetrics.minReply))
+        rs.drawsBackground = false
+        rs.borderType = .noBorder
+        rs.automaticallyAdjustsContentInsets = false
+        rs.verticalScroller = ThinScroller()
+        rs.hasVerticalScroller = false
+        rs.autohidesScrollers = true
+        rs.autoresizingMask = []
+        let doc = FlippedView(frame: NSRect(x: 0, y: 0, width: rs.contentSize.width, height: 0))
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: doc.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
+        ])
+        rs.documentView = doc
+        content.addSubview(rs)
+        // One button style for all three, as for a failure's action.
+        let copy = FirstMouseButton(title: "Copied", target: self, action: #selector(copyReply(_:)))
+        panelButtonStyle(copy)
+        copy.toolTip = "Copy the reply's markdown"
+        // As wide as "Copied", so the word swapping in does not move it.
+        copy.sizeToFit()
+        copy.title = "Copy"
+        copy.frame.origin = NSPoint(x: PanelMetrics.width - 12 - copy.frame.width, y: 10)
+        copy.isHidden = true
+        content.addSubview(copy)
+        let open = FirstMouseButton(title: "Open in T3", target: self, action: #selector(openInT3))
+        panelButtonStyle(open)
+        open.toolTip = "Open this thread in T3 Code"
+        open.sizeToFit()
+        open.frame.origin = NSPoint(x: copy.frame.minX - 8 - open.frame.width, y: 10)
+        open.isHidden = true
+        content.addSubview(open)
+        let settle = FirstMouseButton(title: "Settle", target: self, action: #selector(settleThread))
+        panelButtonStyle(settle)
+        settle.toolTip = "Settle this thread in T3 (⌘⇧S)"
+        settle.sizeToFit()
+        settle.frame.origin = NSPoint(x: PanelMetrics.width - 12 - settle.frame.width, y: 10)
+        settle.isHidden = true
+        content.addSubview(settle)
+        replyScroll = rs
+        replyStack = stack
+        copyButton = copy
+        openButton = open
+        settleButton = settle
+        return copy
+    }
+
+    func updateReply(_ view: ReplyView) {
+        guard view != mirrorView else { return }
+        mirrorView = view
+        showReply(view)
     }
 
     private func showReply(_ view: ReplyView) {
