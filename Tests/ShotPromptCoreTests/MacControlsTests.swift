@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import os
 
 @testable import ShotPrompt
 @testable import ShotPromptCore
@@ -791,6 +792,80 @@ extension MacControlsTests {
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 5))
         XCTAssertFalse(panel.performKeyEquivalent(with: try shortcut("s", 1, [])))
         XCTAssertEqual(settled, 2)
+        panel.onSettleKey = { false }
+        XCTAssertFalse(panel.performKeyEquivalent(with: try shortcut("S", 1, [.command, .shift])))
+        panel.onSettleKey = nil
+        XCTAssertFalse(panel.performKeyEquivalent(with: try shortcut("S", 1, [.command, .shift])))
         XCTAssertFalse(panel.isVisible)
+    }
+}
+
+// Intercept attachment so neither the icon nor the glow enters the window list.
+private final class OffscreenCapturePanel: NSPanel {
+    var shown = true
+    var attached: NSWindow?
+    override var isVisible: Bool { shown }
+    override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {
+        XCTAssertEqual(place, .below)
+        attached = childWin
+    }
+    override func removeChildWindow(_ childWin: NSWindow) {
+        XCTAssertTrue(childWin === attached)
+        attached = nil
+    }
+}
+
+extension MacControlsTests {
+    @MainActor
+    func testCaptureBounceAndGlowFollowTheVisibleBounds() throws {
+        _ = NSApplication.shared
+        for room in [28, 29] {
+            let panel = OffscreenCapturePanel(
+                contentRect: NSRect(x: 100, y: 150, width: 80, height: 80),
+                styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+            let rest = panel.frame
+            let screen = NSRect(x: 0, y: 0, width: 600, height: rest.maxY + CGFloat(room))
+            let time = OSAllocatedUnfairLock(initialState: 0.0)
+            let timer = captureTimer(panel, visible: screen) { time.withLock { $0 } }
+            defer { timer.invalidate() }
+            let glow = try XCTUnwrap(panel.attached)
+            XCTAssertFalse(glow.isVisible)
+            XCTAssertTrue(glow.ignoresMouseEvents)
+            XCTAssertFalse(glow.hasShadow)
+            XCTAssertEqual(glow.frame, rest.insetBy(dx: -28, dy: -28))
+            XCTAssertEqual(glow.constrainFrameRect(glow.frame, to: nil), glow.frame)
+            XCTAssertEqual(glow.alphaValue, 0)
+            for (phase, rise) in [(0.22, 29), (0.61, 12), (0.89, 4), (1.0, 0), (1.5, 0)] {
+                time.withLock { $0 = phase * 0.8 }
+                timer.fire()
+                XCTAssertEqual(panel.frame.minY, rest.minY + CGFloat(room == 29 ? rise : -rise))
+                XCTAssertEqual(panel.frame.minX, rest.minX)
+                XCTAssertEqual(glow.alphaValue, pow(sin(.pi * phase), 2), accuracy: 0.01)
+            }
+            time.withLock { $0 = 1.6 }
+            timer.fire()
+            XCTAssertFalse(timer.isValid)
+            XCTAssertNil(panel.attached)
+            XCTAssertFalse(glow.isVisible)
+        }
+    }
+
+    @MainActor
+    func testInterruptedBounceDetachesAndOnlyRestoresAVisibleIcon() throws {
+        _ = NSApplication.shared
+        for hidden in [true, false] {
+            let panel = OffscreenCapturePanel(
+                contentRect: NSRect(x: 50, y: 60, width: 80, height: 80),
+                styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+            let rest = panel.frame
+            let timer = captureTimer(panel, visible: rest) { 0 }
+            let displaced = NSPoint(x: rest.minX, y: rest.minY - 12)
+            panel.setFrameOrigin(displaced)
+            if hidden { panel.shown = false } else { panel.alphaValue = 0 }
+            timer.fire()
+            XCTAssertFalse(timer.isValid)
+            XCTAssertNil(panel.attached)
+            XCTAssertEqual(panel.frame.origin, hidden ? displaced : rest.origin)
+        }
     }
 }

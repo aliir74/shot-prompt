@@ -209,6 +209,10 @@ private final class CaptureGlowPanel: NSPanel {
 
 // Keep the glow outside the clickable panel so it never intercepts a click.
 private func animateCapture(_ panel: NSPanel, visible: NSRect) {
+    RunLoop.main.add(captureTimer(panel, visible: visible, clock: { CACurrentMediaTime() }), forMode: .common)
+}
+
+func captureTimer(_ panel: NSPanel, visible: NSRect, clock: @escaping @Sendable () -> CFTimeInterval) -> Timer {
     let rest = panel.frame
     let glow = CaptureGlowPanel(
         contentRect: rest.insetBy(dx: -28, dy: -28),
@@ -238,9 +242,9 @@ private func animateCapture(_ panel: NSPanel, visible: NSRect) {
 
     // Bounce down instead when there isn't room above the capture.
     let direction: CGFloat = visible.maxY - rest.maxY >= 29 ? 1 : -1
-    let start = CACurrentMediaTime()
+    let start = clock()
     let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak panel] timer in
-        let t = CACurrentMediaTime() - start
+        let t = clock() - start
         guard let panel, panel.isVisible, panel.alphaValue > 0, t < 1.6 else {
             timer.invalidate()
             if let panel, panel.isVisible, panel.frame.origin != rest.origin {
@@ -262,7 +266,7 @@ private func animateCapture(_ panel: NSPanel, visible: NSRect) {
         }
         glow.alphaValue = pow(sin(.pi * t / 0.8), 2)
     }
-    RunLoop.main.add(timer, forMode: .common)
+    return timer
 }
 
 // The capture icon. It handles the click itself, so the click opens the
