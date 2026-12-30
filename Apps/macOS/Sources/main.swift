@@ -1500,6 +1500,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // use. Building one invisible panel at launch moves that wait off the
     // first capture.
     private static func warmUp() {
+        let panel = makeWarmUpPanel()
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+        panel.orderOut(nil)
+    }
+
+    static func makeWarmUpPanel() -> PromptPanel {
         let p = PromptPanel(
             contentRect: NSRect(x: -10000, y: -10000, width: PanelMetrics.width, height: 84),
             styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
@@ -1548,9 +1555,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         b.frame = NSRect(x: 310, y: 10, width: 100, height: 18)
         content.addSubview(b)
         content.layoutSubtreeIfNeeded()
-        p.orderFrontRegardless()
-        p.displayIfNeeded()
-        p.orderOut(nil)
+        return p
     }
 
     private static func bystander(_ app: NSRunningApplication) -> Bool {

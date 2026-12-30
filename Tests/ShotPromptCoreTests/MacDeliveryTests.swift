@@ -349,6 +349,37 @@ extension T3PasteTests {
 
 extension T3PasteTests {
     @MainActor
+    func testWarmUpPanelPreparesEditorWithoutTakingFocus() throws {
+        let app = NSApplication.shared
+        let previous = app.keyWindow
+        let panel = Controller.makeWarmUpPanel()
+        defer { panel.orderOut(nil) }
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 0)
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertTrue(app.keyWindow === previous)
+        let surface = try XCTUnwrap(panel.contentView as? PanelSurface)
+        let thumb = try XCTUnwrap(surface.subviews.compactMap { $0 as? ThumbView }.first)
+        XCTAssertNotNil(thumb.image)
+        XCTAssertTrue(thumb.shadowView.superview === surface)
+        XCTAssertEqual(thumb.shadowView.frame, thumb.frame)
+        let scroll = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSScrollView }.first)
+        XCTAssertTrue(scroll.contentView is TopClipView)
+        XCTAssertTrue(scroll.contentView.layer?.mask is CAGradientLayer)
+        let editor = try XCTUnwrap(scroll.documentView as? PromptTextView)
+        let layout = try XCTUnwrap(editor.layoutManager)
+        let container = try XCTUnwrap(editor.textContainer)
+        XCTAssertFalse(editor.string.isEmpty)
+        XCTAssertFalse(layout.usedRect(for: container).isEmpty)
+        let buttons = surface.subviews.compactMap { $0 as? NSButton }
+        XCTAssertTrue(buttons.contains { $0.image != nil })
+        XCTAssertTrue(buttons.contains { !$0.attributedTitle.string.isEmpty })
+        let hint = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSTextField }.first)
+        XCTAssertFalse(hint.stringValue.isEmpty)
+    }
+
+    @MainActor
     func testOffscreenPromptPanelControlsAndEditing() throws {
         _ = NSApplication.shared
         let root = try makeTempDir(self)
