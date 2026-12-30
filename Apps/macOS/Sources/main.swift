@@ -1107,7 +1107,16 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 }
 
 final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
-    private let watchers = config.captureDirs.map { CaptureWatcher(directory: $0) }
+    private let watchers: [CaptureWatcher]
+    private let replyPasteboard: () -> NSPasteboard
+
+    init(captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard) {
+        watchers = captureDirs.map { CaptureWatcher(directory: $0) }
+        target = .newThread(root: initialFolder)
+        self.replyPasteboard = replyPasteboard
+        super.init()
+    }
+
     private var iconAnchor = NSRect.zero
     private var icon: PromptPanel?
     private weak var retiredIcon: PromptPanel?
@@ -1147,7 +1156,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var entries: [PickerEntry] = []
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
-    private var target: SendTarget = .newThread(root: defaultFolder())
+    private var target: SendTarget
     private var picked: SendTarget? {
         didSet {
             if let hit = searchPick, picked != hit.target {
@@ -1265,7 +1274,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var settling = false
     private var shownBlocks: [MarkdownBlock] = []
     // The earlier replies you opened. A follow-up folds them all again.
-    private var openTurns: Set<Int> = []
+    private(set) var openTurns: Set<Int> = []
     // The working dots and tool ticker under the reply, while T3 works on this turn.
     private var activity: ActivityView?
     private var followUpSending = false
@@ -3854,7 +3863,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // One view per markdown block. No label is selectable: a click on the
     // reply leaves the follow-up box as the first responder.
-    private func blockView(_ block: MarkdownBlock) -> NSView {
+    func blockView(_ block: MarkdownBlock) -> NSView {
         let body = NSFont.systemFont(ofSize: 13)
         switch block {
         case .paragraph(let text):
@@ -3936,8 +3945,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     @objc private func copyBlock(_ sender: CopyButton) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(sender.text, forType: .string)
+        let board = replyPasteboard()
+        board.clearContents()
+        board.setString(sender.text, forType: .string)
         sender.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in
             sender?.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")
@@ -3947,8 +3957,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // `Copy`: the latest reply's markdown source.
     @objc private func copyReply(_ sender: NSButton) {
         guard let text = mirrorView?.markdown else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let board = replyPasteboard()
+        board.clearContents()
+        board.setString(text, forType: .string)
         sender.title = "Copied"
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak sender] in sender?.title = "Copy" }
     }
@@ -4913,7 +4924,8 @@ if !runByLaunchAgent && Bundle.main.bundleIdentifier != nil && !UserDefaults.sta
         alert.runModal()
     }
 }
-let controller = Controller()
+let controller = Controller(
+    captureDirs: config.captureDirs, initialFolder: defaultFolder(), replyPasteboard: { .general })
 watchHitches()
 let settingsMenu = SettingsMenu()
 // receiverOnly: a stand-in Mac serves the phone and nothing else.

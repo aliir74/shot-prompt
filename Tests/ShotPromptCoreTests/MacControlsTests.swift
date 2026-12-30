@@ -246,3 +246,85 @@ extension MacControlsTests {
         XCTAssertNotEqual(try pixels(scroller), start)
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    func testReplyBlockTextAndListAlignment() throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board })
+        func label(_ block: MarkdownBlock) throws -> NSTextField {
+            let field = try XCTUnwrap(owner.blockView(block) as? NSTextField)
+            XCTAssertFalse(field.isSelectable)
+            XCTAssertEqual(field.maximumNumberOfLines, 0)
+            XCTAssertGreaterThan(field.preferredMaxLayoutWidth, 0)
+            return field
+        }
+        let body = try label(.paragraph("**Bold** *italic* `code` [link](https://example.org)"))
+        let text = body.attributedStringValue
+        XCTAssertEqual(text.string, "Bold italic code link (https://example.org)")
+        func font(_ value: NSAttributedString, _ index: Int = 0) throws -> NSFont {
+            try XCTUnwrap(value.attribute(.font, at: index, effectiveRange: nil) as? NSFont)
+        }
+        XCTAssertTrue(NSFontManager.shared.traits(of: try font(text)).contains(.boldFontMask))
+        XCTAssertTrue(NSFontManager.shared.traits(of: try font(text, 5)).contains(.italicFontMask))
+        XCTAssertNotNil(text.attribute(.backgroundColor, at: 12, effectiveRange: nil))
+        XCTAssertNil(text.attribute(.backgroundColor, at: 0, effectiveRange: nil))
+        let title = try label(.heading(level: 1, text: "Title"))
+        let subtitle = try label(.heading(level: 3, text: "Subtitle"))
+        XCTAssertGreaterThan(
+            try font(title.attributedStringValue).pointSize, try font(subtitle.attributedStringValue).pointSize)
+        func style(_ marker: String, depth: Int) throws -> NSParagraphStyle {
+            let line = try label(.listItem(marker: marker, depth: depth, text: "Body")).attributedStringValue
+            XCTAssertEqual(line.string, marker + "\tBody")
+            let paragraph = try XCTUnwrap(
+                line.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+            XCTAssertEqual(paragraph.tabStops.first?.location, paragraph.headIndent)
+            XCTAssertGreaterThan(paragraph.headIndent, paragraph.firstLineHeadIndent)
+            return paragraph
+        }
+        let first = try style("1.", depth: 0)
+        XCTAssertEqual(try style("12.", depth: 0).headIndent, first.headIndent)
+        XCTAssertGreaterThan(try style("123.", depth: 0).headIndent, first.headIndent)
+        XCTAssertGreaterThan(try style("•", depth: 1).firstLineHeadIndent, first.firstLineHeadIndent)
+    }
+
+    @MainActor
+    func testReplyBlockCopyAndHistoryControls() throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board })
+        defer { withExtendedLifetime(owner) {} }
+        let source = "let count = 1\nprint(count)"
+        let quote = "A **bold** claim"
+        let cases: [(MarkdownBlock, String, String, Bool)] = [
+            (.code(language: "swift", text: source), source, source, false),
+            (.quote(quote), quote, "A bold claim", true),
+        ]
+        for (block, original, rendered, hasBar) in cases {
+            let box = owner.blockView(block)
+            let field = try XCTUnwrap(box.subviews.compactMap { $0 as? NSTextField }.first)
+            let button = try XCTUnwrap(box.subviews.compactMap { $0 as? CopyButton }.first)
+            XCTAssertEqual(field.stringValue, rendered)
+            XCTAssertEqual(box.subviews.contains { $0 is NSBox }, hasBar)
+            XCTAssertFalse(field.isSelectable)
+            XCTAssertTrue(button.sendAction(button.action, to: button.target))
+            XCTAssertEqual(board.string(forType: .string), original)
+        }
+        let prompt = try XCTUnwrap(owner.blockView(.prompt("Follow up")) as? NSStackView)
+        XCTAssertTrue(prompt.arrangedSubviews.first is NSBox)
+        XCTAssertEqual((prompt.arrangedSubviews.last as? NSTextField)?.stringValue, "You: Follow up")
+        for open in [false, true] {
+            let block = MarkdownBlock.fold(turn: 3, summary: "Earlier", open: open)
+            let button = try XCTUnwrap(owner.blockView(block) as? FoldButton)
+            XCTAssertEqual(button.turn, 3)
+            XCTAssertEqual(button.attributedTitle.string, open ? "▾ Earlier" : "▸ Earlier")
+            XCTAssertEqual(button.toolTip, open ? "Hide this reply" : "Show this reply")
+            XCTAssertTrue(button.target === owner)
+            XCTAssertTrue(button.sendAction(button.action, to: button.target))
+            XCTAssertEqual(owner.openTurns.contains(3), !open)
+        }
+    }
+}
