@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Require 100% of executable lines and functions in every tracked production Swift file.
+
+usage: coverage_gate.py export <summary.json>   merge test bundles and the app binary (macOS)
+       coverage_gate.py xcode <summary.json> <result.xcresult>   add an Xcode test result
+       coverage_gate.py check <summary.json>    enforce the gate (any OS)
+
+Swift emits no branch counters, so a 0/0 branch count is reported as unmeasured.
+Regions are the closest measure LLVM offers. They are printed but not enforced.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SETTINGS = json.loads((ROOT / ".github/coverage.json").read_text())
+METRICS = ("lines", "functions", "branches", "regions")
+
+
+def run(*command: str) -> str:
+    return subprocess.check_output(command, cwd=ROOT, text=True)
+
+
+def export(output: Path) -> None:
+    codecov = Path(run("swift", "test", "--show-codecov-path").strip())
+    products = codecov.parent.parent
+    # Swift 6.4 and later build one bundle per test target. Older versions build one in total.
+    bundles = sorted(products.glob("*.xctest"))
+    binaries = [b / "Contents/MacOS" / b.stem for b in bundles]
+    binaries.append(products / SETTINGS["app"])
+    absent = [str(b) for b in binaries if not b.exists()]
+    if not bundles or absent:
+        sys.exit(f"Missing instrumented binaries under {products}: {absent}")
+    objects = [f"-object={b}" for b in binaries[1:]]
+    profile = f"-instr-profile={codecov.parent / 'default.profdata'}"
+    report = json.loads(
+        run("xcrun", "llvm-cov", "export", str(binaries[0]), *objects, profile, "--summary-only")
+    )
+    files = {}
+    for block in report["data"]:
+        for item in block["files"]:
+            path = Path(item["filename"]).resolve()
+            if path.is_relative_to(ROOT):
+                files[str(path.relative_to(ROOT))] = item["summary"]
+    output.write_text(json.dumps(files, indent=1, sort_keys=True))
+
+
+def add_xcode(report: dict, files: dict) -> None:
+    """Add files from an xccov report. It has lines and functions, never branches.
+
+    A file compiled into several targets keeps its best target, not a sum.
+    """
+    for target in report["targets"]:
+        for item in target["files"]:
+            path = Path(item["path"]).resolve()
+            if not path.is_relative_to(ROOT):
+                continue
+            functions = item["functions"]
+            summary = {
+                "lines": {"count": item["executableLines"], "covered": item["coveredLines"]},
+                "functions": {
+                    "count": len(functions),
+                    "covered": sum(f["executionCount"] > 0 for f in functions),
+                },
+            }
+            name = str(path.relative_to(ROOT))
+            known = files.get(name)
+            if known is None or known["lines"]["covered"] < summary["lines"]["covered"]:
+                files[name] = summary
+
+
+def check(files: dict, expected: list) -> list:
+    """Return one message for each gap. An empty list means the gate passes."""
+    if not expected:
+        return ["No tracked production Swift files"]
+    errors = []
+    for path in expected:
+        summary = files.get(path)
+        if summary is None:
+            errors.append(f"{path}: missing instrumentation")
+            continue
+        if not summary.get("lines", {}).get("count"):
+            errors.append(f"{path}: no line data")
+        for metric in ("lines", "functions", "branches"):
+            counts = summary.get(metric)
+            if counts is None:
+                if metric != "branches":
+                    errors.append(f"{path}: no {metric} data")
+            elif counts["covered"] != counts["count"]:
+                errors.append(f"{path}: {metric} {counts['covered']}/{counts['count']}")
+    return errors
+
+
+def main() -> None:
+    arguments = {"export": 3, "xcode": 4, "check": 3}
+    if len(sys.argv) < 2 or len(sys.argv) != arguments.get(sys.argv[1]):
+        sys.exit(__doc__)
+    target = Path(sys.argv[2])
+    if sys.argv[1] == "export":
+        export(target)
+        return
+    files = json.loads(target.read_text())
+    if sys.argv[1] == "xcode":
+        add_xcode(json.loads(run("xcrun", "xccov", "view", "--report", "--json", sys.argv[3])), files)
+        target.write_text(json.dumps(files, indent=1, sort_keys=True))
+        return
+    tracked = run("git", "ls-files", "-z", "--", *SETTINGS["sources"]).split("\0")
+    expected = sorted(p for p in tracked if p.endswith(".swift"))
+    for metric in METRICS:
+        counts = [files[p][metric] for p in expected if metric in files.get(p, {})]
+        covered, count = sum(c["covered"] for c in counts), sum(c["count"] for c in counts)
+        print(f"{metric}: {covered}/{count} ({100 * covered / count:.2f}%)" if count else f"{metric}: not measured")
+    errors = check(files, expected)
+    if errors:
+        sys.exit("\n".join(errors))
+    print(f"PASS: {len(expected)} files")
+
+
+if __name__ == "__main__":
+    main()

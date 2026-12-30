@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 THRESHOLD="${COVERAGE_THRESHOLD:-100}"
 
-swift test --enable-code-coverage
+swift test --enable-code-coverage -Xswiftc -warnings-as-errors
 JSON="$(swift test --show-codecov-path)"
 
 python3 -I - "$JSON" "$PWD/" "$THRESHOLD" <<'PY'
