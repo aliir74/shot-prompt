@@ -96,11 +96,6 @@ func cliPath(_ name: String) -> String? {
 
 var recentFolders: [String] { UserDefaults.standard.stringArray(forKey: recentFoldersKey) ?? [] }
 
-// The open threads of the other Macs linked to T3, from the last
-// `t3-dispatch --list-threads`. The picker shows these at once and asks again
-// in the background, so a slow or offline Mac never holds the panel up.
-var linkedThreadCache: [OpenThread] = []
-
 // Only t3-dispatch knows --list-threads: another command might take it for a prompt.
 func refreshLinkedThreads(
     configuration: Config, worker: DispatchQueue = .global(), timeout: TimeInterval = 6,
@@ -909,7 +904,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         }
     }
 
-    var cachedLinked: () -> [OpenThread] = { linkedThreadCache }
+    var cachedLinked: () -> [OpenThread] = { [] }
 
     private func searchPartArrived(_ term: String) {
         if pending == 0 { spinner.stopAnimation(nil) }
@@ -1200,7 +1195,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // The chip at the bottom right that names where Enter sends.
     private var chip: NSButton?
     // T3's open threads and the projects, read once when the panel opens.
-    private var threads: [OpenThread] = []
+    private(set) var threads: [OpenThread] = []
+    // The open threads of the other Macs linked to T3, from the last
+    // `t3-dispatch --list-threads`. The picker shows these at once and asks again
+    // in the background, so a slow or offline Mac never holds the panel up.
+    private var linkedThreadCache: [OpenThread] = []
+
     // This Mac's part of `threads`, kept to merge the other Macs' in when they arrive.
     private var localThreads: [OpenThread] = []
     // Small copies of the captures on screen, decoded off the main thread.
@@ -1212,7 +1212,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var entries: [PickerEntry] = []
     // Where Enter sends; retarget() works it out from what you picked and
     // the project the captured window belongs to.
-    private var target: SendTarget
+    private(set) var target: SendTarget
     private var picked: SendTarget? {
         didSet {
             if let hit = searchPick, picked != hit.target {
@@ -1752,11 +1752,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // thread, grey for a new thread in a project. Also runs before the panel
     // exists (from readContext), so the chip may be missing.
     private func retarget() {
-        let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))
-        let remembered = rememberedTarget(lastTarget, minutes: minutes, now: Date(), threads: threads, entries: entries)
+        let remembered = lastTarget.flatMap { previous in
+            let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))
+            return rememberedTarget(previous, minutes: minutes, now: Date(), threads: threads, entries: entries)
+        }
         target = resolveTarget(
             picked: picked, remembered: remembered, detectedRoot: detectedRoot,
-            entries: entries, defaultRoot: defaultFolder())
+            entries: entries, defaultRoot: resetFolder())
         guard let b = chip else { return }
         modelBar?.update(for: target)
         let c = targetChip(target, threads: composerThreads, entries: entries, app: app ?? .command)
@@ -2103,7 +2105,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         // The start folder follows the remembered-target setting, so the
         // popup's first project and the start target follow a change to it.
-        if panel != nil { entries = pickerEntries(projects: projects, defaultRoot: defaultFolder()) }
+        if panel != nil { entries = pickerEntries(projects: projects, defaultRoot: resetFolder()) }
         applyContext()
     }
 
@@ -2456,7 +2458,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         i.ignoresMouseEvents = true
         for window in (i.childWindows ?? []) + [i] { window.alphaValue = 0 }
         let app = currentTarget()
-        self.app = app
         var usedPrefetch = false
         let (p, f) = buildPromptPanel(
             capture: url, anchor: anchor, visible: (i.screen ?? NSScreen.main!).visibleFrame,
@@ -2497,7 +2498,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         titles = app.addsToThreads ? prefetch?.titles ?? TitleLookup() : nil
         prefetch = nil
         threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
-        entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
+        entries = pickerEntries(projects: projects, defaultRoot: resetFolder())
         if app.addsToThreads {
             let opened = f
             linkedListingComplete = nil
@@ -2517,6 +2518,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         capture url: URL, anchor: NSRect, visible: NSRect, destination app: Target,
         modelConfiguration: Config?, preparePicker: (PromptTextView) -> Void
     ) -> (PromptPanel, PromptTextView) {
+        self.app = app
         let width = PanelMetrics.width
         let thumb = PanelMetrics.thumb
         // Made while the icon showed, when there was time; else now.
@@ -2734,7 +2736,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Refresh the cache without touching a closed or newer composer.
     private var linkedRead = 0
     private var linkedListingComplete: Bool?
-    private func linkedThreadsArrived(
+    func linkedThreadsArrived(
         _ listing: LinkedThreadListing, for opened: PromptTextView, lastAtStart: LastTarget?
     ) {
         var refreshed = listing.refreshing(linkedThreadCache)
@@ -2757,7 +2759,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The picker's data, read again after the panel opened on what was read
     // while the icon showed. Ignored if the panel closed or became a reply.
-    private func pickerDataArrived(
+    func pickerDataArrived(
         projects new: [Project], threads local: [OpenThread], for opened: PromptTextView,
         checking selectedID: String? = nil
     ) {
@@ -2768,7 +2770,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         localThreads = local
         let updated = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
         replaceRecents(updated, checking: selectedID)
-        entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
+        entries = pickerEntries(projects: projects, defaultRoot: resetFolder())
         if picked == nil { retarget() }
         popup?.destinationsChanged(current: target)
     }
@@ -2809,6 +2811,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         idleTimer?.invalidate()
         let pop = sparePopup ?? TargetPopup()
         sparePopup = nil
+        pop.cachedLinked = { [weak self] in self?.linkedThreadCache ?? [] }
         pop.listingComplete = linkedListingComplete
         if let titles {
             pop.onSearch = { [weak self, weak pop] query in
@@ -2971,7 +2974,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // it is, but still gets the front handed back.
         if let f, field === f {
             projects = allProjects()
-            entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
+            entries = pickerEntries(projects: projects, defaultRoot: resetFolder())
             if let t = addedFolderTarget(added, entries: entries) { picked = t }
             retarget()
         }
@@ -3338,7 +3341,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             && mirrorsReply(
                 setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
                 shift: shift, app: app)
-        let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: defaultFolder())
+        let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: resetFolder())
         f.isEditable = false
         updateSendButton()
         let modelChoice = modelBar?.choice
@@ -3365,7 +3368,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     if app.usesProject { self.lastTarget = LastTarget(target: sentTo, at: Date()) }
                     // A search-only linked hit may never have appeared in the
                     // last listing. A successful send confirms that identity.
-                    retainDestination(linkedDestination, in: &linkedThreadCache)
+                    retainDestination(linkedDestination, in: &self.linkedThreadCache)
                 case .failure: NSLog("ShotPrompt dispatch failed: %@", out)
                 }
                 // Esc during the send closed this panel, and a newer capture

@@ -451,3 +451,66 @@ extension T3PasteTests {
         XCTAssertNil(board.string(forType: .string))
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testPickerRefreshPreservesDraftAndIgnoresRetiredComposer() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var folder = root.appendingPathComponent("First").path
+        let owner = Controller(
+            captureDirs: [], initialFolder: folder, replyPasteboard: { board }, resetFolder: { folder })
+        defer { owner.closeMirror() }
+        func open() -> (PromptPanel, PromptTextView) {
+            owner.buildPromptPanel(
+                capture: url, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+                visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+            ) { _ in }
+        }
+        let (panel, field) = open()
+        let local = OpenThread(id: "local", title: "Draft", project: "Second")
+        folder = root.appendingPathComponent("Second").path
+        let project = Project(title: "Second", root: folder)
+        owner.pickerDataArrived(projects: [project], threads: [local], for: field)
+        let expected = SendTarget.newThread(root: folder)
+        XCTAssertEqual(owner.target, expected)
+        XCTAssertEqual(owner.threads, [local])
+        let chip = try XCTUnwrap(
+            panel.contentView?.subviews.compactMap { $0 as? NSButton }.first {
+                $0.toolTip?.contains("New thread in") == true
+            })
+        XCTAssertTrue(chip.title.contains("Second"))
+        XCTAssertEqual(chip.accessibilityLabel(), chip.toolTip)
+        let listing = LinkedThreadListing(
+            ok: true,
+            output:
+                #"[{"environmentId":"other","environment":"Other Mac","id":"remote","title":"Review","project":"Remote","updatedAt":"2026-10-01T12:00:00Z"}]"#
+        )
+        XCTAssertTrue(listing.complete)
+        owner.linkedThreadsArrived(listing, for: field, lastAtStart: nil)
+        XCTAssertEqual(Set(owner.threads.map(\.id)), ["local", "remote"])
+        field.string = "Keep this destination"
+        folder = root.appendingPathComponent("Third").path
+        owner.pickerDataArrived(projects: [], threads: [], for: field)
+        XCTAssertEqual(owner.threads, listing.rows)
+        owner.linkedThreadsArrived(LinkedThreadListing(ok: false, output: ""), for: field, lastAtStart: nil)
+        XCTAssertEqual(owner.threads, listing.rows)
+        owner.linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: field, lastAtStart: nil)
+        XCTAssertTrue(owner.threads.isEmpty)
+        XCTAssertEqual(owner.target, expected)
+        XCTAssertTrue(chip.title.contains("Second"))
+        XCTAssertFalse(panel.isVisible)
+        owner.closeMirror()
+        let (next, current) = open()
+        owner.pickerDataArrived(projects: [project], threads: [local], for: current)
+        owner.pickerDataArrived(projects: [], threads: [], for: field)
+        owner.linkedThreadsArrived(listing, for: field, lastAtStart: nil)
+        XCTAssertEqual(owner.threads, [local])
+        XCTAssertEqual(owner.target, .newThread(root: folder))
+        XCTAssertFalse(next.isVisible)
+    }
+}
