@@ -600,6 +600,50 @@ extension T3PasteTests {
 
 extension T3PasteTests {
     @MainActor
+    func testLatestCatalogReadWinsWithoutRedirectingTheDraft() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board },
+            resetFolder: { root.path }, validateLocalThread: { _ in .current })
+        defer { owner.closeMirror() }
+        XCTAssertNil(owner.beginRecentRead())
+        let (panel, field) = owner.buildPromptPanel(
+            capture: url, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+        ) { _ in }
+        let original = OpenThread(id: "first", title: "Review", project: "Demo")
+        let replacement = OpenThread(id: "second", title: "Review", project: "Demo")
+        let initial = try XCTUnwrap(owner.beginRecentRead())
+        XCTAssertEqual(initial.app, .command)
+        XCTAssertNil(initial.selectedID)
+        initial.apply([], [original])
+        let popup = try XCTUnwrap(owner.preparePopup())
+        popup.onPick(.target(original.target))
+        field.string = "Keep this draft"
+        let slow = try XCTUnwrap(owner.beginRecentRead())
+        let latest = try XCTUnwrap(owner.beginRecentRead())
+        XCTAssertEqual(latest.selectedID, original.id)
+        latest.apply([], [replacement])
+        XCTAssertEqual(owner.threads, [replacement])
+        slow.apply([], [original])
+        XCTAssertEqual(owner.threads, [replacement])
+        XCTAssertEqual(owner.target, original.target)
+        XCTAssertEqual(field.string, "Keep this draft")
+        XCTAssertFalse(panel.isVisible)
+        let pending = try XCTUnwrap(owner.beginRecentRead())
+        owner.closeMirror()
+        let afterClose = owner.threads
+        pending.apply([], [original])
+        XCTAssertEqual(owner.threads, afterClose)
+        XCTAssertNil(owner.beginRecentRead())
+    }
+
+    @MainActor
     func testRetiredPickerCannotRedirectDraftOrDismissCurrentPicker() throws {
         _ = NSApplication.shared
         let root = try makeTempDir(self)

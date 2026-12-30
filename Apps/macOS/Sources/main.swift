@@ -2965,22 +2965,33 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // A capture can sit open for a long time. Only the latest read for
     // this composer may replace its recent rows, never its chosen target.
     private var recentRead = 0
-    private func refreshRecents() {
-        guard let opened = field, let app else { return }
+    struct RecentRead {
+        let app: Target
+        let selectedID: String?
+        let apply: @MainActor ([Project], [OpenThread]) -> Void
+    }
+
+    func beginRecentRead() -> RecentRead? {
+        guard let opened = field, let app else { return nil }
         recentRead += 1
         let request = recentRead
         let selectedID: String?
         if case .thread(let id, nil) = target { selectedID = id } else { selectedID = nil }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let projects = app.usesProject ? allProjects() : []
+        return RecentRead(app: app, selectedID: selectedID) { [weak self, weak opened] projects, threads in
+            guard let self, self.recentRead == request, let opened else { return }
+            self.pickerDataArrived(projects: projects, threads: threads, for: opened, checking: selectedID)
+        }
+    }
+
+    private func refreshRecents() {
+        guard let read = beginRecentRead() else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let projects = read.app.usesProject ? allProjects() : []
             guard
-                let threads = app.addsToThreads
-                    ? readCatalogThreads(databasePath: config.t3Database, including: selectedID) : []
+                let threads = read.app.addsToThreads
+                    ? readCatalogThreads(databasePath: config.t3Database, including: read.selectedID) : []
             else { return }
-            DispatchQueue.main.async {
-                guard let self, self.recentRead == request else { return }
-                self.pickerDataArrived(projects: projects, threads: threads, for: opened, checking: selectedID)
-            }
+            DispatchQueue.main.async { read.apply(projects, threads) }
         }
     }
 
