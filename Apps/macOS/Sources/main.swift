@@ -1145,6 +1145,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private let settleDispatch: SettleDispatch
+    private let deliveryServices: () -> DeliveryServices
     private let validateLocalThread: (OpenThread) -> ThreadValidation
     private let resetFolder: () -> String
     private let replyWorkspace: ReplyWorkspace
@@ -1154,6 +1155,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard,
         replyWorkspace: ReplyWorkspace = .system,
         resetFolder: @escaping () -> String = defaultFolder,
+        deliveryServices: @escaping () -> DeliveryServices = { .system },
         validateLocalThread: @escaping (OpenThread) -> ThreadValidation = {
             validateThread($0, databasePath: config.t3Database)
         },
@@ -1163,6 +1165,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         settleDispatch: @escaping SettleDispatch = Controller.dispatchSettle
     ) {
         self.settleDispatch = settleDispatch
+        self.deliveryServices = deliveryServices
         self.validateLocalThread = validateLocalThread
         self.resetFolder = resetFolder
         self.replyWorkspace = replyWorkspace
@@ -1177,7 +1180,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var icon: PromptPanel?
     private weak var retiredIcon: PromptPanel?
     private var panel: PromptPanel?
-    private var field: PromptTextView?
+    private(set) var field: PromptTextView?
     private var scroll: NSScrollView?
     private var clipObservers: [NSObjectProtocol] = []
     private var thumbnail: ThumbView?
@@ -1188,7 +1191,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private weak var divider: NSBox?
     private weak var modelBar: ModelBar?
 
-    @objc private func sendClicked() {
+    @objc private func sendClicked(_ sender: NSButton) {
+        guard sender === sendButton else { return }
         send(shift: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
     }
 
@@ -2524,6 +2528,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         modelConfiguration: Config?, preparePicker: (PromptTextView) -> Void
     ) -> (PromptPanel, PromptTextView) {
         self.app = app
+        image = url
         let width = PanelMetrics.width
         let thumb = PanelMetrics.thumb
         // Made while the icon showed, when there was time; else now.
@@ -2733,7 +2738,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // A click on the chip while the popup is open first takes the keys from
     // the popup, which closes it; that same click must not open it again.
-    @objc private func chipClicked() {
+    @objc private func chipClicked(_ sender: NSButton) {
+        guard sender === chip else { return }
         if chipClickToggles(closedAt: popupClosedAt, now: Date()) { togglePopup() }
     }
 
@@ -3231,13 +3237,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
+        guard let field, notification.object as? NSTextView === field else { return }
         trace("text change start")
         defer { trace("text change end") }
         // Typing after a failed follow-up brings the reply's own status back.
         releaseNote()
         idleTimer?.invalidate()
         if !hasText { armIdle() }
-        field?.needsDisplay = true
+        field.needsDisplay = true
         updateSendButton()
         fitPrompt()
     }
@@ -3318,6 +3325,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard textView === field else { return false }
         switch textCommand(NSStringFromSelector(selector), hasPicker: chip != nil, mirroring: mirror != nil) {
         case .send: send(shift: NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false)
         case .dismiss: dismiss()
@@ -3357,7 +3365,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // A thread on another Mac: its reply is in that Mac's database, not this one's.
         let otherMac = sentTo.environmentID
         let mirrors =
-            otherMac == nil
+            app == .command && otherMac == nil
             && mirrorsReply(
                 setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
                 shift: shift, app: app)
@@ -3374,10 +3382,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if case .newThread = sentTo, app.usesProject {
             UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders), forKey: recentFoldersKey)
         }
-        DispatchQueue.global().async {
+        DispatchQueue.global().async { [deliveryServices] in
             let (ok, out) = Self.deliver(
                 app, prompt: prompt, images: images, cwd: cwd, thread: thread,
-                threadEnvironment: otherMac, modelChoice: modelChoice, services: .system)
+                threadEnvironment: otherMac, modelChoice: modelChoice, services: deliveryServices())
             trace("deliver done ok=\(ok)")
             DispatchQueue.main.async {
                 let outcome = sendOutcome(

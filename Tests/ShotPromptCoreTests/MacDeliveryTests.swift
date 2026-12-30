@@ -564,3 +564,69 @@ extension T3PasteTests {
         XCTAssertFalse(panel.isVisible)
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testRetiredEditorCannotSubmitNewCaptureAndFailedCopyCanRetry() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let first = root.appendingPathComponent("first.png")
+        let second = root.appendingPathComponent("second.png")
+        writeImage(.png, to: first)
+        writeImage(.png, to: second)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var attempts: [([URL], String)] = []
+        var services = isolatedDelivery(root)
+        services.copy = { images, text in
+            DispatchQueue.main.sync {
+                attempts.append((images, text))
+                return attempts.count > 1
+            }
+        }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board },
+            resetFolder: { root.path }, deliveryServices: { services })
+        defer { owner.closeMirror() }
+        func open(_ url: URL) -> (PromptPanel, PromptTextView) {
+            owner.buildPromptPanel(
+                capture: url, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+                visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .clipboard, modelConfiguration: nil
+            ) { _ in }
+        }
+        let (oldPanel, retired) = open(first)
+        let oldButton = try XCTUnwrap(oldPanel.contentView?.subviews.compactMap { $0 as? FirstMouseButton }.first)
+        owner.closeMirror()
+        let (panel, field) = open(second)
+        let content = try XCTUnwrap(panel.contentView)
+        let button = try XCTUnwrap(content.subviews.compactMap { $0 as? FirstMouseButton }.first)
+        let enter = #selector(NSResponder.insertNewline(_:))
+        field.string = "  My draft  "
+        owner.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+        XCTAssertFalse(owner.textView(retired, doCommandBy: enter))
+        XCTAssertTrue(oldButton.sendAction(oldButton.action, to: owner))
+        XCTAssertTrue(field.isEditable)
+        XCTAssertTrue(owner.textView(field, doCommandBy: enter))
+        XCTAssertFalse(field.isEditable)
+        XCTAssertFalse(button.isEnabled)
+        XCTAssertTrue(owner.textView(field, doCommandBy: enter))
+        spin(until: { field.isEditable })
+        XCTAssertTrue(field.isEditable)
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertEqual(field.string, "  My draft  ")
+        XCTAssertEqual(attempts.count, 1)
+        XCTAssertEqual(attempts.first?.0, [second])
+        XCTAssertEqual(attempts.first?.1, "My draft")
+        let failure = try XCTUnwrap(content.subviews.compactMap { $0 as? ChipButton }.first)
+        XCTAssertEqual(failure.toolTip, "cannot read the screenshot")
+        field.string = "Retry"
+        XCTAssertTrue(button.sendAction(button.action, to: owner))
+        XCTAssertNil(failure.superview)
+        spin(until: { owner.field == nil })
+        XCTAssertNil(owner.field)
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertEqual(attempts.last?.1, "Retry")
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(board.string(forType: .string))
+    }
+}
