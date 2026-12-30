@@ -24,6 +24,19 @@ def run(*command: str) -> str:
     return subprocess.check_output(command, cwd=ROOT, text=True)
 
 
+def missed(segments: list) -> str:
+    """Name the uncovered line ranges, so a failure says where to look."""
+    ranges = []
+    for start, end in zip(segments, segments[1:]):
+        line, _, count, has_count, _, is_gap = start[:6]
+        if has_count and count == 0 and not is_gap:
+            if ranges and line <= ranges[-1][1] + 1:
+                ranges[-1][1] = max(ranges[-1][1], end[0])
+            else:
+                ranges.append([line, end[0]])
+    return ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in ranges)
+
+
 def export(output: Path) -> None:
     codecov = Path(run("swift", "test", "--show-codecov-path").strip())
     products = codecov.parent.parent
@@ -37,14 +50,14 @@ def export(output: Path) -> None:
     objects = [f"-object={b}" for b in binaries[1:]]
     profile = f"-instr-profile={codecov.parent / 'default.profdata'}"
     report = json.loads(
-        run("xcrun", "llvm-cov", "export", str(binaries[0]), *objects, profile, "--summary-only")
+        run("xcrun", "llvm-cov", "export", str(binaries[0]), *objects, profile)
     )
     files = {}
     for block in report["data"]:
         for item in block["files"]:
             path = Path(item["filename"]).resolve()
             if path.is_relative_to(ROOT):
-                files[str(path.relative_to(ROOT))] = item["summary"]
+                files[str(path.relative_to(ROOT))] = item["summary"] | {"missed": missed(item["segments"])}
     output.write_text(json.dumps(files, indent=1, sort_keys=True))
 
 
@@ -84,6 +97,7 @@ def check(files: dict, expected: list) -> list:
             continue
         if not summary.get("lines", {}).get("count"):
             errors.append(f"{path}: no line data")
+        before = len(errors)
         for metric in ("lines", "functions", "branches"):
             counts = summary.get(metric)
             if counts is None:
@@ -91,6 +105,8 @@ def check(files: dict, expected: list) -> list:
                     errors.append(f"{path}: no {metric} data")
             elif counts["covered"] != counts["count"]:
                 errors.append(f"{path}: {metric} {counts['covered']}/{counts['count']}")
+        if len(errors) > before and summary.get("missed"):
+            errors.append(f"    uncovered: {summary['missed']}")
     return errors
 
 
