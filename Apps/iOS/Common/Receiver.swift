@@ -93,7 +93,12 @@ struct Receiver: Codable, Equatable {
 
     private struct Failure: Decodable { let message: String }
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
-    func call<Input: Encodable, Output: Decodable>(_ route: PhoneRoute, _ input: Input) async throws -> Output {
+    typealias Transport = (URLRequest) async throws -> (Data, URLResponse)
+
+    func call<Input: Encodable, Output: Decodable>(
+        _ route: PhoneRoute, _ input: Input,
+        transport: Transport = { try await Receiver.session.data(for: $0) }
+    ) async throws -> Output {
         var request = URLRequest(
             url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
         request.httpMethod = "POST"
@@ -104,7 +109,7 @@ struct Receiver: Codable, Equatable {
             throw Rejection(message: "Remove an attachment to fit the 25 MB request limit.")
         }
         request.httpBody = data
-        let (body, response) = try await perform(request)
+        let (body, response) = try await perform(request, transport: transport)
         guard let http = response as? HTTPURLResponse else { throw Problem("The receiver did not answer.") }
         guard (200...299).contains(http.statusCode) else {
             if http.statusCode == 400 && route == .send {
@@ -125,15 +130,15 @@ struct Receiver: Codable, Equatable {
 
     // A share can wake the VPN. Retry once on the same URL with the same
     // bytes and UUID, so a lost acknowledgment cannot start a second turn.
-    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        do { return try await Self.session.data(for: request) } catch let error as URLError
+    private func perform(_ request: URLRequest, transport: Transport) async throws -> (Data, URLResponse) {
+        do { return try await transport(request) } catch let error as URLError
             where [
                 .networkConnectionLost, .notConnectedToInternet,
                 .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
             ].contains(error.code)
         {
             try await Task.sleep(for: .milliseconds(750))
-            return try await Self.session.data(for: request)
+            return try await transport(request)
         }
     }
 

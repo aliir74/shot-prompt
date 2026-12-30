@@ -610,3 +610,97 @@ extension PhoneTests {
         XCTAssertFalse(composer.canSend)
     }
 }
+
+extension PhoneTests {
+    func testReceiverRetriesLostAcknowledgmentWithIdenticalShot() async throws {
+        let receiver = try Receiver(address: "fixture.invalid:9443/", token: " fixture ")
+        let shot = PhoneShot(
+            id: UUID(), target: Destination(id: "p", title: "Project", detail: "Demo"), prompt: "hello",
+            images: [Data([0, 1, 2])], model: nil)
+        var requests: [URLRequest] = []
+        let receipt: PhoneReceipt = try await receiver.call(.send, shot) { request in
+            requests.append(request)
+            if requests.count == 1 { throw URLError(.networkConnectionLost) }
+            let response = HTTPURLResponse(url: receiver.url, statusCode: 202, httpVersion: nil, headerFields: nil)
+            return (try JSONEncoder().encode(PhoneReceipt(.pending, "queued")), try XCTUnwrap(response))
+        }
+        XCTAssertEqual(receipt.state, .pending)
+        XCTAssertEqual(requests.count, 2)
+        let first = try XCTUnwrap(requests.first)
+        XCTAssertEqual(first.url?.absoluteString, "https://fixture.invalid:9443/v1/send")
+        XCTAssertEqual(first.httpMethod, "POST")
+        XCTAssertEqual(first.timeoutInterval, 25)
+        XCTAssertEqual(first.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+        XCTAssertEqual(first.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(first.url, requests.last?.url)
+        XCTAssertEqual(first.httpBody, requests.last?.httpBody)
+        let sent = try JSONDecoder().decode(PhoneShot.self, from: XCTUnwrap(first.httpBody))
+        XCTAssertEqual(sent.id, shot.id)
+        XCTAssertEqual(sent.images, shot.images)
+        XCTAssertEqual(sent.target, shot.target)
+    }
+
+    func testReceiverDistinguishesRejectedShotsFromServerErrors() async throws {
+        let receiver = try Receiver(address: "fixture.invalid", token: "fixture")
+        let cases: [(PhoneRoute, Int, String, String, Bool)] = [
+            (.send, 400, #"{"message":"missing project"}"#, "missing project", true),
+            (.send, 400, "", "Select the destination again and check your attachments.", true),
+            (.send, 401, "", "The Mac rejected the token. Check Settings.", false),
+            (.models, 404, "", "Update ShotPrompt on the Mac and check that it uses t3-dispatch.", false),
+            (.status, 404, #"{"message":"unknown shot"}"#, "unknown shot", false),
+            (.destinations, 503, "", "Receiver error (503).", false),
+        ]
+        for (route, status, body, message, rejected) in cases {
+            var attempts = 0
+            do {
+                let _: String = try await receiver.call(route, "fixture") { _ in
+                    attempts += 1
+                    let response = HTTPURLResponse(
+                        url: receiver.url, statusCode: status, httpVersion: nil, headerFields: nil)
+                    return (Data(body.utf8), try XCTUnwrap(response))
+                }
+                XCTFail("Accepted HTTP \(status)")
+            } catch {
+                XCTAssertEqual(error is Rejection, rejected)
+                XCTAssertEqual(error.localizedDescription, message)
+            }
+            XCTAssertEqual(attempts, 1)
+        }
+    }
+
+    func testReceiverDiscoveryTimeoutAndResponseValidation() async throws {
+        let receiver = try Receiver(address: "fixture.invalid", token: "fixture")
+        let peers: [String] = try await receiver.call(.environments, "") { request in
+            XCTAssertEqual(request.timeoutInterval, 5)
+            XCTAssertEqual(request.url?.path, "/v1/environments")
+            let response = HTTPURLResponse(url: receiver.url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            return (Data(#"["peer"]"#.utf8), try XCTUnwrap(response))
+        }
+        XCTAssertEqual(peers, ["peer"])
+        do {
+            let _: [String] = try await receiver.call(.environments, "") { _ in
+                (Data(), URLResponse(url: receiver.url, mimeType: nil, expectedContentLength: 0, textEncodingName: nil))
+            }
+            XCTFail("Accepted a non-HTTP response")
+        } catch let error as Problem {
+            XCTAssertEqual(error.localizedDescription, "The receiver did not answer.")
+        }
+    }
+
+    func testReceiverNeverRetriesCancellationOrCertificateErrorsAndStopsAfterOneRetry() async throws {
+        let receiver = try Receiver(address: "fixture.invalid", token: "fixture")
+        for code in [URLError.Code.cancelled, .serverCertificateUntrusted, .cannotConnectToHost] {
+            var attempts = 0
+            do {
+                let _: String = try await receiver.call(.status, "fixture") { _ in
+                    attempts += 1
+                    throw URLError(code)
+                }
+                XCTFail("Transport failure ignored")
+            } catch let failure as URLError {
+                XCTAssertEqual(failure.code, code)
+            }
+            XCTAssertEqual(attempts, code == .cannotConnectToHost ? 2 : 1)
+        }
+    }
+}
