@@ -4286,20 +4286,31 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
 
     // Built each time it opens, so it shows the current settings and apps.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        populate(
+            menu, defaults: .standard, target: currentTarget(), dispatcher: config.dispatchBin,
+            installed: isInstalled, loginEnabled: runByLaunchAgent ? nil : SMAppService.mainApp.status == .enabled,
+            accessibility: AXIsProcessTrusted, screenAccess: CGPreflightScreenCaptureAccess, applications: appsMenu)
+    }
+
+    // Keep permission queries lazy: the menu only needs them when the corresponding option is on.
+    func populate(
+        _ menu: NSMenu, defaults: UserDefaults, target: Target, dispatcher: String,
+        installed: (Target) -> Bool, loginEnabled: Bool?, accessibility: () -> Bool, screenAccess: () -> Bool,
+        applications: ([String]) -> NSMenu
+    ) {
         menu.removeAllItems()
-        let s = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
-        let target = currentTarget()
+        let s = ContextSettings(value: { defaults.object(forKey: $0) })
         let sendTo = NSMenuItem(title: "Send to: \(target.title)", action: nil, keyEquivalent: "")
-        sendTo.submenu = targetsMenu(target)
+        sendTo.submenu = targetsMenu(target, dispatcher: dispatcher, isInstalled: installed)
         menu.addItem(sendTo)
         let add = NSMenuItem(title: "Add project folder…", action: #selector(addFolder), keyEquivalent: "")
         add.target = self
         add.toolTip = "Folders show in the panel's project popup; the ones you send to are added on their own."
         menu.addItem(add)
-        if !runByLaunchAgent {
+        if let loginEnabled {
             let login = NSMenuItem(title: "Open at login", action: #selector(flipLogin), keyEquivalent: "")
             login.target = self
-            login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            login.state = loginEnabled ? .on : .off
             menu.addItem(login)
         }
         menu.addItem(.separator())
@@ -4319,7 +4330,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         shot.toolTip = "A second image: everything you cropped out of the window. Needs Screen Recording."
         menu.addItem(shot)
         let excluded = NSMenuItem(title: "Never from these apps", action: nil, keyEquivalent: "")
-        excluded.submenu = appsMenu(s.excludedApps)
+        excluded.submenu = applications(s.excludedApps)
         menu.addItem(excluded)
         menu.addItem(.separator())
         let pick = toggle(
@@ -4330,25 +4341,25 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         menu.addItem(
             toggle(
                 "Paste captures taken in T3 into its chat", pasteIntoT3Key,
-                UserDefaults.standard.bool(forKey: pasteIntoT3Key), needsAX: true))
+                defaults.bool(forKey: pasteIntoT3Key), needsAX: true))
         let mirrorItem = toggle(
             "Show T3 replies", mirrorRepliesKey,
-            mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))
+            mirrorRepliesSetting(defaults.object(forKey: mirrorRepliesKey)))
         mirrorItem.toolTip =
             "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
         menu.addItem(mirrorItem)
         let typeItem = toggle(
             "Type on the icon to open the prompt", typeToOpenKey,
-            typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
+            typeToOpenSetting(defaults.object(forKey: typeToOpenKey)))
         typeItem.toolTip = "Off: the icon leaves the keyboard with your app; click it to ask."
         menu.addItem(typeItem)
         menu.addItem(.separator())
         menu.addItem(header("Start on the last thread or project used"))
-        let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))
+        let minutes = lastTargetMinutes(defaults.object(forKey: lastTargetMinutesKey))
         for m in lastTargetChoices {
             menu.addItem(choice(lastTargetLabel(m), minutes: m, on: m == minutes))
         }
-        if (s.needsAccessibility || UserDefaults.standard.bool(forKey: pasteIntoT3Key)) && !AXIsProcessTrusted() {
+        if (s.needsAccessibility || defaults.bool(forKey: pasteIntoT3Key)) && !accessibility() {
             menu.addItem(.separator())
             let ax = NSMenuItem(
                 title: "Allow Accessibility for titles, addresses and projects…",
@@ -4356,7 +4367,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
             ax.target = self
             menu.addItem(ax)
         }
-        if s.windowShot && !CGPreflightScreenCaptureAccess() {
+        if s.windowShot && !screenAccess() {
             let sr = NSMenuItem(
                 title: "Allow Screen Recording for the window shot…",
                 action: #selector(openScreenRecording), keyEquivalent: "")
@@ -4372,7 +4383,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     @objc private func openSettingsWindow() { settingsWindow.show() }
 
     // Every target; one not installed is shown, and disabled, so you know it exists.
-    func targetsMenu(_ current: Target) -> NSMenu {
+    private func targetsMenu(_ current: Target, dispatcher: String, isInstalled: (Target) -> Bool) -> NSMenu {
         let menu = NSMenu()
         for t in Target.allCases {
             let installed = isInstalled(t)
@@ -4384,7 +4395,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
             m.target = self
             m.state = t == current ? .on : .off
             m.representedObject = t.rawValue
-            if t == .command { m.toolTip = config.dispatchBin }
+            if t == .command { m.toolTip = dispatcher }
             menu.addItem(m)
         }
         return menu
@@ -4451,19 +4462,25 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     // Excluded apps first (checked), then the other open apps. Clicking one
     // adds it to the list or takes it off.
     func appsMenu(_ excluded: [String]) -> NSMenu {
-        let menu = NSMenu()
-        let running = NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         var names: [String: String] = [:]
-        for app in running { names[app.bundleIdentifier!] = app.localizedName }
-        func name(_ id: String) -> String {
+        let ids = running.compactMap { app -> String? in
+            guard let id = app.bundleIdentifier else { return nil }
+            names[id] = app.localizedName
+            return id
+        }
+        return appsMenu(excluded, running: ids) { id in
             if let n = names[id] { return n }
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
                 return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
             }
             return id
         }
-        let others = Set(running.map { $0.bundleIdentifier! }).subtracting(excluded)
+    }
+
+    func appsMenu(_ excluded: [String], running: [String], name: @escaping (String) -> String) -> NSMenu {
+        let menu = NSMenu()
+        let others = Set(running).subtracting(excluded)
         let byName = { (a: String, b: String) in name(a).localizedCaseInsensitiveCompare(name(b)) == .orderedAscending }
         for id in excluded.sorted(by: byName) + others.sorted(by: byName) {
             let m = NSMenuItem(title: name(id), action: #selector(flipApp(_:)), keyEquivalent: "")
