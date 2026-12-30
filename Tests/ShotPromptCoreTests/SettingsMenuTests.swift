@@ -6,9 +6,8 @@ import XCTest
 
 final class SettingsMenuTests: XCTestCase {
     @MainActor
-    private func isolatedDefaults() throws -> UserDefaults {
+    private func isolatedDefaults(suite: String = "ShotPromptTests." + UUID().uuidString) throws -> UserDefaults {
         _ = NSApplication.shared
-        let suite = "ShotPromptTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return defaults
@@ -210,5 +209,57 @@ extension SettingsMenuTests {
         XCTAssertEqual(apps.item(at: 0)?.title, "2 apps")
         XCTAssertEqual(destinations.selectedItem?.representedObject as? String, Target.clipboard.rawValue)
         XCTAssertFalse(window.isVisible)
+    }
+}
+
+extension SettingsMenuTests {
+    @MainActor
+    func testPrivacyWritesNotifyAfterSavingAndOnlyRequestNeededPermissions() throws {
+        let suite = "ShotPromptTests." + UUID().uuidString
+        let defaults = try isolatedDefaults(suite: suite)
+        let center = NotificationCenter()
+        let key = ContextSettingKey.windowShot
+        for enabled in [true, false] {
+            for ax in [true, false] {
+                for screen in [true, false] {
+                    for granted in [true, false] {
+                        defaults.set(!enabled, forKey: key)
+                        let changed = XCTNSNotificationExpectation(
+                            name: settingsChangedNotification, object: nil, notificationCenter: center)
+                        changed.handler = { _ in
+                            XCTAssertEqual(UserDefaults(suiteName: suite)?.bool(forKey: key), enabled)
+                            return true
+                        }
+                        var calls: [String] = []
+                        writeSetting(
+                            key, on: enabled, needsAX: ax, needsScreen: screen,
+                            defaults: defaults, center: center,
+                            screenGranted: {
+                                calls.append("check")
+                                return granted
+                            },
+                            requestScreen: {
+                                calls.append("screen")
+                                return false
+                            },
+                            requestAX: { options in
+                                let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                                XCTAssertEqual((options as NSDictionary?)?[prompt] as? Bool, true)
+                                calls.append("accessibility")
+                                return false
+                            })
+                        wait(for: [changed], timeout: 1)
+                        XCTAssertEqual(defaults.bool(forKey: key), enabled)
+                        var expected: [String] = []
+                        if enabled && screen {
+                            expected.append("check")
+                            if !granted { expected.append("screen") }
+                        }
+                        if enabled && ax { expected.append("accessibility") }
+                        XCTAssertEqual(calls, expected)
+                    }
+                }
+            }
+        }
     }
 }

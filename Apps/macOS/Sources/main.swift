@@ -4650,14 +4650,20 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
 // Writes one on/off setting, tells an open panel, and asks for the grant the
 // setting needs when it is turned on. The menu and the Settings window share it.
-func writeSetting(_ key: String, on: Bool, needsAX: Bool = false, needsScreen: Bool = false) {
-    UserDefaults.standard.set(on, forKey: key)
-    NotificationCenter.default.post(name: settingsChangedNotification, object: nil)
-    if on && needsScreen && !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+func writeSetting(
+    _ key: String, on: Bool, needsAX: Bool, needsScreen: Bool,
+    defaults: UserDefaults = .standard, center: NotificationCenter = .default,
+    screenGranted: () -> Bool = CGPreflightScreenCaptureAccess,
+    requestScreen: () -> Bool = CGRequestScreenCaptureAccess,
+    requestAX: (CFDictionary?) -> Bool = AXIsProcessTrustedWithOptions
+) {
+    defaults.set(on, forKey: key)
+    center.post(name: settingsChangedNotification, object: nil)
+    if on && needsScreen && !screenGranted() { _ = requestScreen() }
     // Turning on something that reads windows asks for the grant it needs.
     if on && needsAX {
         let ask = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(ask)
+        _ = requestAX(ask)
     }
 }
 
@@ -4950,7 +4956,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     init(
         defaults: UserDefaults = .standard, center: NotificationCenter = .default,
-        write: @escaping (String, Bool, Bool, Bool) -> Void = writeSetting
+        write: @escaping (String, Bool, Bool, Bool) -> Void = {
+            writeSetting($0, on: $1, needsAX: $2, needsScreen: $3)
+        }
     ) {
         self.defaults = defaults
         self.center = center

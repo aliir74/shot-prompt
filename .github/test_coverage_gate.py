@@ -63,6 +63,17 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check({}, ["A.swift"]), ["A.swift: missing instrumentation"])
         self.assertTrue(check({"A.swift": summary((3, 3))}, []))
 
+    def test_missing_llvm_counters_cannot_pass_as_xcode(self):
+        path = "Apps/macOS/Sources/main.swift"
+        data = {"lines": {"covered": 1, "count": 1}, "functions": {"covered": 1, "count": 1}}
+        self.assertEqual(check({path: data}, [path]), [f"{path}: no branches data", f"{path}: no regions data"])
+        ios = "Apps/iOS/App/ShotPromptApp.swift"
+        self.assertEqual(check({ios: data}, [ios]), [])
+        for metric in ("regions", "functions"):
+            empty = summary((1, 1))
+            empty[metric] = {"covered": 0, "count": 0}
+            self.assertEqual(check({path: empty}, [path]), [f"{path}: no {metric} data"])
+
     def test_names_uncovered_ranges(self):
         segments = [
             [1, 1, 5, True, True, False],

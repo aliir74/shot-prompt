@@ -29,32 +29,8 @@ jobs:
           scripts/write-mac-info.sh "$RUNNER_TEMP/Info.plist"
           scripts/write-mac-info.sh "$RUNNER_TEMP/Info.plist" 1.2.3
           test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/Info.plist")" = 1.2.3
-      - name: Build the iPhone app and Share Extension
-        run: |
-          xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme ShotPrompt \
-            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
-      - name: Test the iPhone composer and share inputs
-        shell: bash
-        run: |
-          swift scripts/check-share.swift
-          # Hosts can have runtimes for several Xcode versions. Use the selected SDK's iOS family.
-          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          simulator=$(xcrun simctl list devices available --json | jq -r --arg major "${sdk%%.*}" '
-            [.devices | to_entries[]
-             | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-\($major)-"))
-             | .value[] | select(.deviceTypeIdentifier | contains(".iPhone-"))]
-            | sort_by(.state != "Booted") | .[0].udid // empty')
-          if [[ -z "$simulator" ]]; then
-            echo "::error::No available iPhone simulator for the iOS $sdk SDK"
-            xcrun simctl list devices available
-            exit 1
-          fi
-          echo "Running PhoneTests on $simulator with the iOS $sdk SDK"
-          xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme PhoneTests \
-            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$simulator" \
-            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES -parallel-testing-enabled NO -enableCodeCoverage YES \
-            -resultBundlePath "$RUNNER_TEMP/PhoneTests.xcresult" test
-          python3 .github/coverage_gate.py xcode coverage-summary.json "$RUNNER_TEMP/PhoneTests.xcresult"
+      - name: Build the iPhone app and extension and test share inputs and composer
+        run: bash .github/phone.sh
       - uses: actions/upload-artifact@v4
         with:
           name: coverage-summary

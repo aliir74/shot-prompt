@@ -103,14 +103,15 @@ def check(files: dict, expected: list) -> list:
         if summary is None:
             errors.append(f"{path}: missing instrumentation")
             continue
-        if not summary.get("lines", {}).get("count"):
-            errors.append(f"{path}: no line data")
         before = len(errors)
         for metric in METRICS:
             counts = summary.get(metric)
             if counts is None:
-                if metric in ("lines", "functions") or (metric == "regions" and "branches" in summary):
+                if metric in ("lines", "functions") or not path.startswith("Apps/iOS/") or "branches" in summary:
                     errors.append(f"{path}: no {metric} data")
+            elif metric != "branches" and not counts["count"]:
+                label = "line" if metric == "lines" else metric
+                errors.append(f"{path}: no {label} data")
             elif counts["covered"] != counts["count"]:
                 errors.append(f"{path}: {metric} {counts['covered']}/{counts['count']}")
         if len(errors) > before and summary.get("missed"):

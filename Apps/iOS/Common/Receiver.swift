@@ -59,33 +59,38 @@ struct Receiver: Codable, Equatable {
         ]
     }
 
-    static func load() -> Receiver? {
+    static func load() -> Receiver? { load(copy: SecItemCopyMatching) }
+
+    static func load(copy: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus) -> Receiver? {
         var query = item
         query[kSecReturnData as String] = true
         var data: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &data) == errSecSuccess,
+        guard copy(query as CFDictionary, &data) == errSecSuccess,
             let value = data as? Data
         else { return nil }
         return try? JSONDecoder().decode(Self.self, from: value)
     }
 
-    func save() throws {
+    func save(
+        update: (CFDictionary, CFDictionary) -> OSStatus = SecItemUpdate,
+        add: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = SecItemAdd
+    ) throws {
         let attributes =
             [
                 kSecValueData as String: try JSONEncoder().encode(self),
                 kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
             ] as [String: Any]
-        var status = SecItemUpdate(Self.item as CFDictionary, attributes as CFDictionary)
+        var status = update(Self.item as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
-            status = SecItemAdd(Self.item.merging(attributes) { _, new in new } as CFDictionary, nil)
+            status = add(Self.item.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
         guard status == errSecSuccess else {
             throw Problem("Keychain access failed (\(status)). Check the signing team.")
         }
     }
 
-    static func forget() throws {
-        let status = SecItemDelete(item as CFDictionary)
+    static func forget(remove: (CFDictionary) -> OSStatus = SecItemDelete) throws {
+        let status = remove(item as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw Problem("Could not remove the saved connection.")
         }

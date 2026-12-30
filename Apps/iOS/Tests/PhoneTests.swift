@@ -1426,3 +1426,80 @@ extension PhoneTests {
         }
     }
 }
+
+extension PhoneTests {
+    func testReceiverCredentialRoundTripAndReplacement() throws {
+        var original = try Receiver(address: "work.example.ts.net", token: "fixture")
+        original.peers = ["https://office.example.ts.net"]
+        var record = NSDictionary()
+        try original.save(
+            update: { query, attributes in
+                XCTAssertEqual(
+                    query as NSDictionary as? [String: String],
+                    [
+                        kSecClass as String: kSecClassGenericPassword as String,
+                        kSecAttrAccount as String: "receiver",
+                        kSecAttrService as String: "ShotPrompt",
+                    ])
+                XCTAssertNil((attributes as NSDictionary)[kSecAttrSynchronizable])
+                return errSecItemNotFound
+            },
+            add: { item, result in
+                XCTAssertNil(result)
+                record = item as NSDictionary
+                XCTAssertEqual(
+                    record[kSecAttrAccessible] as? String, kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+                return errSecSuccess
+            })
+        func read() -> Receiver? {
+            Receiver.load { query, result in
+                XCTAssertEqual((query as NSDictionary)[kSecReturnData] as? Bool, true)
+                result?.pointee = record[kSecValueData] as? NSData
+                return errSecSuccess
+            }
+        }
+        XCTAssertEqual(read(), original)
+        let replacement = try Receiver(address: "office.example.ts.net", token: "replacement")
+        try replacement.save(
+            update: { _, attributes in
+                record = attributes as NSDictionary
+                return errSecSuccess
+            },
+            add: { _, _ in
+                XCTFail("An existing credential must be updated in place")
+                return errSecDuplicateItem
+            })
+        XCTAssertEqual(read(), replacement)
+    }
+
+    func testReceiverCredentialFailures() throws {
+        XCTAssertNil(Receiver.load { _, _ in errSecItemNotFound })
+        XCTAssertNil(
+            Receiver.load { _, result in
+                result?.pointee = Data("invalid".utf8) as NSData
+                return errSecSuccess
+            })
+        let receiver = try Receiver(address: "work.example.ts.net", token: "fixture")
+        for status in [errSecInteractionNotAllowed, errSecItemNotFound] {
+            XCTAssertThrowsError(
+                try receiver.save(
+                    update: { _, _ in status },
+                    add: { _, _ in
+                        XCTAssertEqual(status, errSecItemNotFound)
+                        return errSecInteractionNotAllowed
+                    })
+            ) { error in
+                XCTAssertTrue(error.localizedDescription.contains(String(errSecInteractionNotAllowed)))
+            }
+        }
+        for status in [errSecSuccess, errSecItemNotFound] {
+            try Receiver.forget { query in
+                XCTAssertEqual((query as NSDictionary)[kSecAttrService] as? String, "ShotPrompt")
+                return status
+            }
+        }
+        XCTAssertThrowsError(try Receiver.forget { _ in errSecInteractionNotAllowed }) { error in
+            XCTAssertEqual(error.localizedDescription, "Could not remove the saved connection.")
+        }
+    }
+}
