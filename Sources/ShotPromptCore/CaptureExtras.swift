@@ -143,6 +143,12 @@ public func pixelSize(of url: URL) -> CGSize? {
 // it back as PNG. False when the image cannot be read or written.
 @discardableResult
 public func drawOutline(on url: URL, rect: CGRect) -> Bool {
+    drawOutline(on: url, rect: rect) { target in
+        CGImageDestinationCreateWithURL(target as CFURL, UTType.png.identifier as CFString, 1, nil)
+    }
+}
+
+func drawOutline(on url: URL, rect: CGRect, destination: (URL) -> CGImageDestination?) -> Bool {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
         let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
         let ctx = CGContext(
@@ -159,7 +165,7 @@ public func drawOutline(on url: URL, rect: CGRect) -> Bool {
         CGRect(x: rect.minX, y: h - rect.maxY, width: rect.width, height: rect.height)
             .insetBy(dx: -line / 2, dy: -line / 2))
     guard let out = ctx.makeImage(),
-        let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        let dest = destination(url)
     else { return false }
     CGImageDestinationAddImage(dest, out, nil)
     return CGImageDestinationFinalize(dest)

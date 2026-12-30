@@ -146,6 +146,10 @@ final class ModelBar: NSView {
             if let root { load(root) }
             return
         }
+        present?(modelMenu(catalog, sectionHeaders: true), model)
+    }
+
+    func modelMenu(_ catalog: ThreadModels, sectionHeaders: Bool) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(item("Use T3 default", #selector(useDefault), -1, choice?.isEmpty != false))
         menu.addItem(item("Refresh models", #selector(refreshModels), -1, false))
@@ -154,7 +158,7 @@ final class ModelBar: NSView {
             if provider != entry.instance {
                 provider = entry.instance
                 menu.addItem(.separator())
-                if #available(macOS 14, *) {
+                if #available(macOS 14, *), sectionHeaders {
                     menu.addItem(.sectionHeader(title: entry.provider))
                 } else {
                     menu.addItem(withTitle: entry.provider, action: nil, keyEquivalent: "")
@@ -165,7 +169,7 @@ final class ModelBar: NSView {
                 && catalog.current?.id == entry.id
             menu.addItem(item(entry.name, #selector(selectModel(_:)), i, checked))
         }
-        present?(menu, model)
+        return menu
     }
 
     @objc private func showEfforts() {

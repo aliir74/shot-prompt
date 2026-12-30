@@ -39,6 +39,18 @@ final class CaptureTests: XCTestCase {
         XCTAssertFalse(isCapture(gif), "only png and jpeg")
     }
 
+    func testAttributeChangedBetweenSizeQueryAndRead() {
+        for result in [-1, 1, 3] {
+            var requests: [Int] = []
+            let data = readAttribute { _, count in
+                requests.append(count)
+                return count == 0 ? 2 : result
+            }
+            XCTAssertNil(data)
+            XCTAssertEqual(requests, [0, 2])
+        }
+    }
+
     func testExtendedAttribute() throws {
         let dir = try makeTempDir(self)
         let f = dir.appendingPathComponent("x.png")

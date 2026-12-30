@@ -19,10 +19,15 @@ public func isImageName(_ name: String) -> Bool {
 
 // The value of an extended attribute, or nil when the file has none.
 public func extendedAttribute(_ name: String, of url: URL) -> Data? {
-    let size = getxattr(url.path, name, nil, 0, 0, 0)
+    readAttribute { buffer, count in getxattr(url.path, name, buffer, count, 0, 0) }
+}
+
+// An attribute may change between the size query and the read.
+func readAttribute(_ readBytes: (UnsafeMutableRawPointer?, Int) -> Int) -> Data? {
+    let size = readBytes(nil, 0)
     guard size >= 0 else { return nil }
     var data = Data(count: size)
-    let read = data.withUnsafeMutableBytes { getxattr(url.path, name, $0.baseAddress, size, 0, 0) }
+    let read = data.withUnsafeMutableBytes { readBytes($0.baseAddress, size) }
     return read == size ? data : nil
 }
 

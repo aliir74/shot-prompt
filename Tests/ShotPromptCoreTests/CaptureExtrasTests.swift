@@ -140,6 +140,20 @@ final class CaptureExtrasTests: XCTestCase {
         return Int(px[0]) - Int(px[1])
     }
 
+    func testFailedOutlineDestinationPreservesOriginal() throws {
+        let url = try makeTempDir(self).appendingPathComponent("original.png")
+        writePNG(url, width: 80, height: 60)
+        let before = try Data(contentsOf: url)
+        var requested: URL?
+        XCTAssertFalse(
+            drawOutline(on: url, rect: CGRect(x: 5, y: 5, width: 20, height: 20)) { target in
+                requested = target
+                return nil
+            })
+        XCTAssertEqual(requested, url)
+        XCTAssertEqual(try Data(contentsOf: url), before)
+    }
+
     func testDrawOutlineAndPixelSize() throws {
         let dir = try makeTempDir(self)
         let url = dir.appendingPathComponent("w.png")

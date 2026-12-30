@@ -41,6 +41,11 @@ final class ModelBarTests: XCTestCase {
         XCTAssertFalse(reset.isEnabled)
         model.performClick(nil)
         let menu = try XCTUnwrap(shown)
+        let legacy = bar.modelMenu(try XCTUnwrap(bar.catalog), sectionHeaders: false)
+        let providers = legacy.items.filter { ["Alpha", "Beta"].contains($0.title) }
+        XCTAssertEqual(providers.map(\.title), ["Alpha", "Beta"])
+        XCTAssertTrue(providers.allSatisfy { $0.action == nil && $0.keyEquivalent.isEmpty })
+        XCTAssertEqual(legacy.items.filter { $0.title == "Chat" }.map(\.tag), [0, 1])
         let alternate = try XCTUnwrap(menu.items.last)
         XCTAssertEqual(alternate.title, "Chat")
         menu.performActionForItem(at: menu.index(of: alternate))
