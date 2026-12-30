@@ -636,3 +636,79 @@ extension T3PasteTests {
         XCTAssertNil(board.string(forType: .string))
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testConfirmationIdentifiesLinkedThreadAndHidesSendingControls() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: url, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+        ) { _ in }
+        let listing = LinkedThreadListing(
+            ok: true,
+            output:
+                #"[{"environmentId":"other","environment":"Other Mac","id":"remote","title":"Review","project":"Demo","updatedAt":"2026-10-01T12:00:00Z"}]"#
+        )
+        owner.linkedThreadsArrived(listing, for: field, lastAtStart: nil)
+        let target = try XCTUnwrap(listing.rows.first?.target)
+        let content = try XCTUnwrap(panel.contentView)
+        let buttons = content.subviews.compactMap { $0 as? NSButton }
+        XCTAssertEqual(buttons.count, 3)
+        let announcement = owner.prepareNotice("✓ Added to thread", sentTo: target)
+        XCTAssertEqual(announcement, "Added to Review · Demo on Other Mac")
+        let status = try XCTUnwrap(
+            content.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("✓") })
+        XCTAssertEqual(status.stringValue, "✓ Added to Review · Demo")
+        XCTAssertEqual(status.toolTip, announcement)
+        XCTAssertTrue(buttons.allSatisfy { $0.isHidden })
+        XCTAssertLessThanOrEqual(status.frame.maxX, content.bounds.width)
+        XCTAssertEqual(
+            status.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor,
+            .systemGreen)
+        XCTAssertEqual(
+            status.attributedStringValue.attribute(.foregroundColor, at: 2, effectiveRange: nil) as? NSColor,
+            .labelColor)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor
+    func testFollowUpConfirmationWrapsAndRejectsLatePoll() throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board }, resetFolder: { "/fixture" })
+        defer { owner.closeMirror() }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let status = NSTextField(labelWithString: "")
+        content.addSubview(status)
+        let now = Date()
+        owner.beginMirror(
+            .init(
+                threadID: "gone", toThread: true, since: "", prompt: "Next", started: now, shown: now, typed: "Next",
+                turns: []))
+        let generation = owner.mirrorGen
+        _ = owner.installReplyControls(in: content, status: status)
+        let buttons = content.subviews.compactMap { $0 as? NSButton }
+        XCTAssertEqual(buttons.count, 3)
+        for button in buttons { button.isHidden = false }
+        let fallback = "✓ Added to a long thread title that needs more than a single line"
+        XCTAssertEqual(owner.prepareNotice(fallback, sentTo: .thread(id: "gone")), fallback)
+        XCTAssertTrue(buttons.allSatisfy { $0.isHidden })
+        XCTAssertTrue(status.cell?.wraps == true)
+        XCTAssertEqual(status.maximumNumberOfLines, 2)
+        XCTAssertEqual(status.cell?.lineBreakMode, .byWordWrapping)
+        XCTAssertFalse(owner.applyMirrorPoll(nil, generation: generation, now: now))
+        XCTAssertEqual(status.stringValue, fallback)
+        XCTAssertNil(status.toolTip)
+    }
+}

@@ -3426,26 +3426,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     // The thread or terminal is already open; vanish at once, no fade.
                     self.panel?.animationBehavior = .none
                     self.dismiss()
-                case .notice(var text):
-                    // A late poll of the reply must not write over the notice.
-                    if self.mirror != nil { self.mirrorGen += 1 }
-                    var whole: String?
-                    // The thread's name measured in the status line, not counted.
-                    if let t = self.threads.first(where: { $0.target == sentTo }),
-                        let s = self.status, let content = s.superview
-                    {
-                        let font = s.font ?? NSFont.systemFont(ofSize: 11)
-                        let room = self.noticeRoom(s, in: content)
-                        let name = threadName(t, threads: self.threads) {
-                            NSAttributedString(string: "✓ Added to " + $0, attributes: [.font: font]).size().width
-                                <= room
-                        }
-                        text = "✓ Added to " + name
-                        whole =
-                            "Added to \(t.title) \u{00B7} \(t.project)"
-                            + (t.environment.map { " on \($0.label)" } ?? "")
-                    }
-                    self.showNotice(text, toolTip: whole)
+                case .notice(let text):
+                    self.showNotice(text, sentTo: sentTo)
                 case .failure(let failure):
                     self.followUpSending = false
                     self.statusNoted = self.mirror != nil
@@ -4239,7 +4221,27 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         max(content.bounds.width - noticeX - 20 - 4, 0)
     }
 
-    private func showNotice(_ text: String, toolTip: String? = nil) {
+    // Lay out the confirmation before announcing it or ordering the panel back in.
+    func prepareNotice(_ fallback: String, sentTo: SendTarget) -> String? {
+        var text = fallback
+        // A late poll of the reply must not write over the notice.
+        if mirror != nil { mirrorGen += 1 }
+        var toolTip: String?
+        // The thread's name measured in the status line, not counted.
+        if let t = threads.first(where: { $0.target == sentTo }),
+            let s = status, let content = s.superview
+        {
+            let font = s.font ?? NSFont.systemFont(ofSize: 11)
+            let room = noticeRoom(s, in: content)
+            let name = threadName(t, threads: threads) {
+                NSAttributedString(string: "✓ Added to " + $0, attributes: [.font: font]).size().width
+                    <= room
+            }
+            text = "✓ Added to " + name
+            toolTip =
+                "Added to \(t.title) \u{00B7} \(t.project)"
+                + (t.environment.map { " on \($0.label)" } ?? "")
+        }
         sent = true
         chip?.isHidden = true
         modelBar?.hide()
@@ -4278,9 +4280,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 s.frame.size.height = 30
                 s.frame.origin.y = 8  // a gap under the prompt when no chips sit there
             }
+            return toolTip ?? text
+        }
+        return nil
+    }
+
+    private func showNotice(_ text: String, sentTo: SendTarget) {
+        if let announcement = prepareNotice(text, sentTo: sentTo) {
             NSAccessibility.post(
                 element: NSApp as Any, notification: .announcementRequested,
-                userInfo: [.announcement: toolTip ?? text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
         if let p = panel {
             p.keyable = false
