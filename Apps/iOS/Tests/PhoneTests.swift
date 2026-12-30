@@ -822,3 +822,115 @@ extension PhoneTests {
         XCTAssertEqual(composer.draft.target, project)
     }
 }
+
+extension PhoneTests {
+    private static func fixtureModels() throws -> ThreadModels {
+        let json = """
+            {"instance":"local","model":"model1","models":[
+              {"instance":"local","provider":"Stub","id":"model1","name":"Test model",
+               "efforts":[{"id":"high","label":"High"}],"effort":"high"}]}
+            """
+        return try JSONDecoder().decode(ThreadModels.self, from: Data(json.utf8))
+    }
+
+    @MainActor func testConnectedComposerLoadsProjectAndPreservesAttachmentsThroughReceipt() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var work = try Receiver(address: "work-mac.fixture.ts.net", token: "fixture")
+        work.peers = ["https://home-mac.fixture.ts.net"]
+        let project = Destination(id: "p", title: "Project", detail: "Work")
+        let thread = Destination(id: "t", title: "Review", detail: "Project", thread: "t")
+        let composer = Composer(
+            defaults: defaults, connection: work,
+            fetchDestinations: { receiver in
+                XCTAssertEqual(receiver.url, work.url)
+                return [thread, project]
+            },
+            fetchModels: { receiver, id in
+                XCTAssertEqual(receiver.url, work.url)
+                XCTAssertEqual(id, project.id)
+                return try Self.fixtureModels()
+            })
+        let window = showSheet(ComposerView(composer: composer))
+        defer { window.isHidden = true }
+        try await waitForSheet(window) { composer.models != nil && !composer.loading }
+        XCTAssertEqual(composer.draft.target, project)
+        XCTAssertEqual(composer.models?.effortLabel, "High")
+        XCTAssertNil(composer.draft.model)
+        XCTAssertFalse(composer.canSend)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 40)).pngData { _ in }
+        composer.draft.images = [image, image]
+        composer.draft.context = ["Fixture reference"]
+        composer.draft.prompt = "Compare these"
+        composer.notice = "Saved locally"
+        try await waitForSheet(window) {
+            descendants(UITextView.self, in: window).contains { $0.text == "Compare these" }
+        }
+        XCTAssertTrue(composer.canSend)
+        composer.select(thread)
+        composer.draft.prompt = "Continue"
+        try await waitForSheet(window) {
+            descendants(UITextView.self, in: window).contains { $0.text == "Continue" }
+        }
+        XCTAssertNil(composer.models)
+        XCTAssertNil(composer.modelRevision)
+        composer.receipt = PhoneReceipt(.sent, "Delivered", appLink: "t3code://fixture")
+        try await waitForSheet(window) { descendants(UITextView.self, in: window).isEmpty }
+        XCTAssertEqual(composer.draft.images, [image, image])
+        XCTAssertEqual(composer.draft.context, ["Fixture reference"])
+    }
+
+    @MainActor func testComposerRejectsLateDestinationAndModelResponses() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = try Receiver(address: "first.invalid", token: "fixture")
+        let second = try Receiver(address: "second.invalid", token: "fixture")
+        let old = Destination(id: "old", title: "Old", detail: "First")
+        let new = Destination(id: "new", title: "New", detail: "Second")
+        var changeReceiver: @MainActor () -> Void = {}
+        var changeTarget: @MainActor () -> Void = {}
+        let composer = Composer(
+            defaults: defaults, connection: nil,
+            fetchDestinations: { _ in
+                changeReceiver()
+                return [old]
+            },
+            fetchModels: { _, _ in
+                changeTarget()
+                return try Self.fixtureModels()
+            })
+        composer.environments = [first, second]
+        composer.choose(first)
+        changeReceiver = { [weak composer] in composer?.choose(second) }
+        await composer.refresh()
+        XCTAssertEqual(composer.receiver, second)
+        XCTAssertTrue(composer.rows.isEmpty)
+        composer.select(old)
+        changeTarget = { [weak composer] in composer?.select(new) }
+        await composer.loadModels()
+        XCTAssertEqual(composer.draft.target, new)
+        XCTAssertNil(composer.models)
+        XCTAssertNil(composer.modelError)
+    }
+
+    @MainActor func testComposerReportsDirectoryAndCatalogFailuresSeparately() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let composer = Composer(
+            defaults: defaults, connection: nil,
+            fetchDestinations: { _ in throw Problem("Directory unavailable") },
+            fetchModels: { _, _ in throw Problem("Catalog unavailable") })
+        composer.receiver = try Receiver(address: "fixture.invalid", token: "fixture")
+        await composer.refresh()
+        XCTAssertFalse(composer.loading)
+        XCTAssertEqual(composer.error, "Directory unavailable")
+        composer.select(Destination(id: "project", title: "New", detail: "Local"))
+        await composer.loadModels()
+        XCTAssertEqual(composer.modelError, "Catalog unavailable")
+        XCTAssertEqual(composer.error, "Directory unavailable")
+        XCTAssertNil(composer.models)
+    }
+}

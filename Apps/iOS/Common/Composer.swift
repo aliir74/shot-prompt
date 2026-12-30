@@ -10,7 +10,20 @@ final class Composer: ObservableObject {
     @Published private var preference: String?
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = Draft.defaults, connection: Receiver? = Receiver.load()) {
+    private let fetchDestinations: @MainActor (Receiver) async throws -> [Destination]
+    private let fetchModels: @MainActor (Receiver, String) async throws -> ThreadModels
+
+    init(
+        defaults: UserDefaults = Draft.defaults, connection: Receiver? = Receiver.load(),
+        fetchDestinations: @escaping @MainActor (Receiver) async throws -> [Destination] = {
+            try await $0.destinations()
+        },
+        fetchModels: @escaping @MainActor (Receiver, String) async throws -> ThreadModels = {
+            try await $0.call(.models, $1)
+        }
+    ) {
+        self.fetchDestinations = fetchDestinations
+        self.fetchModels = fetchModels
         self.connection = connection
         self.defaults = defaults
     }
@@ -144,7 +157,7 @@ final class Composer: ObservableObject {
         loading = true
         defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
         do {
-            let results = try await receiver.destinations()
+            let results = try await fetchDestinations(receiver)
             guard !Task.isCancelled, receiver == self.receiver else { return }
             rows = results
             suggestProject()
@@ -167,7 +180,7 @@ final class Composer: ObservableObject {
         guard let request = modelRevision, let receiver, let target = draft.target else { return }
         modelError = nil
         do {
-            var catalog: ThreadModels = try await receiver.call(.models, target.id)
+            var catalog = try await fetchModels(receiver, target.id)
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
             catalog.restore(draft.model)
             models = catalog
