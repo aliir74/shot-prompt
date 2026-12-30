@@ -28,14 +28,14 @@ final class ShareController: UIViewController {
                     $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
                         || $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
                 }
-                do { try await read(item, reserving: remaining.count) } catch {
+                do { try await Self.read(item, reserving: remaining.count, into: composer) } catch {
                     composer.error = error.localizedDescription
                 }
             }
         }
     }
 
-    private func read(_ item: NSItemProvider, reserving: Int) async throws {
+    static func read(_ item: NSItemProvider, reserving: Int, into composer: Composer) async throws {
         if item.hasItemConformingToTypeIdentifier(UTType.movie.identifier),
             !item.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier)
         {
@@ -60,7 +60,7 @@ final class ShareController: UIViewController {
             guard let pdf = PDFDocument(data: data), let text = pdf.string, !text.isEmpty else {
                 throw Problem("No selectable text in this PDF. Share a screenshot instead.")
             }
-            try add(text)
+            try composer.draft.addSharedText(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.url.identifier),
             !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
         {
@@ -68,20 +68,25 @@ final class ShareController: UIViewController {
             guard let link = URL(dataRepresentation: data, relativeTo: nil),
                 let text = sharedWebLink(link)
             else { throw Problem("Only web links can be shared.") }
-            try add(text)
+            try composer.draft.addSharedText(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
             let data = try await SharePayload.load(item, .plainText)
             guard let text = String(data: data, encoding: .utf8) else { throw Problem("Share UTF-8 text or an image.") }
-            try add(text)
+            try composer.draft.addSharedText(text)
         } else {
             throw Problem("Share an image, recording, web link, plain text or a PDF with selectable text.")
         }
     }
+}
 
-    private func add(_ text: String) throws {
-        guard !text.isEmpty, text.utf8.count + composer.draft.message.utf8.count < PhoneShot.maxText else {
-            throw Problem("Shared text was empty or too long. Select a shorter excerpt.")
-        }
-        composer.draft.context.append(text)
+extension Draft {
+    mutating func addSharedText(_ text: String) throws {
+        // Validate the actual payload, including the context wrapper, separators and escaped tags.
+        let invalid = Problem("Shared text was empty or too long. Select a shorter excerpt.")
+        guard !text.isEmpty, text.utf8.count <= PhoneShot.maxText else { throw invalid }
+        var candidate = self
+        candidate.context.append(text)
+        guard candidate.message.utf8.count <= PhoneShot.maxText else { throw invalid }
+        self = candidate
     }
 }

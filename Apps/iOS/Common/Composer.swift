@@ -3,14 +3,15 @@ import SwiftUI
 
 @MainActor
 final class Composer: ObservableObject {
-    @Published var connection = Receiver.load()
+    @Published var connection: Receiver?
     @Published var receiver: Receiver?
     @Published var environments: [Receiver] = []
     @Published private(set) var discovery = UUID()
     @Published private var preference: String?
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = Draft.defaults) {
+    init(defaults: UserDefaults = Draft.defaults, connection: Receiver? = Receiver.load()) {
+        self.connection = connection
         self.defaults = defaults
     }
 

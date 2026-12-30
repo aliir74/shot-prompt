@@ -46,13 +46,17 @@ struct ShotPromptApp: App {
     }
 
     private func consumeCapture() {
-        guard !composer.busy, !composer.importing, let id = Draft.defaults.string(forKey: "capture"),
+        Self.consumeCapture(composer: composer, defaults: Draft.defaults, folder: { try Draft.folder })
+    }
+
+    @MainActor static func consumeCapture(composer: Composer, defaults: UserDefaults, folder: () throws -> URL) {
+        guard !composer.busy, !composer.importing, let id = defaults.string(forKey: "capture"),
             UUID(uuidString: id) != nil
         else { return }
         let source = CaptureIntent.source
         do {
             try composer.receiveCapture(
-                Draft.folder.appendingPathComponent(id),
+                folder().appendingPathComponent(id),
                 returnApp: source?.id.uuidString == id ? source?.bundleID : nil)
         } catch {
             guard (error as? CocoaError)?.code == .fileReadNoSuchFile else {
@@ -60,7 +64,7 @@ struct ShotPromptApp: App {
                 return  // Retain both the capture and its source for retry.
             }
         }
-        Draft.defaults.removeObject(forKey: "capture")
+        defaults.removeObject(forKey: "capture")
         if source?.id.uuidString == id { CaptureIntent.source = nil }
     }
 }

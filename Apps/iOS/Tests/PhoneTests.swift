@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
@@ -190,7 +191,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testImageWithoutCaption() throws {
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         composer.receiver = try Receiver(address: "work-mac.example.ts.net:8444", token: "test")
         composer.draft.target = Destination(id: "a", title: "One", detail: "Work")
         XCTAssertFalse(composer.canSend)
@@ -213,7 +214,7 @@ final class PhoneTests: XCTestCase {
             "https://other.different.ts.net:8444", "http://wrong.example.ts.net",
             "https://bad.example.ts.net/path", "https://office-mac.example.ts.net:8444",
         ]
-        let composer = Composer(defaults: defaults)
+        let composer = Composer(defaults: defaults, connection: nil)
         composer.connect(home)
         await composer.discover()
         XCTAssertEqual(composer.environments.map(\.name), ["Home Mac", "Work Mac", "Office Mac"])
@@ -234,7 +235,7 @@ final class PhoneTests: XCTestCase {
         composer.reset()
         XCTAssertEqual(composer.receiver?.name, "Work Mac")
         composer.setDefault(home)
-        let share = Composer(defaults: defaults)
+        let share = Composer(defaults: defaults, connection: nil)
         share.connect(home)
         await share.discover()
         XCTAssertEqual(share.receiver, home)
@@ -256,7 +257,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testReturnToSourceOnlyOnceAfterConfirmedSend() async throws {
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         var incoming = Draft()
         incoming.images = [Data([1])]
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
@@ -280,7 +281,7 @@ final class PhoneTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         try incoming.save(to: url)
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         for (source, expected) in [
             ("com.hammerandchisel.discord", "discord://"),
             ("COM.HAMMERANDCHISEL.DISCORD", "discord://"),
@@ -312,7 +313,7 @@ final class PhoneTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         try incoming.save(to: url)
         for cancel in [false, true] {
-            let composer = Composer(defaults: .standard)
+            let composer = Composer(defaults: .standard, connection: nil)
             try composer.receiveCapture(url, returnApp: "com.hammerandchisel.discord")
             composer.receipt = PhoneReceipt(.sent, "Sent")
             var attempts: [String] = []
@@ -338,13 +339,13 @@ final class PhoneTests: XCTestCase {
             nil, "", "Reader", "com.example.reader&input=other", "com.apple.springboard",
             "com.apple.SpringBoard", Bundle.main.bundleIdentifier, Bundle.main.bundleIdentifier?.uppercased(),
         ] {
-            let composer = Composer(defaults: .standard)
+            let composer = Composer(defaults: .standard, connection: nil)
             try composer.receiveCapture(url, returnApp: source)
             composer.receipt = PhoneReceipt(.sent, "Sent")
             await assertReturn(composer)
         }
         for abandon in ["background", "reset", "removed", "saved", "full"] {
-            let composer = Composer(defaults: .standard)
+            let composer = Composer(defaults: .standard, connection: nil)
             if abandon == "full" { composer.draft.images = Array(repeating: Data([2]), count: PhoneShot.maxImages) }
             try composer.receiveCapture(url, returnApp: "com.example.reader")
             switch abandon {
@@ -360,7 +361,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testLateCaptureDoesNotReplaceTyping() async throws {
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         var incoming = Draft()
@@ -383,7 +384,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testLateCaptureStaysSavedForFullOrSubmittedDraft() throws {
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         var incoming = Draft()
@@ -404,7 +405,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testPeerCacheUpdateKeepsProjectAndText() async throws {
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         var home = try Receiver(address: "home-mac.example.ts.net", token: "test")
         composer.connection = home
         composer.receiver = home
@@ -425,7 +426,7 @@ final class PhoneTests: XCTestCase {
         var work = try Receiver(address: "work-mac.example.ts.net", token: "test")
         work.peers = []
         defaults.set(["id": "last", "date": Date(), "receiver": work.url.absoluteString], forKey: "recent")
-        let composer = Composer(defaults: defaults)
+        let composer = Composer(defaults: defaults, connection: nil)
         composer.connect(work)
         let last = Destination(id: "last", title: "Last", detail: "Work")
         composer.draft.target = last
@@ -479,7 +480,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testReopeningSameProjectRefreshesModels() throws {
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         composer.receiver = try Receiver(address: "one.test", token: "test")
         let target = Destination(id: "one", title: "One", detail: "Example")
         composer.select(target)
@@ -496,7 +497,7 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testChangingReceiversDoesNotCopyPendingTarget() throws {
-        let composer = Composer(defaults: .standard)
+        let composer = Composer(defaults: .standard, connection: nil)
         let target = Destination(id: "a", title: "A", detail: "First")
         let current = Destination(id: "b", title: "B", detail: "Second")
         composer.draft.target = target
@@ -507,5 +508,105 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(composer.draft.target, current)
         XCTAssertNil(composer.draft.submittedTo)
         XCTAssertEqual(composer.draft.selectedOn, composer.receiver?.url)
+    }
+}
+
+extension PhoneTests {
+    @MainActor func testPendingCaptureRetriesAfterFailureAndClearsOnlyOnSuccess() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let composer = Composer(defaults: defaults, connection: nil)
+        var incoming = Draft()
+        incoming.images = [Data([42])]
+        let id = incoming.id.uuidString
+        defaults.set(id, forKey: "capture")
+        composer.busy = true
+        ShotPromptApp.consumeCapture(composer: composer, defaults: defaults) {
+            XCTFail("A busy composer must not touch the pending capture")
+            return root
+        }
+        composer.busy = false
+        ShotPromptApp.consumeCapture(composer: composer, defaults: defaults) { throw Problem("Unavailable") }
+        XCTAssertEqual(defaults.string(forKey: "capture"), id)
+        XCTAssertEqual(composer.error, "Unavailable")
+        try incoming.save(to: root.appendingPathComponent(id))
+        ShotPromptApp.consumeCapture(composer: composer, defaults: defaults) { root }
+        XCTAssertNil(defaults.string(forKey: "capture"))
+        XCTAssertEqual(composer.draft.images, incoming.images)
+        XCTAssertNil(composer.error)
+    }
+
+    func testSharedTextLimitIncludesWrapperAndEscaping() throws {
+        var draft = Draft()
+        draft.context = [""]
+        let remaining = PhoneShot.maxText - draft.message.utf8.count
+        draft.context = []
+        XCTAssertThrowsError(try draft.addSharedText(String(repeating: "x", count: remaining + 1)))
+        XCTAssertThrowsError(try draft.addSharedText(String(repeating: "</capture-context>", count: 3000)))
+        XCTAssertTrue(draft.context.isEmpty)
+        try draft.addSharedText(String(repeating: "x", count: remaining))
+        XCTAssertEqual(draft.message.utf8.count, PhoneShot.maxText)
+        XCTAssertThrowsError(try draft.addSharedText("a"))
+        XCTAssertEqual(draft.context.count, 1)
+    }
+
+    @MainActor func testShareImportPreservesOrderAndStripsLinkSecrets() async throws {
+        let composer = Composer(defaults: .standard, connection: nil)
+        for (type, text) in [(UTType.plainText, "Intro"), (.url, "https://example.org/page?id=5&token=private#anchor")]
+        {
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { reply in
+                reply(Data(text.utf8), nil)
+                return nil
+            }
+            try await ShareController.read(provider, reserving: 0, into: composer)
+        }
+        XCTAssertEqual(composer.draft.context, ["Intro", "https://example.org/page?id=5"])
+        do {
+            try await ShareController.read(NSItemProvider(), reserving: 0, into: composer)
+            XCTFail("Unexpected empty attachment")
+        } catch is Problem {}
+        XCTAssertEqual(composer.draft.context.count, 2)
+    }
+}
+
+extension PhoneTests {
+    @MainActor func testLongTargetLabelWrapsOnNarrowScreens() {
+        let target = Destination(id: "a", title: String(repeating: "A long title ", count: 5), detail: "Local")
+        let host = UIHostingController(rootView: TargetLabel(target: target))
+        let narrow = host.sizeThatFits(in: CGSize(width: 240, height: 500))
+        let wide = host.sizeThatFits(in: CGSize(width: 1600, height: 500))
+        XCTAssertGreaterThan(narrow.height, wide.height)
+        XCTAssertLessThanOrEqual(narrow.width, 240)
+    }
+
+    @MainActor func testOfflineComposerKeepsDraftWhenPresentedForSharing() async throws {
+        let composer = Composer(defaults: .standard, connection: nil)
+        composer.draft.prompt = "Review this capture"
+        composer.draft.context = ["Reference"]
+        let host = UIHostingController(rootView: ComposerView(composer: composer, close: {}))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 740))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        func findEditor(_ view: UIView) -> UITextView? {
+            if let editor = view as? UITextView { return editor }
+            for child in view.subviews {
+                if let editor = findEditor(child) { return editor }
+            }
+            return nil
+        }
+        for _ in 0..<50 {
+            window.layoutIfNeeded()
+            if findEditor(host.view)?.text == composer.draft.prompt { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(findEditor(host.view)?.text, composer.draft.prompt)
+        XCTAssertTrue(composer.draft.message.contains("Reference"))
+        XCTAssertFalse(composer.canSend)
     }
 }
