@@ -46,7 +46,7 @@ import ShotPromptCore
 import ShotPromptPresentation
 
 // Posted by the settings menu after each change, so an open panel follows it.
-let settingsChangedNotification = Notification.Name("ShotPromptSettingsChanged")
+var settingsChangedNotification: Notification.Name { Notification.Name("ShotPromptSettingsChanged") }
 
 let config = Config(
     environment: ProcessInfo.processInfo.environment,
@@ -4547,15 +4547,36 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var keys: [ObjectIdentifier: (key: String, needsAX: Bool, needsScreen: Bool)] = [:]
     private var observers: [NSObjectProtocol] = []
 
+    private let defaults: UserDefaults
+    private let center: NotificationCenter
+    private let write: (String, Bool, Bool, Bool) -> Void
+
+    init(
+        defaults: UserDefaults = .standard, center: NotificationCenter = .default,
+        write: @escaping (String, Bool, Bool, Bool) -> Void = writeSetting
+    ) {
+        self.defaults = defaults
+        self.center = center
+        self.write = write
+    }
+
+    deinit { for observer in observers { center.removeObserver(observer) } }
+
     func show() {
-        let w = window ?? build()
+        let w =
+            window
+            ?? build(
+                menuOwner: settingsMenu, applications: settingsMenu.appsMenu, target: currentTarget,
+                installed: isInstalled,
+                loginEnabled: runByLaunchAgent ? nil : { SMAppService.mainApp.status == .enabled },
+                accessibility: AXIsProcessTrusted, screenAccess: CGPreflightScreenCaptureAccess)
         refresh()
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
     }
 
     private func settings() -> ContextSettings {
-        ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
+        ContextSettings(value: { [defaults] in defaults.object(forKey: $0) })
     }
 
     private func refresh() { for refresh in refreshers { refresh() } }
@@ -4579,7 +4600,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     @objc private func flipped(_ b: NSButton) {
         guard let k = keys[ObjectIdentifier(b)] else { return }
-        writeSetting(k.key, on: b.state == .on, needsAX: k.needsAX, needsScreen: k.needsScreen)
+        write(k.key, b.state == .on, k.needsAX, k.needsScreen)
     }
 
     private func column(_ views: [NSView]) -> NSStackView {
@@ -4590,7 +4611,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         return v
     }
 
-    private func build() -> NSWindow {
+    func build(
+        menuOwner: SettingsMenu, applications: @escaping ([String]) -> NSMenu, target: @escaping () -> Target,
+        installed: (Target) -> Bool, loginEnabled: (() -> Bool)?, accessibility: @escaping () -> Bool,
+        screenAccess: @escaping () -> Bool
+    ) -> NSWindow {
+        if let window { return window }
+        let defaults = self.defaults
         let grid = NSGridView()
         grid.rowSpacing = 14
         grid.columnSpacing = 10
@@ -4604,13 +4631,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         sendTo.target = self
         sendTo.action = #selector(pickTarget(_:))
         for t in Target.allCases {
-            sendTo.addItem(withTitle: isInstalled(t) ? t.title : "\(t.title) (not found)")
+            sendTo.addItem(withTitle: installed(t) ? t.title : "\(t.title) (not found)")
             sendTo.lastItem?.representedObject = t.rawValue
-            sendTo.lastItem?.isEnabled = isInstalled(t) || t.executable != nil
+            sendTo.lastItem?.isEnabled = installed(t) || t.executable != nil
         }
         sendTo.autoenablesItems = false
         refreshers.append { [weak sendTo] in
-            sendTo?.selectItem(at: Target.allCases.firstIndex(of: currentTarget()) ?? 0)
+            sendTo?.selectItem(at: Target.allCases.firstIndex(of: target()) ?? 0)
         }
         row("Send to:", [sendTo])
 
@@ -4649,8 +4676,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let apps = NSPopUpButton(frame: .zero, pullsDown: true)
         refreshers.append { [weak apps] in
             guard let apps else { return }
-            let excluded = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) }).excludedApps
-            let menu = settingsMenu.appsMenu(excluded)
+            let excluded = ContextSettings(value: { defaults.object(forKey: $0) }).excludedApps
+            let menu = applications(excluded)
             let title = excluded.isEmpty ? "None" : excluded.count == 1 ? "1 app" : "\(excluded.count) apps"
             menu.insertItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""), at: 0)
             apps.menu = menu
@@ -4675,10 +4702,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                     tip:
                         "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
                 ) {
-                    mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey))
+                    mirrorRepliesSetting(defaults.object(forKey: mirrorRepliesKey))
                 },
                 check("Paste captures taken in T3 into its chat", pasteIntoT3Key, needsAX: true) {
-                    UserDefaults.standard.bool(forKey: pasteIntoT3Key)
+                    defaults.bool(forKey: pasteIntoT3Key)
                 },
             ])
         row(
@@ -4688,7 +4715,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                     "Type on it to open the prompt", typeToOpenKey,
                     tip: "Off: the icon leaves the keyboard with your app; click it to ask."
                 ) {
-                    typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
+                    typeToOpenSetting(defaults.object(forKey: typeToOpenKey))
                 }
             ])
 
@@ -4700,22 +4727,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             reuse.lastItem?.representedObject = m
         }
         refreshers.append { [weak reuse] in
-            let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))
+            let minutes = lastTargetMinutes(defaults.object(forKey: lastTargetMinutesKey))
             reuse?.selectItem(at: lastTargetChoices.firstIndex(of: minutes) ?? 0)
         }
         row("Reuse last destination:", [reuse])
 
-        if !runByLaunchAgent {
+        if let loginEnabled {
             let login = NSButton(checkboxWithTitle: "Open at login", target: self, action: #selector(flipLogin(_:)))
-            refreshers.append { [weak login] in login?.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+            refreshers.append { [weak login] in login?.state = loginEnabled() ? .on : .off }
             row("Startup:", [login])
         }
 
         // The grants a setting is waiting for, while they are missing.
         let ax = NSButton(
-            title: "Allow Accessibility…", target: settingsMenu, action: #selector(SettingsMenu.openAccessibility))
+            title: "Allow Accessibility…", target: menuOwner, action: #selector(SettingsMenu.openAccessibility))
         let screen = NSButton(
-            title: "Allow Screen Recording…", target: settingsMenu,
+            title: "Allow Screen Recording…", target: menuOwner,
             action: #selector(SettingsMenu.openScreenRecording))
         let grants = column([ax, screen])
         let grantsRow = grid.addRow(with: [label("Permissions:"), grants])
@@ -4723,8 +4750,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         refreshers.append { [weak ax, weak screen, weak grantsRow, unowned self] in
             let s = self.settings()
             ax?.isHidden =
-                !((s.needsAccessibility || UserDefaults.standard.bool(forKey: pasteIntoT3Key)) && !AXIsProcessTrusted())
-            screen?.isHidden = !(s.windowShot && !CGPreflightScreenCaptureAccess())
+                !((s.needsAccessibility || defaults.bool(forKey: pasteIntoT3Key)) && !accessibility())
+            screen?.isHidden = !(s.windowShot && !screenAccess())
             grantsRow?.isHidden = ax?.isHidden != false && screen?.isHidden != false
         }
 
@@ -4754,11 +4781,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         w.center()
         // The menu (or a grant given in System Settings) may change a setting meanwhile.
         observers = [
-            NotificationCenter.default.addObserver(forName: settingsChangedNotification, object: nil, queue: .main) {
+            center.addObserver(forName: settingsChangedNotification, object: nil, queue: .main) {
                 [weak self] _ in self?.refresh()
             },
-            NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main)
-            {
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) {
                 [weak self] _ in self?.refresh()
             },
         ]
@@ -4767,13 +4793,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func pickTarget(_ p: NSPopUpButton) {
-        UserDefaults.standard.set(p.selectedItem?.representedObject as? String, forKey: targetKey)
+        defaults.set(p.selectedItem?.representedObject as? String, forKey: targetKey)
     }
 
     @objc private func pickMinutes(_ p: NSPopUpButton) {
         guard let minutes = p.selectedItem?.representedObject as? Int else { return }
-        UserDefaults.standard.set(minutes, forKey: lastTargetMinutesKey)
-        NotificationCenter.default.post(name: settingsChangedNotification, object: nil)
+        defaults.set(minutes, forKey: lastTargetMinutesKey)
+        center.post(name: settingsChangedNotification, object: nil)
     }
 
     @objc private func flipLogin(_ b: NSButton) {

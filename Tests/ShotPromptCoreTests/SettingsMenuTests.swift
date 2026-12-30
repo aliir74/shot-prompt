@@ -119,3 +119,96 @@ final class SettingsMenuTests: XCTestCase {
         XCTAssertEqual(apps.items.compactMap { $0.representedObject as? String }, ["a", "z", "b", "c"])
     }
 }
+
+extension SettingsMenuTests {
+    @MainActor
+    func testSettingsWindowRefreshAndActionsStayInSync() throws {
+        let defaults = try isolatedDefaults()
+        let center = NotificationCenter()
+        let menu = SettingsMenu()
+        var writes: [String] = []
+        let owner = SettingsWindow(defaults: defaults, center: center) { key, on, ax, screen in
+            writes.append(key)
+            XCTAssertEqual(ax, key == ContextSettingKey.url)
+            XCTAssertEqual(screen, key == ContextSettingKey.windowShot)
+            defaults.set(on, forKey: key)
+            center.post(name: settingsChangedNotification, object: nil)
+        }
+        for key in [
+            ContextSettingKey.url, ContextSettingKey.title, ContextSettingKey.element,
+            ContextSettingKey.autoProject, ContextSettingKey.windowShot, pasteIntoT3Key,
+        ] {
+            defaults.set(false, forKey: key)
+        }
+        defaults.set(true, forKey: ContextSettingKey.urlQuery)
+        defaults.set([String](), forKey: ContextSettingKey.excludedApps)
+        defaults.set(15, forKey: lastTargetMinutesKey)
+        var granted = false
+        var login = false
+        defaults.set(Target.clipboard.rawValue, forKey: targetKey)
+        let window = owner.build(
+            menuOwner: menu, applications: { ids in menu.appsMenu(ids, running: []) { $0 } },
+            target: { Target(rawValue: defaults.string(forKey: targetKey) ?? "") ?? .command },
+            installed: { $0 == .clipboard || $0 == .command }, loginEnabled: { login },
+            accessibility: { granted }, screenAccess: { granted })
+        defer { withExtendedLifetime(owner) { window.close() } }
+        XCTAssertFalse(window.isVisible)
+        func buttons(_ view: NSView) -> [NSButton] {
+            if let button = view as? NSButton { return [button] }
+            return view.subviews.flatMap { buttons($0) }
+        }
+        let controls = buttons(try XCTUnwrap(window.contentView))
+        func button(_ title: String) throws -> NSButton {
+            try XCTUnwrap(controls.first { $0.title == title }, title)
+        }
+        let address = try button("Page address or file")
+        let query = try button("Keep ?query and #fragment")
+        let screen = try button("Whole window, capture outlined")
+        let accessGrant = try button("Allow Accessibility…")
+        let screenGrant = try button("Allow Screen Recording…")
+        let startup = try button("Open at login")
+        XCTAssertEqual(startup.state, .off)
+        XCTAssertFalse(query.isEnabled)
+        XCTAssertEqual(query.state, .on)
+        XCTAssertTrue(accessGrant.isHidden && screenGrant.isHidden)
+        address.performClick(nil)
+        XCTAssertTrue(query.isEnabled)
+        XCTAssertFalse(accessGrant.isHidden)
+        XCTAssertTrue(screenGrant.isHidden)
+        query.performClick(nil)
+        XCTAssertFalse(defaults.bool(forKey: ContextSettingKey.urlQuery))
+        screen.performClick(nil)
+        XCTAssertFalse(screenGrant.isHidden)
+        XCTAssertEqual(writes, [ContextSettingKey.url, ContextSettingKey.urlQuery, ContextSettingKey.windowShot])
+
+        let popups = controls.compactMap { $0 as? NSPopUpButton }
+        let apps = try XCTUnwrap(popups.first { $0.pullsDown })
+        let destinations = try XCTUnwrap(popups.first { $0.numberOfItems == Target.allCases.count })
+        let reuse = try XCTUnwrap(popups.first { $0.numberOfItems == lastTargetChoices.count })
+        XCTAssertEqual(apps.item(at: 0)?.title, "None")
+        XCTAssertEqual(destinations.selectedItem?.representedObject as? String, Target.clipboard.rawValue)
+        XCTAssertEqual(reuse.selectedItem?.representedObject as? Int, 15)
+        let chat = try XCTUnwrap(
+            destinations.itemArray.first { $0.representedObject as? String == Target.chatGPT.rawValue })
+        XCTAssertFalse(chat.isEnabled)
+        granted = true
+        login = true
+        defaults.set(Target.command.rawValue, forKey: targetKey)
+        defaults.set(["demo"], forKey: ContextSettingKey.excludedApps)
+        center.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        XCTAssertEqual(startup.state, .on)
+        XCTAssertTrue(accessGrant.isHidden && screenGrant.isHidden)
+        XCTAssertEqual(apps.item(at: 0)?.title, "1 app")
+        XCTAssertEqual(destinations.selectedItem?.representedObject as? String, Target.command.rawValue)
+        destinations.selectItem(at: try XCTUnwrap(Target.allCases.firstIndex(of: .clipboard)))
+        XCTAssertTrue(destinations.sendAction(destinations.action, to: destinations.target))
+        XCTAssertEqual(defaults.string(forKey: targetKey), Target.clipboard.rawValue)
+        defaults.set(["demo", "other"], forKey: ContextSettingKey.excludedApps)
+        reuse.selectItem(at: try XCTUnwrap(lastTargetChoices.firstIndex(of: 30)))
+        XCTAssertTrue(reuse.sendAction(reuse.action, to: reuse.target))
+        XCTAssertEqual(defaults.integer(forKey: lastTargetMinutesKey), 30)
+        XCTAssertEqual(apps.item(at: 0)?.title, "2 apps")
+        XCTAssertEqual(destinations.selectedItem?.representedObject as? String, Target.clipboard.rawValue)
+        XCTAssertFalse(window.isVisible)
+    }
+}
