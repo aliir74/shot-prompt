@@ -1667,7 +1667,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         hitTest: (AXUIElement, Float, Float, UnsafeMutablePointer<AXUIElement?>) -> AXError =
             AXUIElementCopyElementAtPosition,
         owner: (AXUIElement, UnsafeMutablePointer<pid_t>) -> AXError = AXUIElementGetPid,
-        attribute: (AXUIElement, String) -> CFTypeRef? = axValue
+        attribute: (AXUIElement, String) throws -> CFTypeRef? = { try readAXAttribute($0, $1) }
     ) -> String? {
         guard appPID > 0, trusted() else { return nil }
         let system = AXUIElementCreateSystemWide()
@@ -1680,37 +1680,44 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         while let e = node, nodes.count < 8 {
             var pid: pid_t = 0
             guard owner(e, &pid) == .success, pid == appPID else { break }
-            let role = attribute(e, kAXRoleAttribute) as? String
-            // Editors can expose typed text as heading and link names as well
-            // as static text. Defer all names until the entire path is verified.
-            let subrole = attribute(e, kAXSubroleAttribute) as? String
-            // Swift 6.1 CI does not import these two AXWebConstants.h names.
-            if role == nil || role == kAXTextAreaRole || role == kAXTextFieldRole || role == kAXComboBoxRole
-                || subrole == kAXSecureTextFieldSubrole
-                || attribute(e, "AXEditableAncestor") != nil
-                || attribute(e, "AXHighestEditableAncestor") != nil
-            {
-                mayReadText = false
+            let role: String?
+            let subrole: String?
+            do {
+                role = try attribute(e, kAXRoleAttribute) as? String
+                // Editors can expose typed text as heading and link names as well
+                // as static text. Defer all names until the entire path is verified.
+                subrole = try attribute(e, kAXSubroleAttribute) as? String
+                // Swift 6.1 CI does not import these two AXWebConstants.h names.
+                if try role == nil || role == kAXTextAreaRole || role == kAXTextFieldRole || role == kAXComboBoxRole
+                    || subrole == kAXSecureTextFieldSubrole
+                    || attribute(e, "AXEditableAncestor") != nil
+                    || attribute(e, "AXHighestEditableAncestor") != nil
+                {
+                    mayReadText = false
+                }
+            } catch {
+                // A failed editor check cannot establish that names are safe.
+                return nil
             }
             elements.append(e)
             nodes.append(
                 ElementInfo(
                     role: role, subrole: subrole,
-                    domID: attribute(e, "AXDOMIdentifier") as? String,
-                    classes: attribute(e, "AXDOMClassList") as? [String] ?? []))
+                    domID: try? attribute(e, "AXDOMIdentifier") as? String,
+                    classes: (try? attribute(e, "AXDOMClassList") as? [String]) ?? []))
             if role == kAXWindowRole || role == kAXApplicationRole {
                 if mayReadText {
                     for (index, element) in elements.enumerated() {
-                        nodes[index].title = attribute(element, kAXTitleAttribute) as? String
-                        nodes[index].label = attribute(element, kAXDescriptionAttribute) as? String
+                        nodes[index].title = try? attribute(element, kAXTitleAttribute) as? String
+                        nodes[index].label = try? attribute(element, kAXDescriptionAttribute) as? String
                         if nodes[index].role == kAXStaticTextRole {
-                            nodes[index].value = attribute(element, kAXValueAttribute) as? String
+                            nodes[index].value = try? attribute(element, kAXValueAttribute) as? String
                         }
                     }
                 }
                 break
             }
-            node = attribute(e, kAXParentAttribute).flatMap {
+            node = (try? attribute(e, kAXParentAttribute)).flatMap {
                 CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
             }
         }
@@ -2245,9 +2252,23 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         attempt()
     }
 
-    private static func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func readAXAttribute(
+        _ element: AXUIElement, _ name: String,
+        copy: (AXUIElement, CFString, UnsafeMutablePointer<CFTypeRef?>) -> AXError = AXUIElementCopyAttributeValue
+    ) throws -> CFTypeRef? {
         var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        let status = copy(element, name as CFString, &value)
+        switch status {
+        case .success:
+            guard let value else { throw CocoaError(.coderValueNotFound) }
+            return value
+        case .noValue, .attributeUnsupported: return nil
+        default: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status.rawValue))
+        }
+    }
+
+    private static func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        try? readAXAttribute(element, name)
     }
 
     // T3's chat composer in its focused window, else in any of its windows.

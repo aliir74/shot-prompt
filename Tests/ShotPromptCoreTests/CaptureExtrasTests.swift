@@ -593,3 +593,50 @@ extension CaptureExtrasTests {
             })
     }
 }
+
+extension CaptureExtrasTests {
+    func testEditorLookupFailuresBlockNamesBeforeAnyContentRead() {
+        let label = AXUIElementCreateApplication(101)
+        let window = AXUIElementCreateApplication(102)
+        for failedKey in ["AXRole", "AXSubrole", "AXEditableAncestor", "AXHighestEditableAncestor"] {
+            for failure in [AXError.cannotComplete, .invalidUIElement, .apiDisabled, .success] {
+                var reachedFailure = false
+                let result = Controller.element(
+                    at: .zero, appPID: 101, trusted: { true },
+                    hitTest: { _, _, _, hit in
+                        hit.pointee = label
+                        return .success
+                    },
+                    owner: { _, pid in
+                        pid.pointee = 101
+                        return .success
+                    },
+                    attribute: { node, name in
+                        try Controller.readAXAttribute(node, name) { element, key, value in
+                            let keyName = key as String
+                            if element === window && keyName == failedKey {
+                                reachedFailure = true
+                                // Even a success without a value is not proof of absence.
+                                return failure
+                            }
+                            switch keyName {
+                            case kAXRoleAttribute:
+                                value.pointee = (element === label ? "AXStaticText" : "AXWindow") as NSString
+                                return .success
+                            case kAXParentAttribute:
+                                value.pointee = window
+                                return .success
+                            case kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute:
+                                XCTFail("Read content after \(failedKey) failed")
+                                return .noValue
+                            case "AXEditableAncestor": return .noValue
+                            default: return .attributeUnsupported
+                            }
+                        }
+                    })
+                XCTAssertTrue(reachedFailure, failedKey)
+                XCTAssertNil(result, failedKey)
+            }
+        }
+    }
+}
