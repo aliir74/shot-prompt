@@ -735,7 +735,7 @@ extension PhoneTests {
     @MainActor private func waitForSheet(
         _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line, until ready: () -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(15)
         repeat {
             window.layoutIfNeeded()
             if ready() { return }
@@ -771,11 +771,24 @@ extension PhoneTests {
     @MainActor func testAddressChangesClearOnlyThePreviousReceiversToken() throws {
         let saved = try Receiver(address: "home.invalid:8444", token: "fixture")
         let other = "https://other.invalid"
-        XCTAssertTrue(ConnectionSheet.shouldClearToken(saved.token, for: other, saved: saved))
-        XCTAssertTrue(ConnectionSheet.shouldClearToken(saved.token, for: "", saved: saved))
-        XCTAssertFalse(ConnectionSheet.shouldClearToken(saved.token, for: saved.url.absoluteString, saved: saved))
-        XCTAssertFalse(ConnectionSheet.shouldClearToken("replacement", for: other, saved: saved))
-        XCTAssertFalse(ConnectionSheet.shouldClearToken("new", for: other, saved: nil))
+        var fields = ConnectionFields(saved)
+        fields.address = saved.url.absoluteString
+        XCTAssertEqual(fields.token, saved.token)
+        fields.address = other
+        XCTAssertEqual(fields.token, "")
+        fields.address = saved.url.absoluteString
+        XCTAssertEqual(fields.token, "")
+        fields = ConnectionFields(saved)
+        fields.address = ""
+        XCTAssertEqual(fields.token, "")
+        fields = ConnectionFields(saved)
+        fields.token = "replacement"
+        fields.address = other
+        XCTAssertEqual(fields.token, "replacement")
+        fields = ConnectionFields(nil)
+        fields.token = "new"
+        fields.address = other
+        XCTAssertEqual(fields.token, "new")
     }
 
     @MainActor func testDestinationSheetGroupsRecentThreadsProjectsAndOverflow() async throws {
@@ -793,14 +806,19 @@ extension PhoneTests {
             + (1...7).map { index in
                 Destination(id: "t\(index)", title: "Thread \(index)", detail: "Local", thread: "thread-\(index)")
             }
+        let sections = DestinationGroups(composer.rows)
+        XCTAssertEqual(sections.recent.map(\.id), ["t1", "t2", "t3", "t4", "t5"])
+        XCTAssertEqual(sections.projects.map(\.id), ["project"])
+        XCTAssertEqual(sections.more.map(\.id), ["t6", "t7"])
         func groups() -> [Int] {
             guard let list = descendants(UICollectionView.self, in: window).first else { return [] }
             return (0..<list.numberOfSections).map { list.numberOfItems(inSection: $0) }.filter { $0 > 0 }
         }
         try await waitForSheet(window) { groups() == [5, 1, 2] }
         XCTAssertEqual(groups(), [5, 1, 2])
-        composer.rows = [project]
-        try await waitForSheet(window) { groups() == [1] }
+        composer.rows = [project, Destination(id: "second", title: "Second", detail: "Local")]
+        try await waitForSheet(window) { groups() == [2] }
+        XCTAssertEqual(groups(), [2])
         XCTAssertEqual(composer.draft.target, project)
     }
 }

@@ -1,17 +1,29 @@
 import SwiftUI
 
+struct ConnectionFields {
+    private let saved: Receiver?
+    var token: String
+    var address: String {
+        didSet {
+            if let saved, saved.url.absoluteString != address, token == saved.token {
+                token = ""
+            }
+        }
+    }
+
+    init(_ saved: Receiver?) {
+        self.saved = saved
+        address = saved?.url.absoluteString ?? ""
+        token = saved?.token ?? ""
+    }
+}
+
 struct ConnectionSheet: View {
     @ObservedObject var composer: Composer
     @Environment(\.dismiss) var dismiss
-    @State private var address = ""
-    @State private var token = ""
+    @State private var fields = ConnectionFields(nil)
     @State private var checking = false
     @State private var problem: String?
-
-    static func shouldClearToken(_ token: String, for address: String, saved: Receiver?) -> Bool {
-        guard let saved else { return false }
-        return saved.url.absoluteString != address && token == saved.token
-    }
 
     var body: some View {
         NavigationStack {
@@ -33,10 +45,10 @@ struct ConnectionSheet: View {
                     }
                 }
                 Section {
-                    TextField("https://your-mac.ts.net:8444", text: $address)
+                    TextField("https://your-mac.ts.net:8444", text: $fields.address)
                         .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
                         .autocorrectionDisabled().accessibilityLabel("Receiver URL")
-                    SecureField("Receiver token", text: $token)
+                    SecureField("Receiver token", text: $fields.token)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 } header: {
                     Text("Mac receiver")
@@ -52,7 +64,7 @@ struct ConnectionSheet: View {
                     Task {
                         defer { checking = false }
                         do {
-                            let client = try Receiver(address: address, token: token)
+                            let client = try Receiver(address: fields.address, token: fields.token)
                             _ = try await client.destinations()
                             try client.save()
                             composer.connect(client)
@@ -62,7 +74,7 @@ struct ConnectionSheet: View {
                 } label: {
                     if checking { ProgressView("Checking connection…") } else { Text("Test and connect").bold() }
                 }
-                .disabled(address.isEmpty || token.isEmpty || checking)
+                .disabled(fields.address.isEmpty || fields.token.isEmpty || checking)
                 if composer.connection != nil {
                     Button("Disconnect", role: .destructive) {
                         do {
@@ -81,13 +93,7 @@ struct ConnectionSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.disabled(checking) }
             .interactiveDismissDisabled(checking)
-            .onAppear {
-                address = composer.connection?.url.absoluteString ?? ""
-                token = composer.connection?.token ?? ""
-            }
-            .onChange(of: address) { _, new in
-                if Self.shouldClearToken(token, for: new, saved: composer.connection) { token = "" }
-            }
+            .onAppear { fields = ConnectionFields(composer.connection) }
         }
     }
 }
@@ -109,6 +115,19 @@ struct TargetLabel: View {
     }
 }
 
+struct DestinationGroups {
+    let recent: [Destination]
+    let projects: [Destination]
+    let more: [Destination]
+
+    init(_ rows: [Destination]) {
+        let threads = rows.filter { $0.thread != nil }
+        recent = Array(threads.prefix(5))
+        projects = rows.filter { $0.thread == nil }
+        more = Array(threads.dropFirst(5))
+    }
+}
+
 struct TargetSheet: View {
     @ObservedObject var composer: Composer
     @Environment(\.dismiss) var dismiss
@@ -126,10 +145,10 @@ struct TargetSheet: View {
                 if rows.isEmpty && !fetching && problem == nil {
                     ContentUnavailableView.search(text: query)
                 }
-                let threads = rows.filter { $0.thread != nil }
-                section("Continue a thread", Array(threads.prefix(5)))
-                section("New thread in", rows.filter { $0.thread == nil })
-                section("More threads", Array(threads.dropFirst(5)))
+                let groups = DestinationGroups(rows)
+                section("Continue a thread", groups.recent)
+                section("New thread in", groups.projects)
+                section("More threads", groups.more)
             }
             .navigationTitle("Send to")
             .navigationBarTitleDisplayMode(.inline)
