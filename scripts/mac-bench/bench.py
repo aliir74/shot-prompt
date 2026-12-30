@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import statistics
@@ -119,7 +120,7 @@ let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
 let config = Config(environment: ProcessInfo.processInfo.environment, home: home,
                     screenshotLocation: home.appendingPathComponent("captures").path)
 """ + code[code.index("// Where Enter sends:"):]
-    code = code[:code.index("        let app = appInFront(")] + """
+    code = code[:re.search(r" {8}let app =\s+appInFront\(", code).start()] + """
         let app: NSRunningApplication? = nil
 """ + code[code.index("        let toT3 = pastesIntoT3"):]
     code = code.replace("p.orderFrontRegardless()", "()").replace("p.makeKey()", "()")
@@ -129,11 +130,11 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     code = code.replace("guard let p = panel, chip != nil", "guard panel != nil, chip != nil")
     code = code.replace("panel?.removeChildWindow(pop.window)", "()")
     code = code.replace("animateCapture(p, visible: screen.visibleFrame)", "()")
-    code = code.replace("NSAccessibility.post(element:", "if false { NSAccessibility.post(element:")
+    code = re.sub(r"NSAccessibility\.post\(\s*element:", "if false { NSAccessibility.post(element:", code)
     code = code.replace("NSAccessibilityPriorityLevel.high.rawValue])", "NSAccessibilityPriorityLevel.high.rawValue]) }")
     code = code.replace("    private var pending = 0", "    fileprivate var pending = 0")
     code = code.replace("    private var selected: Int?", "    fileprivate var selected: Int?")
-    assert "p.orderFrontRegardless()" not in code and "let app = appInFront" not in code
+    assert "p.orderFrontRegardless()" not in code and not re.search(r"let app =\s+appInFront", code)
     driver = (HERE / "Driver.swift").read_text()
     if "private weak var retiredIcon" in code:
         # Only in this unordered test process, record the real key handler
