@@ -55,9 +55,11 @@ struct Draft: Codable, Identifiable {
         }
     }
 
-    var file: URL { get throws { try Self.folder.appendingPathComponent(id.uuidString) } }
+    func file(in folder: URL) -> URL { folder.appendingPathComponent(id.uuidString) }
 
-    func save() throws { try save(to: file) }
+    func save() throws { try save(in: Self.folder) }
+
+    func save(in folder: URL) throws { try save(to: file(in: folder)) }
 
     func save(to file: URL) throws {
         let encoder = PropertyListEncoder()
@@ -65,13 +67,13 @@ struct Draft: Codable, Identifiable {
         try encoder.encode(self).write(to: file, options: [.atomic, .completeFileProtection])
     }
 
-    func remove() throws {
-        let path = try file
+    func remove(in folder: URL) throws {
+        let path = file(in: folder)
         if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
     }
 
     // Keep only file references in the list, not every full-size attachment.
-    static func saved() throws -> [URL] {
+    static func saved(in folder: URL) throws -> [URL] {
         let files = try FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
         return files.filter { UUID(uuidString: $0.lastPathComponent) != nil }.sorted { $0.modified > $1.modified }

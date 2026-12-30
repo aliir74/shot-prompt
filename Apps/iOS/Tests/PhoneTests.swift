@@ -1003,3 +1003,122 @@ extension PhoneTests {
         XCTAssertTrue(composer.rows.isEmpty)
     }
 }
+
+extension PhoneTests {
+    @MainActor private func sendingComposer(
+        transport: @escaping Receiver.Transport
+    ) throws -> (Composer, URL, UserDefaults) {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+        }
+        let composer = Composer(defaults: defaults, connection: nil, draftFolder: folder, transport: transport)
+        composer.receiver = try Receiver(address: "fixture.invalid", token: "test")
+        composer.select(Destination(id: "project", title: "Project", detail: "Local"))
+        composer.draft.prompt = "  Hello  "
+        return (composer, folder, defaults)
+    }
+
+    private static func reply(_ request: URLRequest, _ state: PhoneReceipt.State, code: Int = 200) throws -> (
+        Data, URLResponse
+    ) {
+        let url = try XCTUnwrap(request.url)
+        return (
+            try JSONEncoder().encode(PhoneReceipt(state, "response")),
+            try XCTUnwrap(HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
+        )
+    }
+
+    @MainActor func testLostReplyRetriesSavedShotAndPollsSameID() async throws {
+        var sent: [UUID] = []
+        let (composer, folder, defaults) = try sendingComposer { request in
+            let data = try XCTUnwrap(request.httpBody)
+            if request.url?.path == PhoneRoute.status.rawValue {
+                XCTAssertEqual(try JSONDecoder().decode(UUID.self, from: data), sent.first)
+                return try Self.reply(request, .sent)
+            }
+            let shot = try JSONDecoder().decode(PhoneShot.self, from: data)
+            XCTAssertEqual(shot.prompt, "Hello")
+            sent.append(shot.id)
+            if sent.count == 1 { throw URLError(.timedOut) }
+            return try Self.reply(request, .pending)
+        }
+        let id = composer.draft.id
+        await composer.send()
+        XCTAssertTrue(composer.error?.contains("Retry uses the same request") == true)
+        composer.loadFiles()
+        let saved = try Draft.read(XCTUnwrap(composer.files.first))
+        XCTAssertEqual(saved.id, id)
+        XCTAssertEqual(saved.submittedTo, composer.receiver?.url)
+        await composer.send()
+        XCTAssertEqual(sent, [id, id])
+        XCTAssertEqual(composer.receipt?.state, .sent)
+        XCTAssertNil(composer.error)
+        XCTAssertFalse(composer.busy)
+        XCTAssertEqual(defaults.dictionary(forKey: "recent")?["id"] as? String, "project")
+        XCTAssertTrue(try Draft.saved(in: folder).isEmpty)
+    }
+
+    @MainActor func testRejectedShotReplacesLockedFileWithEditableCopy() async throws {
+        for code in [200, 400] {
+            let (composer, folder, _) = try sendingComposer { try Self.reply($0, .failed, code: code) }
+            let id = composer.draft.id
+            await composer.send()
+            XCTAssertNotEqual(composer.draft.id, id)
+            XCTAssertEqual(composer.error, "response")
+            XCTAssertNil(composer.receipt)
+            let files = try Draft.saved(in: folder)
+            XCTAssertEqual(files.count, 1)
+            let saved = try Draft.read(XCTUnwrap(files.first))
+            XCTAssertEqual(saved.id, composer.draft.id)
+            XCTAssertNil(saved.submittedTo)
+            XCTAssertEqual(saved.prompt, "  Hello  ")
+        }
+    }
+
+    @MainActor func testSendPreflightAndFailedPersistenceNeverContactMac() async throws {
+        let (composer, folder, _) = try sendingComposer { _ in
+            XCTFail("Unexpected request")
+            throw URLError(.badURL)
+        }
+        composer.draft.prompt = String(repeating: "é", count: PhoneShot.maxText / 2 + 1)
+        await composer.send()
+        XCTAssertTrue(composer.error?.contains("64 KB") == true)
+        composer.draft.prompt = "Hello"
+        composer.draft.submittedTo = URL(string: "https://other.invalid")
+        await composer.send()
+        XCTAssertTrue(composer.error?.contains("original Mac") == true)
+        composer.draft.submittedTo = nil
+        try FileManager.default.removeItem(at: folder)
+        await composer.send()
+        XCTAssertNil(composer.draft.submittedTo)
+        XCTAssertFalse(composer.busy)
+        XCTAssertNotNil(composer.error)
+    }
+
+    @MainActor func testDelayedReceiptDoesNotRemoveReplacementDraft() async throws {
+        for code in [200, 400, 503] {
+            weak var active: Composer?
+            let (composer, folder, _) = try sendingComposer { request in
+                await MainActor.run { [weak active] in
+                    active?.reset()
+                    active?.draft.prompt = "Replacement"
+                    XCTAssertTrue(active?.store() == true)
+                }
+                return try Self.reply(request, code == 200 ? .sent : .failed, code: code)
+            }
+            active = composer
+            let original = composer.draft.file(in: folder)
+            await composer.send()
+            XCTAssertNil(composer.receipt)
+            XCTAssertNil(composer.error)
+            XCTAssertFalse(composer.busy)
+            XCTAssertEqual(try Draft.read(composer.draft.file(in: folder)).prompt, "Replacement")
+            XCTAssertEqual(FileManager.default.fileExists(atPath: original.path), code != 200)
+        }
+    }
+}

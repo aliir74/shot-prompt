@@ -10,12 +10,15 @@ final class Composer: ObservableObject {
     @Published private var preference: String?
     private let defaults: UserDefaults
 
+    private let draftFolder: () throws -> URL
     private let transport: Receiver.Transport
 
     init(
         defaults: UserDefaults = Draft.defaults, connection: Receiver? = Receiver.load(),
+        draftFolder: URL? = nil,
         transport: @escaping Receiver.Transport = Receiver.liveTransport
     ) {
+        self.draftFolder = { try draftFolder ?? Draft.folder }
         self.transport = transport
         self.connection = connection
         self.defaults = defaults
@@ -188,7 +191,7 @@ final class Composer: ObservableObject {
     }
 
     func loadFiles() {
-        do { files = try Draft.saved() } catch { self.error = error.localizedDescription }
+        do { files = try Draft.saved(in: draftFolder()) } catch { self.error = error.localizedDescription }
     }
 
     // A capture can merge into another draft, and a failed send can change
@@ -265,7 +268,7 @@ final class Composer: ObservableObject {
         var merged = draft
         merged.images += incoming.images
         // Save the combined draft before retiring the intent's temporary copy.
-        try merged.save(to: url.deletingLastPathComponent().appendingPathComponent(merged.id.uuidString))
+        try merged.save(in: url.deletingLastPathComponent())
         draft = merged
         rememberSource(returnApp, images: incoming.images)
         do { try FileManager.default.removeItem(at: url) } catch {
@@ -275,7 +278,7 @@ final class Composer: ObservableObject {
 
     func load(_ url: URL) throws {
         let saved = try Draft.read(url)
-        if receipt == nil && !draft.isEmpty && draft.id != saved.id { try draft.save() }
+        if receipt == nil && !draft.isEmpty && draft.id != saved.id { try draft.save(in: draftFolder()) }
         models = nil
         modelError = nil
         modelGeneration = UUID()
@@ -301,7 +304,7 @@ final class Composer: ObservableObject {
 
     func store() -> Bool {
         do {
-            try draft.save()
+            try draft.save(in: draftFolder())
             return true
         } catch {
             self.error = error.localizedDescription
@@ -315,8 +318,8 @@ final class Composer: ObservableObject {
         draft.submittedTo = nil
         error = message
         do {
-            try draft.save()
-            try old.remove()
+            try draft.save(in: draftFolder())
+            try old.remove(in: draftFolder())
         } catch {
             self.error = message + " Could not update Saved. " + error.localizedDescription
         }
@@ -345,12 +348,18 @@ final class Composer: ObservableObject {
             draft.submittedTo = previous
             return
         }
+        let submitted = draft
         do {
             // Reuse the immutable submission and UUID after a lost response.
             var result: PhoneReceipt = try await receiver.call(.send, shot, transport: transport)
             for _ in 0..<10 where result.state == .pending {
                 try await Task.sleep(for: .milliseconds(600))
                 result = try await receiver.call(.status, shot.id, transport: transport)
+            }
+            // A delayed reply belongs only to the draft that started this send.
+            guard draft.id == shot.id else {
+                if result.state == .sent { try submitted.remove(in: draftFolder()) }
+                return
             }
             switch result.state {
             case .pending:
@@ -364,9 +373,10 @@ final class Composer: ObservableObject {
                         forKey: "recent")
                 }
                 receipt = result
-                try draft.remove()
+                try draft.remove(in: draftFolder())
             }
         } catch {
+            guard draft.id == shot.id else { return }
             if let rejection = error as? Rejection {
                 unlockForEditing(rejection.message)
             } else {
