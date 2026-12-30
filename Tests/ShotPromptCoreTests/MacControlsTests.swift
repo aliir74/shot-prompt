@@ -465,3 +465,91 @@ extension MacControlsTests {
         XCTAssertEqual(board.string(forType: .string), "New answer")
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    func testFailureButtonsUsePrivateClipboardAndRouteThreadLinks() throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let app = URL(fileURLWithPath: "/fixture/T3.app")
+        var installed: URL?
+        var launches: [URL] = []
+        var destinations: [URL] = []
+        var handlers: [URL?] = []
+        let workspace = Controller.ReplyWorkspace(
+            t3Application: { installed },
+            launch: { launches.append($0) },
+            open: { url, handler in
+                destinations.append(url)
+                handlers.append(handler)
+            })
+        let owner = Controller(
+            captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board },
+            replyWorkspace: workspace)
+        defer { withExtendedLifetime(owner) {} }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+        let status = NSTextField(labelWithString: "Send failed")
+        content.addSubview(status)
+        _ = owner.installReplyControls(in: content, status: status)
+        let open = try XCTUnwrap(content.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Open in T3" })
+        func failure(_ output: String) throws -> ChipButton {
+            owner.showFailureAction(sendFailure(output: output), output: output)
+            let buttons = content.subviews.compactMap { $0 as? ChipButton }
+            XCTAssertEqual(buttons.count, 1)
+            let button = try XCTUnwrap(buttons.first)
+            XCTAssertEqual(button.toolTip, output)
+            XCTAssertTrue(button.target === owner)
+            XCTAssertTrue(button.acceptsFirstResponder)
+            XCTAssertGreaterThan(button.frame.minX, status.frame.maxX)
+            return button
+        }
+        let raw = "Model unavailable.\nDetails"
+        let copy = try failure(raw)
+        XCTAssertEqual(copy.title, "Copy error")
+        board.setString("untouched", forType: .string)
+        for code: UInt16 in [51, 117, 124, 48, 0] {
+            copy.keyDown(with: try key(code))
+            XCTAssertEqual(board.string(forType: .string), "untouched")
+            XCTAssertTrue(copy.superview === content)
+        }
+        copy.keyDown(with: try key(49))
+        XCTAssertEqual(board.string(forType: .string), raw)
+        XCTAssertNil(copy.superview)
+        XCTAssertTrue(status.stringValue.contains("Error copied"))
+
+        let settings = try failure(accessibilityFailure)
+        XCTAssertEqual(settings.title, "Open Settings")
+        XCTAssertTrue(settings.sendAction(settings.action, to: settings.target))
+        XCTAssertEqual(
+            destinations.first?.absoluteString,
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        XCTAssertEqual(handlers, [nil])
+        let launch = try failure("connection refused")
+        XCTAssertTrue(launch.sendAction(launch.action, to: launch.target))
+        XCTAssertTrue(launches.isEmpty)
+        XCTAssertTrue(launch.superview === content)
+        installed = app
+        XCTAssertTrue(launch.sendAction(launch.action, to: launch.target))
+        XCTAssertEqual(launches, [app])
+        XCTAssertNil(launch.superview)
+
+        let link = try XCTUnwrap(URL(string: "https://example.org/thread"))
+        let now = Date()
+        owner.beginMirror(
+            .init(
+                threadID: "fixture", url: link, toThread: true, since: "", prompt: "Hi",
+                started: now, shown: now, typed: "Hi", turns: []))
+        owner.updateReply(ReplyView(phase: .done, markdown: "Answer", status: "Done", polling: false, offersOpen: true))
+        XCTAssertFalse(open.isHidden)
+        let retry = try failure("T3 not running")
+        XCTAssertTrue(open.isHidden)
+        XCTAssertTrue(retry.sendAction(retry.action, to: retry.target))
+        XCTAssertFalse(open.isHidden)
+        XCTAssertEqual(launches, [app])
+        installed = nil
+        XCTAssertTrue(open.sendAction(open.action, to: open.target))
+        XCTAssertEqual(Array(destinations.dropFirst()), [link, link])
+        XCTAssertEqual(handlers, [nil, app, nil])
+    }
+}

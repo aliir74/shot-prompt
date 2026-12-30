@@ -1110,7 +1110,37 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private let watchers: [CaptureWatcher]
     private let replyPasteboard: () -> NSPasteboard
 
-    init(captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard) {
+    struct ReplyWorkspace {
+        let t3Application: () -> URL?
+        let launch: (URL) -> Void
+        let open: (URL, URL?) -> Void
+
+        static var system: Self {
+            Self(
+                t3Application: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) },
+                launch: { app in
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = false
+                    NSWorkspace.shared.openApplication(at: app, configuration: config)
+                },
+                open: { url, app in
+                    if let app {
+                        NSWorkspace.shared.open(
+                            [url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+                    } else {
+                        NSWorkspace.shared.open(url)
+                    }
+                })
+        }
+    }
+
+    private let replyWorkspace: ReplyWorkspace
+
+    init(
+        captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard,
+        replyWorkspace: ReplyWorkspace = .system
+    ) {
+        self.replyWorkspace = replyWorkspace
         watchers = captureDirs.map { CaptureWatcher(directory: $0) }
         target = .newThread(root: initialFolder)
         self.replyPasteboard = replyPasteboard
@@ -4001,7 +4031,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         button.frame.origin = NSPoint(x: status.frame.maxX + 6, y: status.frame.midY - button.frame.height / 2)
     }
 
-    private func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
+    func showFailureAction(_ failure: SendFailure?, output: String? = nil) {
         failureOutput = output
         failureAction = failure?.action
         failureText = failure?.message
@@ -4045,20 +4075,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             openInT3()
             setStatus("Opening T3\u{2026} \u{00B7} \u{21A9} retry")
         case .openT3?:
-            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) else { return }
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = false
-            NSWorkspace.shared.openApplication(at: app, configuration: config)
+            guard let app = replyWorkspace.t3Application() else { return }
+            replyWorkspace.launch(app)
             setStatus("Opening T3\u{2026} \u{00B7} \u{21A9} retry")
         case .openAccessibility?:
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(url)
+                replyWorkspace.open(url, nil)
             }
             setStatus("Allow ShotPrompt, then \u{21A9}")
         case .copyError?:
             guard let out = failureOutput else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(out, forType: .string)
+            let board = replyPasteboard()
+            board.clearContents()
+            board.setString(out, forType: .string)
             setStatus("Error copied \u{00B7} \u{21A9} retry")
         case nil:
             return
@@ -4070,11 +4099,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // `Open in T3`: the thread's link, in the T3 app when it is installed.
     @objc private func openInT3() {
         guard let url = mirror?.url else { return }
-        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) {
-            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
-        } else {
-            NSWorkspace.shared.open(url)
-        }
+        replyWorkspace.open(url, replyWorkspace.t3Application())
     }
 
     // "✓ Added to <thread>" across the status row for a moment, while the
