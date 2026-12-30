@@ -1608,20 +1608,31 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         guard let app, !settings.excludes(app.bundleIdentifier) else { return }
         let region = captureRegion(of: image)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var w = Self.readWindow(app, settings: settings)
-            if settings.element, let r = region {
-                w.element = Self.element(at: center(r), appPID: app.processIdentifier)
-            }
-            if settings.windowShot, CGPreflightScreenCaptureAccess() {
-                w.windowShot = Self.windowShot(of: app, region: region, capture: image)
-            }
-            let server = settings.autoProject ? Self.serverFolder(w) : nil
+            let (w, server) = Self.captureDetails(
+                window: Self.readWindow(app, settings: settings), settings: settings, region: region,
+                element: { Self.element(at: $0, appPID: app.processIdentifier) },
+                screenAccess: CGPreflightScreenCaptureAccess,
+                windowShot: { Self.windowShot(of: app, region: region, capture: image) },
+                serverFolder: { Self.serverFolder($0) })
             trace("context read done")
             DispatchQueue.main.async {
                 guard let self else { return Self.discard(w.windowShot) }
                 self.finishContextRead(read, window: w, serverFolder: server)
             }
         }
+    }
+
+    // Keep optional reads lazy: even the permission check is unnecessary
+    // when whole-window context is off.
+    static func captureDetails(
+        window: WindowInfo, settings: ContextSettings, region: CGRect?,
+        element: (CGPoint) -> String?, screenAccess: () -> Bool,
+        windowShot: () -> URL?, serverFolder: (WindowInfo) -> String?
+    ) -> (WindowInfo, String?) {
+        var result = window
+        if settings.element, let region { result.element = element(center(region)) }
+        if settings.windowShot, screenAccess() { result.windowShot = windowShot() }
+        return (result, settings.autoProject ? serverFolder(result) : nil)
     }
 
     func finishContextRead(_ read: Int, window: WindowInfo, serverFolder: String?, settings: ContextSettings? = nil) {
@@ -2191,7 +2202,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // while the read was still running, shows in the chips and in what Enter sends.
     func refreshContext(settings: ContextSettings? = nil) {
         let settings = settings ?? ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
-        autoProject = settings.autoProject
+        // Excluding an app also revokes project matching for the open panel,
+        // including reads that started before the exclusion.
+        autoProject = settings.autoProject && !settings.excludes(window?.bundleID)
         if let w = window {
             context = removedKinds.reduce(buildContext(w, settings: settings)) { $0.removing($1) }
         }

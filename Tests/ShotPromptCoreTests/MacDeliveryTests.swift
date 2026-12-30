@@ -782,14 +782,82 @@ extension T3PasteTests {
             settings.excludedApps = ["org.example.fixture"]
             owner.refreshContext(settings: settings)
             XCTAssertTrue(chips().isEmpty)
+            XCTAssertEqual(owner.target, original)
+            let late = owner.beginContextRead(settings: .defaults)
+            owner.finishContextRead(late, window: source, serverFolder: project.root, settings: settings)
+            XCTAssertTrue(chips().isEmpty)
+            XCTAssertEqual(owner.target, original)
+            settings.excludedApps = []
+            owner.refreshContext(settings: settings)
+            XCTAssertEqual(owner.target, typing ? original : match)
             XCTAssertFalse(panel.isVisible)
             owner.closeMirror()
             if typing {
                 owner.finishContextRead(
-                    read, window: WindowInfo(windowShot: stale), serverFolder: nil, settings: settings)
+                    late, window: WindowInfo(windowShot: stale), serverFolder: nil, settings: settings)
                 XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
                 XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
                 XCTAssertNil(owner.field)
+            }
+        }
+    }
+}
+
+extension T3PasteTests {
+    func testContextReadsOnlyEnabledAndPermittedDetails() {
+        let source = WindowInfo(appName: "Fixture", bundleID: "org.example.fixture", title: "Sample")
+        let region = CGRect(x: 10, y: 20, width: 30, height: 40)
+        let shot = URL(fileURLWithPath: "/fixture/window.png")
+        for includeElement in [false, true] {
+            for hasRegion in [false, true] {
+                for includeWindow in [false, true] {
+                    for allowed in [false, true] {
+                        for match in [false, true] {
+                            var settings = ContextSettings.defaults
+                            settings.element = includeElement
+                            settings.windowShot = includeWindow
+                            settings.autoProject = match
+                            var calls: [String] = []
+                            let (window, server) = Controller.captureDetails(
+                                window: source, settings: settings, region: hasRegion ? region : nil,
+                                element: { point in
+                                    XCTAssertEqual(point, CGPoint(x: 25, y: 40))
+                                    calls.append("element")
+                                    return "Button"
+                                },
+                                screenAccess: {
+                                    calls.append("permission")
+                                    return allowed
+                                },
+                                windowShot: {
+                                    calls.append("shot")
+                                    return shot
+                                },
+                                serverFolder: { info in
+                                    XCTAssertEqual(info.title, source.title)
+                                    calls.append("server")
+                                    return "/fixture"
+                                })
+                            var expected = source
+                            var reads: [String] = []
+                            if includeElement && hasRegion {
+                                reads.append("element")
+                                expected.element = "Button"
+                            }
+                            if includeWindow {
+                                reads.append("permission")
+                                if allowed {
+                                    reads.append("shot")
+                                    expected.windowShot = shot
+                                }
+                            }
+                            if match { reads.append("server") }
+                            XCTAssertEqual(calls, reads)
+                            XCTAssertEqual(window, expected)
+                            XCTAssertEqual(server, match ? "/fixture" : nil)
+                        }
+                    }
+                }
             }
         }
     }
