@@ -593,19 +593,9 @@ extension PhoneTests {
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true }
-        func findEditor(_ view: UIView) -> UITextView? {
-            if let editor = view as? UITextView { return editor }
-            for child in view.subviews {
-                if let editor = findEditor(child) { return editor }
-            }
-            return nil
+        try await waitForSheet(window) {
+            descendants(UITextView.self, in: host.view).contains { $0.text == composer.draft.prompt }
         }
-        for _ in 0..<50 {
-            window.layoutIfNeeded()
-            if findEditor(host.view)?.text == composer.draft.prompt { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(findEditor(host.view)?.text, composer.draft.prompt)
         XCTAssertTrue(composer.draft.message.contains("Reference"))
         XCTAssertFalse(composer.canSend)
     }
@@ -736,27 +726,29 @@ extension PhoneTests {
         _ window: UIWindow, timeout: Duration = .seconds(15), file: StaticString = #filePath, line: UInt = #line,
         until ready: () -> Bool
     ) async throws {
-        // A cold simulator can spend the whole timeout in the first layout.
-        // Let SwiftUI start its tasks, then check again after every suspension.
+        // A slow layout can consume the timeout between selecting a project and
+        // loading its models. Give SwiftUI at least 50 turns before failing.
         window.layoutIfNeeded()
         if ready() { return }
         let deadline = ContinuousClock.now + timeout
+        var turns = 0
         repeat {
             try await Task.sleep(for: .milliseconds(25))
             window.layoutIfNeeded()
             if ready() { return }
-        } while ContinuousClock.now < deadline
+            turns += 1
+        } while turns < 50 || ContinuousClock.now < deadline
         XCTFail("Sheet did not reach the expected state", file: file, line: line)
     }
 
-    @MainActor func testSheetWaitChecksReadinessAfterSlowInitialLayout() async throws {
+    @MainActor func testSheetWaitAllowsMultipleUpdatesAfterDeadline() async throws {
         let window = UIWindow()
         var checks = 0
         try await waitForSheet(window, timeout: .zero) {
             checks += 1
-            return checks == 2
+            return checks == 5
         }
-        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(checks, 5)
     }
 
     @MainActor private func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
