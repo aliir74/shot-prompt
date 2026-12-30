@@ -514,3 +514,53 @@ extension T3PasteTests {
         XCTAssertFalse(next.isVisible)
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testRetiredPickerCannotRedirectDraftOrDismissCurrentPicker() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var checks: [OpenThread] = []
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board },
+            resetFolder: { root.path },
+            validateLocalThread: { thread in
+                checks.append(thread)
+                return checks.count == 1 ? .unavailable : .current
+            })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: url,
+            anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+        ) { _ in }
+        let local = OpenThread(id: "review", title: "Review notes", project: "Demo")
+        let folder = Project(title: "Other", root: root.appendingPathComponent("Other").path)
+        owner.pickerDataArrived(projects: [folder], threads: [local], for: field)
+        field.string = "Review the draft"
+        let initial = owner.target
+        let first = try XCTUnwrap(owner.preparePopup())
+        XCTAssertFalse(first.window.isVisible)
+        XCTAssertTrue(first.rows.indices.contains { popupChoice(first.rows, at: $0) == .target(local.target) })
+        first.onPick(.target(local.target))
+        XCTAssertEqual(owner.target, initial)
+        XCTAssertNil(owner.preparePopup())
+        first.onPick(.target(local.target))
+        XCTAssertEqual(checks, [local, local])
+        XCTAssertEqual(owner.target, local.target)
+        let second = try XCTUnwrap(owner.preparePopup())
+        first.onClose()
+        XCTAssertNil(owner.preparePopup())
+        let other = SendTarget.newThread(root: folder.root)
+        first.onPick(.target(other))
+        XCTAssertEqual(owner.target, local.target)
+        second.onPick(.target(other))
+        XCTAssertEqual(owner.target, other)
+        XCTAssertEqual(field.string, "Review the draft")
+        XCTAssertFalse(panel.isVisible)
+    }
+}

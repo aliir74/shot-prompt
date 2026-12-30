@@ -1145,6 +1145,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private let settleDispatch: SettleDispatch
+    private let validateLocalThread: (OpenThread) -> ThreadValidation
     private let resetFolder: () -> String
     private let replyWorkspace: ReplyWorkspace
     private let presentPreview: (NSPopover, NSView) -> Void
@@ -1153,12 +1154,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard,
         replyWorkspace: ReplyWorkspace = .system,
         resetFolder: @escaping () -> String = defaultFolder,
+        validateLocalThread: @escaping (OpenThread) -> ThreadValidation = {
+            validateThread($0, databasePath: config.t3Database)
+        },
         presentPreview: @escaping (NSPopover, NSView) -> Void = { pop, view in
             pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
         },
         settleDispatch: @escaping SettleDispatch = Controller.dispatchSettle
     ) {
         self.settleDispatch = settleDispatch
+        self.validateLocalThread = validateLocalThread
         self.resetFolder = resetFolder
         self.replyWorkspace = replyWorkspace
         self.presentPreview = presentPreview
@@ -2806,16 +2811,22 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    private func openPopup() {
-        guard let p = panel, chip != nil, let f = field, f.isEditable, let app else { return }
+    // Prepare rows and actions before attaching the popup or starting a catalog read.
+    func preparePopup() -> TargetPopup? {
+        guard popup == nil, panel != nil, chip != nil, let f = field, f.isEditable, let app else { return nil }
         idleTimer?.invalidate()
         let pop = sparePopup ?? TargetPopup()
         sparePopup = nil
-        pop.cachedLinked = { [weak self] in self?.linkedThreadCache ?? [] }
+        // Delayed actions belong only to this popup, even if a new one is already open.
+        let current = { [weak self, weak pop] () -> Controller? in
+            guard let pop, self?.popup === pop else { return nil }
+            return self
+        }
+        pop.cachedLinked = { current()?.linkedThreadCache ?? [] }
         pop.listingComplete = linkedListingComplete
         if let titles {
-            pop.onSearch = { [weak self, weak pop] query in
-                guard let self else { return }
+            pop.onSearch = { [weak pop] query in
+                guard let self = current() else { return }
                 pop?.searchT3(query, recent: self.threads, lookup: titles)
             }
         }
@@ -2826,26 +2837,35 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 current: self.target, query: query, now: Date(), app: app, results: pop?.results)
         }
         pop.search.placeholderString = popupPlaceholder(app: app)
-        pop.onPick = { [weak self] choice in
+        pop.onPick = { choice in
+            guard let self = current() else { return }
             switch choice {
-            case .target(let t): self?.pick(t)
-            case .addFolder: self?.addFolder()
+            case .target(let t): self.pick(t)
+            case .addFolder: self.addFolder()
             }
         }
-        pop.onClose = { [weak self] in self?.closePopup(refocus: true) }
-        pop.onResize = { [weak self] in self?.placePopup() }
+        pop.onClose = { current()?.closePopup(refocus: true) }
+        pop.onResize = { current()?.placePopup() }
         let rows = pop.rowsFor("")
         // Before the popup takes the keys: the panel's resign-key observer
         // fires at once, and dismissIfEmpty() must see the popup by then.
         popup = pop
-        refreshRecents()
         pop.show(rows, selected: PickerSearch().selection(in: rows, current: target))
+        return pop
+    }
+
+    private func openPopup() {
+        guard let p = panel, let pop = preparePopup() else { return }
+        refreshRecents()
         p.addChildWindow(pop.window, ordered: .above)
         pop.window.makeKey()
         pop.window.makeFirstResponder(pop.search)
         popupObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: pop.window, queue: .main
-        ) { [weak self] _ in self?.popupLostKey() }
+        ) { [weak self, weak pop] _ in
+            guard let pop, self?.popup === pop else { return }
+            self?.popupLostKey()
+        }
     }
 
     // Under the panel (or above it near the bottom of the screen), as tall as
@@ -2873,7 +2893,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             guard let self, self.popup == nil, self.sparePopup == nil else { return }
             self.sparePopup = TargetPopup()
         }
-        if again { refocus() }
+        if again, panel?.isVisible == true { refocus() }
         if !hasText { armIdle() }
     }
 
@@ -2905,7 +2925,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func confirmThread(_ thread: OpenThread?) -> ThreadValidation {
         if thread?.environment != nil { return .current }
-        let result = thread.map { validateThread($0, databasePath: config.t3Database) } ?? .changed
+        let result = thread.map(validateLocalThread) ?? .changed
         if result == .current { return result }
         if result == .unavailable, let titles { titles.worker.async { titles.reset() } }
         showFailureAction(nil)
