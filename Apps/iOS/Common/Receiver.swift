@@ -150,8 +150,7 @@ struct Receiver: Codable, Equatable {
         }
     }
 
-    func destinations(_ query: String = "", transport: Transport = Receiver.liveTransport) async throws -> [Destination]
-    {
+    func destinations(_ query: String, transport: Transport) async throws -> [Destination] {
         try await call(.destinations, query, transport: transport)
     }
 }

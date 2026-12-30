@@ -957,3 +957,42 @@ extension PhoneTests {
         XCTAssertNil(composer.models)
     }
 }
+
+extension PhoneTests {
+    @MainActor func testConnectionProbeAndSearchUseTheirOwnReceiverCredentials() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let current = try Receiver(address: "current.invalid", token: "current-fixture")
+        let candidate = try Receiver(address: "candidate.invalid:8443/", token: "candidate-fixture")
+        let project = Destination(id: "p", title: "Project", detail: "Candidate")
+        let thread = Destination(id: "t", title: "Review", detail: "Current", thread: "t")
+        let composer = Composer(defaults: defaults, connection: current) { request in
+            let url = try XCTUnwrap(request.url)
+            let input = try JSONDecoder().decode(String.self, from: XCTUnwrap(request.httpBody))
+            let rows: [Destination]
+            switch url.absoluteString {
+            case "https://candidate.invalid:8443/v1/destinations":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer candidate-fixture")
+                XCTAssertEqual(input, "")
+                rows = [project]
+            case "https://current.invalid/v1/destinations":
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer current-fixture")
+                XCTAssertEqual(input, "Review & notes")
+                rows = [thread]
+            default:
+                throw URLError(.badURL)
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            return (try JSONEncoder().encode(rows), try XCTUnwrap(response))
+        }
+        composer.receiver = current
+        let probe = try await composer.destinations(on: candidate)
+        XCTAssertEqual(probe, [project])
+        let matches = try await composer.destinations(on: current, query: "Review & notes")
+        XCTAssertEqual(matches, [thread])
+        XCTAssertEqual(composer.connection, current)
+        XCTAssertEqual(composer.receiver, current)
+        XCTAssertTrue(composer.rows.isEmpty)
+    }
+}

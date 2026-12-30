@@ -145,12 +145,16 @@ final class Composer: ObservableObject {
         draft.selectedOn = value.url
     }
 
+    func destinations(on receiver: Receiver, query: String = "") async throws -> [Destination] {
+        try await receiver.destinations(query, transport: transport)
+    }
+
     func refresh() async {
         guard let receiver else { return }
         loading = true
         defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
         do {
-            let results = try await receiver.destinations(transport: transport)
+            let results = try await destinations(on: receiver)
             guard !Task.isCancelled, receiver == self.receiver else { return }
             rows = results
             suggestProject()

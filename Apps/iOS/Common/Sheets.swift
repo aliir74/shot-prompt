@@ -65,7 +65,7 @@ struct ConnectionSheet: View {
                         defer { checking = false }
                         do {
                             let client = try Receiver(address: fields.address, token: fields.token)
-                            _ = try await client.destinations()
+                            _ = try await composer.destinations(on: client)
                             try client.save()
                             composer.connect(client)
                             dismiss()
@@ -165,7 +165,7 @@ struct TargetSheet: View {
                 defer { if !Task.isCancelled { fetching = false } }
                 do {
                     try await Task.sleep(for: .milliseconds(300))
-                    let matches = try await receiver.destinations(query)
+                    let matches = try await composer.destinations(on: receiver, query: query)
                     if !Task.isCancelled { results = matches }
                 } catch { if !Task.isCancelled { problem = error.localizedDescription } }
             }
