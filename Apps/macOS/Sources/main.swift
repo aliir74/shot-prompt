@@ -1247,12 +1247,45 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var idleTimer: Timer?
     private var keyMonitor: Any?
     private var fnMonitor: Any?
-    // Dictation: Fn is down, a dictation app has the microphone (checked
-    // by micTimer), and when either was last seen.
-    private var fnHeld = false
-    private var micLive = false
+    struct Dictation {
+        enum Effect: Equatable {
+            case none, expand
+            case armIdle(TimeInterval)
+        }
+        private var fnHeld = false
+        private var micLive = false
+        private var lastActivity: Date?
+
+        func holds(liveFn: Bool, now: Date) -> Bool {
+            dictationHolds(active: fnHeld || micLive || liveFn, endedAt: lastActivity, now: now)
+        }
+
+        mutating func handle(_ action: FnAction, now: Date, hasText: @autoclosure () -> Bool) -> Effect {
+
+            switch action {
+            case .none: break
+            case .expandAndHold:
+                fnHeld = true
+                return .expand
+            case .hold:
+                fnHeld = true
+            case .release:
+                fnHeld = false
+                lastActivity = now
+                if !hasText() { return .armIdle(dictationGraceSeconds) }
+            }
+            return .none
+        }
+
+        mutating func sample(live: Bool, now: Date, onIcon: Bool, typeToOpen: @autoclosure () -> Bool) -> Bool {
+            micLive = live
+            guard live else { return false }
+            lastActivity = now
+            return expandsForDictation(micLive: live, onIcon: onIcon, typeToOpen: typeToOpen())
+        }
+    }
+    private var dictation = Dictation()
     private var micTimer: Timer?
-    private var dictationEndedAt: Date?
     private var activationObserver: NSObjectProtocol?
     private var resignObserver: NSObjectProtocol?
     // The app the folder dialog took the front from, while the front goes back to it.
@@ -2488,31 +2521,21 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         fnMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self, !self.menuOpen else { return event }
-            switch fnAction(
+            let action = fnAction(
                 keyCode: event.keyCode, fnDown: event.modifierFlags.contains(.function),
                 onIcon: self.icon != nil,
                 typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
-            {
+            switch self.dictation.handle(action, now: Date(), hasText: self.hasText) {
             case .none: break
-            case .expandAndHold:
-                self.expand()
-                self.fnHeld = true
-            case .hold:
-                self.fnHeld = true
-            case .release:
-                self.fnHeld = false
-                self.dictationEndedAt = Date()
-                if !self.hasText { self.armIdle(dictationGraceSeconds) }
+            case .expand: self.expand()
+            case .armIdle(let delay): self.armIdle(delay)
             }
             return event
         }
         micTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.micLive = Self.dictationMicLive()
-            guard self.micLive else { return }
-            self.dictationEndedAt = Date()
-            if expandsForDictation(
-                micLive: true, onIcon: self.icon != nil,
+            if self.dictation.sample(
+                live: Self.dictationMicLive(), now: Date(), onIcon: self.icon != nil,
                 typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
             {
                 self.expand()
@@ -3307,9 +3330,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // The Fn flag is also read live, in case the dictation app keeps the
     // Fn events from reaching this panel.
     private var dictating: Bool {
-        dictationHolds(
-            active: fnHeld || micLive || NSEvent.modifierFlags.contains(.function),
-            endedAt: dictationEndedAt, now: Date())
+        dictation.holds(liveFn: NSEvent.modifierFlags.contains(.function), now: Date())
     }
 
     // Whether a dictation app (Wispr Flow) is recording from the microphone.
@@ -4530,9 +4551,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         fnMonitor = nil
         micTimer?.invalidate()
         micTimer = nil
-        fnHeld = false
-        micLive = false
-        dictationEndedAt = nil
+        dictation = Dictation()
         if let o = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
         if let o = resignObserver { NotificationCenter.default.removeObserver(o) }
         activationObserver = nil

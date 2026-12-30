@@ -1064,3 +1064,37 @@ extension T3PasteTests {
         XCTAssertNil(board.string(forType: .string))
     }
 }
+
+extension T3PasteTests {
+    func testFnAndMicHoldIndependentlyAndExpireAfterLastActivity() {
+        var state = Controller.Dictation()
+        let start = Date(timeIntervalSince1970: 100)
+        let later = start.addingTimeInterval(dictationGraceSeconds)
+        XCTAssertEqual(state.handle(.none, now: start, hasText: false), .none)
+        XCTAssertFalse(state.holds(liveFn: false, now: start))
+        XCTAssertTrue(state.holds(liveFn: true, now: start))
+        XCTAssertEqual(state.handle(.expandAndHold, now: start, hasText: false), .expand)
+        XCTAssertTrue(state.holds(liveFn: false, now: later))
+        XCTAssertTrue(state.sample(live: true, now: later, onIcon: true, typeToOpen: true))
+        XCTAssertEqual(state.handle(.release, now: later, hasText: false), .armIdle(dictationGraceSeconds))
+        let expiry = later.addingTimeInterval(dictationGraceSeconds)
+        XCTAssertTrue(state.holds(liveFn: false, now: expiry))
+        XCTAssertFalse(state.sample(live: false, now: expiry, onIcon: true, typeToOpen: true))
+        XCTAssertFalse(state.holds(liveFn: false, now: expiry))
+        XCTAssertEqual(state.handle(.hold, now: expiry, hasText: true), .none)
+        XCTAssertTrue(state.holds(liveFn: false, now: expiry))
+        XCTAssertEqual(state.handle(.release, now: expiry, hasText: true), .none)
+        XCTAssertTrue(state.holds(liveFn: false, now: expiry.addingTimeInterval(1)))
+        XCTAssertFalse(state.holds(liveFn: false, now: expiry.addingTimeInterval(dictationGraceSeconds)))
+    }
+
+    func testHandsFreeDictationDoesNotExpandWhenDisabledOrAlreadyOpen() {
+        var state = Controller.Dictation()
+        let now = Date(timeIntervalSince1970: 200)
+        XCTAssertFalse(state.sample(live: true, now: now, onIcon: true, typeToOpen: false))
+        XCTAssertFalse(state.sample(live: true, now: now, onIcon: false, typeToOpen: true))
+        XCTAssertFalse(state.sample(live: false, now: now.addingTimeInterval(1), onIcon: true, typeToOpen: true))
+        XCTAssertTrue(state.holds(liveFn: false, now: now.addingTimeInterval(2)))
+        XCTAssertFalse(state.holds(liveFn: false, now: now.addingTimeInterval(dictationGraceSeconds)))
+    }
+}
