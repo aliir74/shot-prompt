@@ -1152,16 +1152,21 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private let settleDispatch: SettleDispatch
     private let resetFolder: () -> String
     private let replyWorkspace: ReplyWorkspace
+    private let presentPreview: (NSPopover, NSView) -> Void
 
     init(
         captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard,
         replyWorkspace: ReplyWorkspace = .system,
         resetFolder: @escaping () -> String = defaultFolder,
+        presentPreview: @escaping (NSPopover, NSView) -> Void = { pop, view in
+            pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        },
         settleDispatch: @escaping SettleDispatch = Controller.dispatchSettle
     ) {
         self.settleDispatch = settleDispatch
         self.resetFolder = resetFolder
         self.replyWorkspace = replyWorkspace
+        self.presentPreview = presentPreview
         watchers = captureDirs.map { CaptureWatcher(directory: $0) }
         target = .newThread(root: initialFolder)
         self.replyPasteboard = replyPasteboard
@@ -1881,16 +1886,32 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     @objc private func previewImage(_ sender: NSButton) {
         guard extraImages.indices.contains(sender.tag) else { return }
         let tag = sender.tag
-        let url = extraImages[tag]
-        showPreview(url, from: sender) { [weak self] in self?.removeExtra(at: tag, matching: url) }
+        let images = extraImages
+        let url = images[tag]
+        showPreview(url, from: sender) { [weak self] in
+            guard let self else { return }
+            if self.extraImages == images {
+                self.removeExtra(at: tag, matching: url)
+                return
+            }
+            // A prior attachment may have been removed while the preview was open.
+            // Only follow a moved image if its URL identifies one chip in both lists.
+            guard images.firstIndex(of: url) == images.lastIndex(of: url),
+                let index = self.extraImages.firstIndex(of: url), index == self.extraImages.lastIndex(of: url)
+            else { return }
+            self.removeExtra(at: index, matching: url)
+        }
     }
 
     // The "Whole window" chip shows its image; Remove there leaves it out.
     @objc private func previewWindowShot(_ sender: NSButton) {
         guard let url = context.windowShot else { return }
-        showPreview(url, from: sender) { [weak self, weak sender] in
-            guard let self, let sender, self.context.windowShot == url else { return }
-            self.removeChip(sender)
+        showPreview(url, from: sender) { [weak self] in
+            guard let self, self.context.windowShot == url,
+                let current = self.chipViews.first(where: { $0.identifier?.rawValue == ContextKind.windowShot.rawValue }
+                )
+            else { return }
+            self.removeChip(current)
         }
     }
 
@@ -1936,7 +1957,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         idleTimer?.invalidate()
         previewOrigin = panel?.firstResponder === view ? view : nil
         preview = pop
-        pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        presentPreview(pop, view)
     }
 
     @objc private func removeFromPreview(_ sender: NSButton) {

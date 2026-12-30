@@ -358,3 +358,96 @@ extension T3PasteTests {
         }
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testPreviewRemovalTracksCurrentAttachments() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let first = root.appendingPathComponent("one.png")
+        let second = root.appendingPathComponent("two.png")
+        let whole = root.appendingPathComponent("window.png")
+        for url in [first, second, whole] { writeImage(.png, to: url) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var shown: NSPopover?
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path },
+            presentPreview: { pop, _ in shown = pop })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: first, anchor: NSRect(x: 700, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .clipboard,
+            modelConfiguration: nil
+        ) { _ in }
+        panel.keyable = false
+        let content = try XCTUnwrap(panel.contentView)
+        func chips() -> [ChipButton] { content.subviews.compactMap { $0 as? ChipButton } }
+        func preview(_ chip: ChipButton) throws -> (NSPopover, NSButton) {
+            shown = nil
+            chip.performClick(nil)
+            let pop = try XCTUnwrap(shown)
+            XCTAssertFalse(pop.isShown)
+            XCTAssertEqual(pop.behavior, .transient)
+            let box = try XCTUnwrap(pop.contentViewController?.view)
+            let image = try XCTUnwrap(box.subviews.compactMap { $0 as? NSImageView }.first)
+            XCTAssertNotNil(image.image)
+            XCTAssertEqual(image.accessibilityLabel(), "Capture preview")
+            let remove = try XCTUnwrap(box.subviews.compactMap { $0 as? NSButton }.first)
+            XCTAssertEqual(remove.title, "Remove")
+            return (pop, remove)
+        }
+        func close(_ pop: NSPopover) {
+            owner.popoverDidClose(Notification(name: NSPopover.didCloseNotification, object: pop))
+        }
+        let context = CaptureContext(windowShot: whole)
+        owner.replaceAttachments(context: context, images: [second])
+        let (old, stale) = try preview(XCTUnwrap(chips().first))
+        let (current, remove) = try preview(XCTUnwrap(chips().last))
+        close(old)
+        stale.performClick(nil)
+        XCTAssertEqual(chips().count, 2)
+        field.isEditable = false
+        remove.performClick(nil)
+        XCTAssertEqual(chips().count, 2)
+        field.isEditable = true
+        remove.performClick(nil)
+        XCTAssertEqual(chips().count, 1)
+        XCTAssertEqual(chips().first?.identifier?.rawValue, "windowShot")
+        close(current)
+
+        let (changed, wrong) = try preview(XCTUnwrap(chips().first))
+        owner.replaceAttachments(context: CaptureContext(windowShot: first), images: [])
+        wrong.performClick(nil)
+        XCTAssertEqual(chips().count, 1)
+        close(changed)
+        let (rebuilt, same) = try autoreleasepool {
+            owner.replaceAttachments(context: context, images: [])
+            let result = try preview(XCTUnwrap(chips().first))
+            owner.replaceAttachments(context: context, images: [])
+            return result
+        }
+        same.performClick(nil)
+        XCTAssertTrue(chips().isEmpty)
+        close(rebuilt)
+
+        owner.replaceAttachments(context: CaptureContext(), images: [whole, second])
+        let (shifted, removeSecond) = try preview(XCTUnwrap(chips().last))
+        owner.removeExtra(at: 0, matching: whole)
+        removeSecond.performClick(nil)
+        XCTAssertTrue(chips().isEmpty)
+        close(shifted)
+
+        for (before, after) in [([second, second], [second]), ([second], [second, second]), ([second], [whole])] {
+            owner.replaceAttachments(context: CaptureContext(), images: before)
+            let (ambiguous, button) = try preview(XCTUnwrap(chips().last))
+            owner.replaceAttachments(context: CaptureContext(), images: after)
+            button.performClick(nil)
+            XCTAssertEqual(chips().count, after.count)
+            close(ambiguous)
+        }
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isKeyWindow)
+        XCTAssertNil(board.string(forType: .string))
+    }
+}
