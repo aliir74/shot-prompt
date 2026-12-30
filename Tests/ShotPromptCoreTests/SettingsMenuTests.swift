@@ -45,6 +45,7 @@ final class SettingsMenuTests: XCTestCase {
                     XCTAssertEqual(ids, defaultExcludedApps)
                     return NSMenu()
                 })
+            menu.update()
         }
         func queryItem() throws -> NSMenuItem {
             try XCTUnwrap(menu.items.first { $0.title.hasPrefix("Keep ?query") })
@@ -96,13 +97,18 @@ final class SettingsMenuTests: XCTestCase {
             accessibility: { true }, screenAccess: { true },
             applications: { ids in owner.appsMenu(ids, running: ["c", "z", "b", "b"]) { names[$0] ?? $0 } })
         XCTAssertEqual(menu.item(withTitle: "Open at login")?.state, .on)
+        menu.update()
         let destinations = try XCTUnwrap(menu.items.first?.submenu)
+        destinations.update()
+        XCTAssertTrue(destinations.autoenablesItems)
         func item(_ target: Target) throws -> NSMenuItem {
             try XCTUnwrap(destinations.items.first { $0.representedObject as? String == target.rawValue })
         }
         XCTAssertEqual(destinations.items.count, Target.allCases.count)
         XCTAssertEqual(destinations.items.filter { $0.state == .on }.map(\.title), [Target.command.title])
         XCTAssertEqual(try item(.command).toolTip, "/test/dispatch")
+        XCTAssertFalse(try item(.chatGPT).isEnabled)
+        XCTAssertTrue(try item(.codex).isEnabled)
         XCTAssertNil(try item(.chatGPT).action)
         XCTAssertNotNil(try item(.codex).action)
         XCTAssertTrue(try item(.codex).title.hasSuffix("(not found)"))

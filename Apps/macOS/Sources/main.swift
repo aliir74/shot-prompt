@@ -4298,6 +4298,9 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         installed: (Target) -> Bool, loginEnabled: Bool?, accessibility: () -> Bool, screenAccess: () -> Bool,
         applications: ([String]) -> NSMenu
     ) {
+        // AppKit otherwise re-enables the query toggle because its target implements flip(_:).
+        // Destination submenus keep their own automatic validation.
+        menu.autoenablesItems = false
         menu.removeAllItems()
         let s = ContextSettings(value: { defaults.object(forKey: $0) })
         let sendTo = NSMenuItem(title: "Send to: \(target.title)", action: nil, keyEquivalent: "")
