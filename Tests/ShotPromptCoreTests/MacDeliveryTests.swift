@@ -1098,3 +1098,90 @@ extension T3PasteTests {
         XCTAssertFalse(state.holds(liveFn: false, now: now.addingTimeInterval(dictationGraceSeconds)))
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testQueuedCaptureRechecksOwnershipAndFocusedComposerBeforePaste() throws {
+        for scenario in ["superseded", "inactive", "switched", "blurred", "empty", "text"] {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.setString("original", forType: .string)
+            var pending: [() -> Void] = []
+            var keys: [Int] = []
+            var flags: [CGEventFlags] = []
+            var fallbacks = 0
+            var current = true
+            var target: Int? = 1
+            var focused = false
+            let png = Data([1, 2, 3])
+            Controller.queueCapturePaste(
+                png: png, board: board, current: { current }, composer: { target },
+                focus: { id in
+                    focused = id == 1
+                    return focused
+                }, focused: { _ in focused },
+                selection: { _ in (scenario == "text" ? "note" : "", nil) },
+                schedule: { pending.append($0) },
+                press: {
+                    keys.append($0)
+                    flags.append($1)
+                },
+                fallback: { fallbacks += 1 })
+            XCTAssertTrue(focused)
+            XCTAssertTrue(keys.isEmpty)
+            XCTAssertEqual(board.string(forType: .string), "original")
+            switch scenario {
+            case "superseded": current = false
+            case "inactive": target = nil
+            case "switched": target = 2
+            case "blurred": focused = false
+            default: break
+            }
+            try XCTUnwrap(pending.first)()
+            if scenario == "text" || scenario == "empty" {
+                XCTAssertEqual(board.data(forType: .png), png)
+                XCTAssertEqual(keys, scenario == "text" ? [kVK_Return, kVK_ANSI_V] : [kVK_ANSI_V])
+                XCTAssertEqual(flags, scenario == "text" ? [.maskShift, .maskCommand] : [.maskCommand])
+                XCTAssertEqual(fallbacks, 0)
+            } else {
+                XCTAssertEqual(board.string(forType: .string), "original", scenario)
+                XCTAssertTrue(keys.isEmpty, scenario)
+                XCTAssertEqual(fallbacks, scenario == "superseded" ? 0 : 1, scenario)
+            }
+        }
+    }
+
+    @MainActor
+    func testCaptureFocusWaitStopsAtDeadlineOrNextCapture() throws {
+        for superseded in [false, true] {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            var pending: [() -> Void] = []
+            var clock = Date(timeIntervalSince1970: 100)
+            var target: Int?
+            var current = true
+            var attempts = 0
+            var fallbacks = 0
+            Controller.queueCapturePaste(
+                png: Data(), board: board, current: { current }, composer: { target },
+                focus: { _ in
+                    attempts += 1
+                    return false
+                }, focused: { _ in false },
+                selection: { _ in
+                    XCTFail()
+                    return (nil, nil)
+                }, now: { clock },
+                schedule: { pending.append($0) }, press: { _, _ in XCTFail() }, fallback: { fallbacks += 1 })
+            target = 1
+            try XCTUnwrap(pending.popLast())()
+            XCTAssertEqual(attempts, 1)
+            current = !superseded
+            clock.addTimeInterval(pasteWaitSeconds)
+            try XCTUnwrap(pending.popLast())()
+            XCTAssertEqual(fallbacks, superseded ? 0 : 1)
+            XCTAssertEqual(attempts, superseded ? 1 : 2)
+            XCTAssertTrue(pending.isEmpty)
+        }
+    }
+}

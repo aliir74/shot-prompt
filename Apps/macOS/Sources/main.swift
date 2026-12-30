@@ -2266,34 +2266,44 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         AXUIElementSetAttributeValue(t3, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         // Shottr can still be in front.
         if !app.isActive { AXUIElementSetAttributeValue(t3, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
-        let deadline = Date().addingTimeInterval(pasteWaitSeconds)
         let capture = captures
+        Self.queueCapturePaste(
+            png: png, board: .general, current: { self.captures == capture },
+            composer: { app.isActive ? Self.composer(in: t3) : nil },
+            focus: { AXUIElementSetAttributeValue($0, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success },
+            focused: { Self.axValue($0, kAXFocusedAttribute) as? Bool == true },
+            selection: { (Self.axValue($0, kAXValueAttribute) as? String, Self.caret(in: $0)) },
+            schedule: { DispatchQueue.main.asyncAfter(deadline: .now() + pastePollSeconds, execute: $0) },
+            press: { Self.key($0, flags: $1, to: app) },
+            fallback: { self.showIcon(url) })
+    }
+
+    static func queueCapturePaste<Element: Equatable>(
+        png: Data, board: NSPasteboard, current: @escaping () -> Bool,
+        composer: @escaping () -> Element?, focus: @escaping (Element) -> Bool,
+        focused: @escaping (Element) -> Bool, selection: @escaping (Element) -> (String?, Int?),
+        now: @escaping () -> Date = Date.init, schedule: @escaping (@escaping () -> Void) -> Void,
+        press: @escaping (Int, CGEventFlags) -> Void, fallback: @escaping () -> Void
+    ) {
+        let deadline = now().addingTimeInterval(pasteWaitSeconds)
         func attempt() {
-            // A newer capture took over the screen, as it does from an icon.
-            guard capture == captures else { return }
-            if app.isActive, let composer = Self.composer(in: t3) {
-                AXUIElementSetAttributeValue(composer, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-                // The focus reaches T3's page a moment after it is set. The
-                // clipboard is set right before Cmd+V, so each paste sends its own image.
-                DispatchQueue.main.asyncAfter(deadline: .now() + pastePollSeconds) {
-                    if breaksLineBeforePaste(
-                        text: Self.axValue(composer, kAXValueAttribute) as? String,
-                        caret: Self.caret(in: composer))
-                    {
-                        Self.key(kVK_Return, flags: .maskShift, to: app)
-                    }
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setData(png, forType: .png)
-                    Self.key(kVK_ANSI_V, flags: .maskCommand, to: app)
-                }
+            guard current() else { return }
+            guard let target = composer(), focused(target) || focus(target) else {
+                guard now() < deadline else { return fallback() }
+                schedule(attempt)
                 return
             }
-            guard Date() < deadline else {
-                NSLog("ShotPrompt: T3 shows no chat to paste into")
-                return showIcon(url)
+            // Focus propagates asynchronously. A newer capture owns the clipboard,
+            // and a different composer must never receive the queued image.
+            schedule {
+                guard current() else { return }
+                guard composer() == target, focused(target) else { return fallback() }
+                let (text, caret) = selection(target)
+                board.clearContents()
+                guard board.setData(png, forType: .png) else { return fallback() }
+                if breaksLineBeforePaste(text: text, caret: caret) { press(kVK_Return, .maskShift) }
+                press(kVK_ANSI_V, .maskCommand)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + pastePollSeconds) { attempt() }
         }
         attempt()
     }
