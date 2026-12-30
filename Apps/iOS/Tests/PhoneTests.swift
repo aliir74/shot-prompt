@@ -1310,3 +1310,55 @@ extension PhoneTests {
         XCTAssertEqual(composer.files.count, 3)
     }
 }
+
+extension PhoneTests {
+    @MainActor func testSavedActionsProtectReplacementDirectoriesAndDismissOnlyAfterLoading() throws {
+        let (composer, folder, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let original = composer.draft
+        let manager = FileManager.default
+        var stored = Draft()
+        stored.prompt = "Open this"
+        try stored.save(in: folder)
+        let saved = stored.file(in: folder)
+        let replaced = Draft()
+        let path = replaced.file(in: folder)
+        try replaced.save(in: folder)
+        composer.loadFiles()
+        XCTAssertEqual(Set(composer.files), [saved, path])
+        try manager.removeItem(at: path)
+        let directory = folder.appendingPathComponent(replaced.id.uuidString, isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        let marker = directory.appendingPathComponent("untouched")
+        try Data([42]).write(to: marker)
+        var message: String?
+        let problem = Binding<String?>(get: { message }, set: { message = $0 })
+        SavedSheet.delete(path, in: composer, problem: problem)
+        XCTAssertNotNil(message)
+        XCTAssertThrowsError(try replaced.remove(in: folder))
+        XCTAssertEqual(try Data(contentsOf: marker), Data([42]))
+        let alias = folder.appendingPathComponent(UUID().uuidString)
+        try manager.createSymbolicLink(at: alias, withDestinationURL: saved)
+        composer.loadFiles()
+        XCTAssertEqual(composer.files, [saved])
+        let broken = folder.appendingPathComponent(UUID().uuidString)
+        try Data([0]).write(to: broken)
+        composer.loadFiles()
+        var dismissals = 0
+        message = nil
+        SavedSheet.open(broken, in: composer, problem: problem) { dismissals += 1 }
+        XCTAssertEqual(dismissals, 0)
+        XCTAssertNotNil(message)
+        XCTAssertEqual(composer.draft.id, original.id)
+        SavedSheet.delete(broken, in: composer, problem: problem)
+        XCTAssertNil(message)
+        XCTAssertEqual(composer.files, [saved])
+        XCTAssertFalse(manager.fileExists(atPath: broken.path))
+        SavedSheet.open(saved, in: composer, problem: problem) { dismissals += 1 }
+        XCTAssertEqual(dismissals, 1)
+        XCTAssertEqual(composer.draft.id, stored.id)
+        XCTAssertEqual(try Draft.read(original.file(in: folder)).prompt, original.prompt)
+        try stored.remove(in: folder)
+        XCTAssertNoThrow(try stored.remove(in: folder))
+        XCTAssertThrowsError(try Draft.removeFile(saved))
+    }
+}

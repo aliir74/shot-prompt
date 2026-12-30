@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreTransferable
+import Darwin
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -66,15 +67,26 @@ struct Draft: Codable, Identifiable {
     }
 
     func remove(in folder: URL) throws {
-        let path = file(in: folder)
-        if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
+        try Self.removeFile(file(in: folder), allowMissing: true)
+    }
+
+    // A listed draft can be replaced before a swipe or a send completes.
+    // unlink never descends into a replacement directory.
+    static func removeFile(_ file: URL, allowMissing: Bool = false) throws {
+        guard unlink(file.path) != 0 else { return }
+        let code = errno
+        if allowMissing && code == ENOENT { return }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
     }
 
     // Keep only file references in the list, not every full-size attachment.
     static func saved(in folder: URL) throws -> [URL] {
         let files = try FileManager.default.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
-        return files.filter { UUID(uuidString: $0.lastPathComponent) != nil }.sorted { $0.modified > $1.modified }
+            at: folder, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey])
+        return files.filter {
+            UUID(uuidString: $0.lastPathComponent) != nil
+                && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        }.sorted { $0.modified > $1.modified }
     }
 
     static func read(_ url: URL) throws -> Draft {

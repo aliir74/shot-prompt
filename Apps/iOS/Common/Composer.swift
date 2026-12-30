@@ -271,7 +271,7 @@ final class Composer: ObservableObject {
         try merged.save(in: url.deletingLastPathComponent())
         draft = merged
         rememberSource(returnApp, images: incoming.images)
-        do { try FileManager.default.removeItem(at: url) } catch {
+        do { try Draft.removeFile(url) } catch {
             notice = "A separate copy of this capture remains in Saved."
         }
     }

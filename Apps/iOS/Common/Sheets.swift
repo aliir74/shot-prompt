@@ -198,6 +198,21 @@ struct SavedSheet: View {
     @Environment(\.dismiss) var dismiss
     @State private var problem: String?
 
+    static func open(_ url: URL, in composer: Composer, problem: Binding<String?>, dismiss: () -> Void) {
+        do {
+            try composer.load(url)
+            dismiss()
+        } catch { problem.wrappedValue = error.localizedDescription }
+    }
+
+    static func delete(_ url: URL, in composer: Composer, problem: Binding<String?>) {
+        do {
+            try Draft.removeFile(url)
+            composer.loadFiles()
+            problem.wrappedValue = nil
+        } catch { problem.wrappedValue = error.localizedDescription }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -205,20 +220,14 @@ struct SavedSheet: View {
                 if composer.files.isEmpty { ContentUnavailableView("No saved prompts", systemImage: "tray") }
                 ForEach(composer.files, id: \.self) { url in
                     Button {
-                        do {
-                            try composer.load(url)
-                            dismiss()
-                        } catch { problem = error.localizedDescription }
+                        Self.open(url, in: composer, problem: $problem) { dismiss() }
                     } label: {
                         SavedRow(file: url)
                     }
                     .buttonStyle(.plain)
                     .swipeActions {
                         Button("Delete", role: .destructive) {
-                            do {
-                                try FileManager.default.removeItem(at: url)
-                                composer.loadFiles()
-                            } catch { problem = error.localizedDescription }
+                            Self.delete(url, in: composer, problem: $problem)
                         }
                     }
                 }
