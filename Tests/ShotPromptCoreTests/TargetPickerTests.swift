@@ -5,9 +5,10 @@ import XCTest
 final class TargetPickerTests: XCTestCase {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    func testFractionalTimestampWithExplicitUTCSuffix() throws {
-        let timestamp = try XCTUnwrap(parseT3Date("2026-11-26T17:52:59.621 UTC"))
-        XCTAssertEqual(timestamp, parseT3Date("2026-11-26T17:52:59.621Z"))
+    func testFractionalTimestampFallback() throws {
+        let timestamp = try XCTUnwrap(parseT3DateFallback("2026-11-26T17:52:59.621Z"))
+        let whole = try XCTUnwrap(parseT3DateFallback("2026-11-26T17:52:59Z"))
+        XCTAssertEqual(timestamp.timeIntervalSince(whole), 0.621, accuracy: 0.001)
     }
 
     func testParseT3Date() {

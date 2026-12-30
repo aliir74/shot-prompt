@@ -45,6 +45,10 @@ final class ModelBarTests: XCTestCase {
         let providers = legacy.items.filter { ["Alpha", "Beta"].contains($0.title) }
         XCTAssertEqual(providers.map(\.title), ["Alpha", "Beta"])
         XCTAssertTrue(providers.allSatisfy { $0.action == nil && $0.keyEquivalent.isEmpty })
+        if #available(macOS 14, *) {
+            XCTAssertFalse(providers.contains(where: \.isSectionHeader))
+            XCTAssertEqual(menu.items.filter(\.isSectionHeader).map(\.title), ["Alpha", "Beta"])
+        }
         XCTAssertEqual(legacy.items.filter { $0.title == "Chat" }.map(\.tag), [0, 1])
         let alternate = try XCTUnwrap(menu.items.last)
         XCTAssertEqual(alternate.title, "Chat")

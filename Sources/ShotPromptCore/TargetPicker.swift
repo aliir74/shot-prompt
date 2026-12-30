@@ -4,6 +4,10 @@ import Foundation
 // else (a bare date, an empty string) gives nil.
 public func parseT3Date(_ text: String) -> Date? {
     if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text) { return date }
+    return parseT3DateFallback(text)
+}
+
+func parseT3DateFallback(_ text: String) -> Date? {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     if let d = f.date(from: text) { return d }
