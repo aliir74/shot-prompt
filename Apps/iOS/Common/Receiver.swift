@@ -95,9 +95,13 @@ struct Receiver: Codable, Equatable {
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
     typealias Transport = (URLRequest) async throws -> (Data, URLResponse)
 
+    static func liveTransport(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await session.data(for: request)
+    }
+
     func call<Input: Encodable, Output: Decodable>(
         _ route: PhoneRoute, _ input: Input,
-        transport: Transport = { try await Receiver.session.data(for: $0) }
+        transport: Transport = Receiver.liveTransport
     ) async throws -> Output {
         // PhoneRoute already includes the leading slash. Set the whole path so
         // Foundation versions agree when the saved origin also ends in a slash.
@@ -146,8 +150,9 @@ struct Receiver: Codable, Equatable {
         }
     }
 
-    func destinations(_ query: String = "") async throws -> [Destination] {
-        try await call(.destinations, query)
+    func destinations(_ query: String = "", transport: Transport = Receiver.liveTransport) async throws -> [Destination]
+    {
+        try await call(.destinations, query, transport: transport)
     }
 }
 

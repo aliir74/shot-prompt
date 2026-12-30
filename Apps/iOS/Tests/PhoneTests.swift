@@ -824,13 +824,13 @@ extension PhoneTests {
 }
 
 extension PhoneTests {
-    private static func fixtureModels() throws -> ThreadModels {
+    private static func fixtureModels() -> Data {
         let json = """
             {"instance":"local","model":"model1","models":[
               {"instance":"local","provider":"Stub","id":"model1","name":"Test model",
                "efforts":[{"id":"high","label":"High"}],"effort":"high"}]}
             """
-        return try JSONDecoder().decode(ThreadModels.self, from: Data(json.utf8))
+        return Data(json.utf8)
     }
 
     @MainActor func testConnectedComposerLoadsProjectAndPreservesAttachmentsThroughReceipt() async throws {
@@ -841,17 +841,27 @@ extension PhoneTests {
         work.peers = ["https://home-mac.fixture.ts.net"]
         let project = Destination(id: "p", title: "Project", detail: "Work")
         let thread = Destination(id: "t", title: "Review", detail: "Project", thread: "t")
-        let composer = Composer(
-            defaults: defaults, connection: work,
-            fetchDestinations: { receiver in
-                XCTAssertEqual(receiver.url, work.url)
-                return [thread, project]
-            },
-            fetchModels: { receiver, id in
-                XCTAssertEqual(receiver.url, work.url)
-                XCTAssertEqual(id, project.id)
-                return try Self.fixtureModels()
-            })
+        let composer = Composer(defaults: defaults, connection: work) { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, work.url.host)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            let input = try JSONDecoder().decode(String.self, from: XCTUnwrap(request.httpBody))
+            let data: Data
+            switch url.path {
+            case PhoneRoute.destinations.rawValue:
+                XCTAssertEqual(input, "")
+                data = try JSONEncoder().encode([thread, project])
+            case PhoneRoute.models.rawValue:
+                XCTAssertEqual(input, project.id)
+                data = Self.fixtureModels()
+            default:
+                XCTFail("Unexpected composer request")
+                throw URLError(.badURL)
+            }
+            return (
+                data, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            )
+        }
         let window = showSheet(ComposerView(composer: composer))
         defer { window.isHidden = true }
         try await waitForSheet(window) { composer.models != nil && !composer.loading }
@@ -889,40 +899,53 @@ extension PhoneTests {
         let second = try Receiver(address: "second.invalid", token: "fixture")
         let old = Destination(id: "old", title: "Old", detail: "First")
         let new = Destination(id: "new", title: "New", detail: "Second")
-        var changeReceiver: @MainActor () -> Void = {}
-        var changeTarget: @MainActor () -> Void = {}
-        let composer = Composer(
-            defaults: defaults, connection: nil,
-            fetchDestinations: { _ in
-                changeReceiver()
-                return [old]
-            },
-            fetchModels: { _, _ in
-                changeTarget()
-                return try Self.fixtureModels()
-            })
-        composer.environments = [first, second]
-        composer.choose(first)
-        changeReceiver = { [weak composer] in composer?.choose(second) }
-        await composer.refresh()
-        XCTAssertEqual(composer.receiver, second)
-        XCTAssertTrue(composer.rows.isEmpty)
-        composer.select(old)
-        changeTarget = { [weak composer] in composer?.select(new) }
-        await composer.loadModels()
-        XCTAssertEqual(composer.draft.target, new)
-        XCTAssertNil(composer.models)
-        XCTAssertNil(composer.modelError)
+        for fails in [false, true] {
+            weak var active: Composer?
+            let composer = Composer(defaults: defaults, connection: nil) { request in
+                let url = try XCTUnwrap(request.url)
+                let data: Data
+                switch url.path {
+                case PhoneRoute.destinations.rawValue:
+                    await MainActor.run { [weak active] in active?.choose(second) }
+                    data = try JSONEncoder().encode([old])
+                case PhoneRoute.models.rawValue:
+                    await MainActor.run { [weak active] in active?.select(new) }
+                    data = Self.fixtureModels()
+                default:
+                    XCTFail("Unexpected composer request")
+                    throw URLError(.badURL)
+                }
+                if fails { throw Problem("Stale response") }
+                return (
+                    data, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                )
+            }
+            active = composer
+            composer.environments = [first, second]
+            composer.choose(first)
+            await composer.refresh()
+            XCTAssertEqual(composer.receiver, second)
+            XCTAssertTrue(composer.rows.isEmpty)
+            XCTAssertNil(composer.error)
+            composer.select(old)
+            await composer.loadModels()
+            XCTAssertEqual(composer.draft.target, new)
+            XCTAssertNil(composer.models)
+            XCTAssertNil(composer.modelError)
+        }
     }
 
     @MainActor func testComposerReportsDirectoryAndCatalogFailuresSeparately() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let composer = Composer(
-            defaults: defaults, connection: nil,
-            fetchDestinations: { _ in throw Problem("Directory unavailable") },
-            fetchModels: { _, _ in throw Problem("Catalog unavailable") })
+        let composer = Composer(defaults: defaults, connection: nil) { request in
+            switch request.url?.path {
+            case PhoneRoute.destinations.rawValue: throw Problem("Directory unavailable")
+            case PhoneRoute.models.rawValue: throw Problem("Catalog unavailable")
+            default: throw URLError(.badURL)
+            }
+        }
         composer.receiver = try Receiver(address: "fixture.invalid", token: "fixture")
         await composer.refresh()
         XCTAssertFalse(composer.loading)

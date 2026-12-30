@@ -10,20 +10,13 @@ final class Composer: ObservableObject {
     @Published private var preference: String?
     private let defaults: UserDefaults
 
-    private let fetchDestinations: @MainActor (Receiver) async throws -> [Destination]
-    private let fetchModels: @MainActor (Receiver, String) async throws -> ThreadModels
+    private let transport: Receiver.Transport
 
     init(
         defaults: UserDefaults = Draft.defaults, connection: Receiver? = Receiver.load(),
-        fetchDestinations: @escaping @MainActor (Receiver) async throws -> [Destination] = {
-            try await $0.destinations()
-        },
-        fetchModels: @escaping @MainActor (Receiver, String) async throws -> ThreadModels = {
-            try await $0.call(.models, $1)
-        }
+        transport: @escaping Receiver.Transport = Receiver.liveTransport
     ) {
-        self.fetchDestinations = fetchDestinations
-        self.fetchModels = fetchModels
+        self.transport = transport
         self.connection = connection
         self.defaults = defaults
     }
@@ -98,7 +91,7 @@ final class Composer: ObservableObject {
         // Older receivers have no peer list and still work as a single Mac.
         var directory = connection
         if directory.peers == nil {
-            let peers: [String]? = try? await connection.call(.environments, "")
+            let peers: [String]? = try? await connection.call(.environments, "", transport: transport)
             guard !Task.isCancelled, revision == discovery else { return }
             if let peers, !peers.isEmpty {
                 directory.peers = peers
@@ -157,7 +150,7 @@ final class Composer: ObservableObject {
         loading = true
         defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
         do {
-            let results = try await fetchDestinations(receiver)
+            let results = try await receiver.destinations(transport: transport)
             guard !Task.isCancelled, receiver == self.receiver else { return }
             rows = results
             suggestProject()
@@ -180,7 +173,7 @@ final class Composer: ObservableObject {
         guard let request = modelRevision, let receiver, let target = draft.target else { return }
         modelError = nil
         do {
-            var catalog = try await fetchModels(receiver, target.id)
+            var catalog: ThreadModels = try await receiver.call(.models, target.id, transport: transport)
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
             catalog.restore(draft.model)
             models = catalog
@@ -350,10 +343,10 @@ final class Composer: ObservableObject {
         }
         do {
             // Reuse the immutable submission and UUID after a lost response.
-            var result: PhoneReceipt = try await receiver.call(.send, shot)
+            var result: PhoneReceipt = try await receiver.call(.send, shot, transport: transport)
             for _ in 0..<10 where result.state == .pending {
                 try await Task.sleep(for: .milliseconds(600))
-                result = try await receiver.call(.status, shot.id)
+                result = try await receiver.call(.status, shot.id, transport: transport)
             }
             switch result.state {
             case .pending:
