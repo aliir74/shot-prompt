@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ShotPromptCore
 import XCTest
 
@@ -207,5 +208,91 @@ extension T3PasteTests {
                     cwd: root.path))
         }
         XCTAssertEqual(Set(scripts).count, 3)
+    }
+}
+
+extension T3PasteTests {
+    @MainActor
+    func testChatFallbackKeepsPromptEvenIfCapturesDisappear() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let image = try makeTempDir(self).appendingPathComponent("capture.png")
+        let prompt = "Explain this\nسلام"
+        board.clearContents()
+        board.setString("old", forType: .string)
+        _ = ChatPaster.saveFallback(images: [image], prompt: prompt, board: board)
+        XCTAssertEqual(board.string(forType: .string), prompt)
+        XCTAssertNil(board.data(forType: .png))
+        writeImage(.png, to: image)
+        _ = ChatPaster.saveFallback(images: [image], prompt: prompt, board: board)
+        XCTAssertEqual(board.string(forType: .string), prompt)
+        XCTAssertEqual(board.data(forType: .png), try Data(contentsOf: image))
+    }
+}
+
+extension T3PasteTests {
+    @MainActor
+    func testChatPasteWaitsForActivationThenPastesCapturesBeforeText() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("unchanged", forType: .string)
+        let root = try makeTempDir(self)
+        let first = root.appendingPathComponent("first.png")
+        let last = root.appendingPathComponent("last.jpg")
+        writeImage(.png, to: first)
+        writeImage(.jpeg, to: last, width: 12)
+        var active = false
+        var queue: [(TimeInterval, () -> Void)] = []
+        var keys: [Int] = []
+        ChatPaster.enqueue(
+            images: [first, root.appendingPathComponent("missing"), last], prompt: "compare", board: board,
+            active: { active }, schedule: { queue.append(($0, $1)) }, press: { keys.append($0) })
+        XCTAssertEqual(queue.map(\.0), [0.1])
+        XCTAssertTrue(keys.isEmpty)
+        active = true
+        let retry = try XCTUnwrap(queue.first?.1)
+        queue.removeAll()
+        retry()
+        XCTAssertEqual(queue.count, 4)
+        for (index, entry) in queue.enumerated() {
+            XCTAssertEqual(entry.0, 0.4 + 0.5 * Double(index), accuracy: 0.00001)
+            entry.1()
+            switch index {
+            case 0: XCTAssertEqual(board.string(forType: .string), "unchanged")
+            case 1: XCTAssertEqual(board.data(forType: .png), try Data(contentsOf: first))
+            case 2:
+                let converted = try XCTUnwrap(board.data(forType: .png))
+                XCTAssertEqual(size(of: converted).width, 12)
+                XCTAssertEqual(size(of: converted).type, "public.png")
+            default:
+                XCTAssertNil(board.data(forType: .png))
+                XCTAssertEqual(board.string(forType: .string), "compare")
+            }
+        }
+        XCTAssertEqual(keys, [kVK_ANSI_N, kVK_ANSI_V, kVK_ANSI_V, kVK_ANSI_V])
+    }
+
+    @MainActor
+    func testChatPasteStopsWaitingAfterStartupDeadline() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var clock = Date(timeIntervalSince1970: 1)
+        var queue: [(TimeInterval, () -> Void)] = []
+        var keys: [Int] = []
+        ChatPaster.enqueue(
+            images: [], prompt: "text only", board: board, active: { false }, now: { clock },
+            schedule: { queue.append(($0, $1)) }, press: { keys.append($0) })
+        for elapsed in [5.0, 0.1] {
+            XCTAssertEqual(queue.map(\.0), [0.1])
+            let retry = try XCTUnwrap(queue.first?.1)
+            queue.removeAll()
+            clock.addTimeInterval(elapsed)
+            retry()
+        }
+        XCTAssertEqual(queue.map(\.0), [0.4, 0.9])
+        for step in queue { step.1() }
+        XCTAssertEqual(keys, [kVK_ANSI_N, kVK_ANSI_V])
+        XCTAssertEqual(board.string(forType: .string), "text only")
     }
 }

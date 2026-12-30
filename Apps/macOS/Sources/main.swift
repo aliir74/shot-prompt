@@ -4924,40 +4924,65 @@ enum ChatPaster {
             DispatchQueue.main.async {
                 // The panel is gone by now, so nothing you typed may be lost: it all goes on the clipboard.
                 guard trusted, let app else {
-                    _ = copyToClipboard(images: images, prompt: prompt)
+                    let saved = saveFallback(images: images, prompt: prompt, board: pb)
                     NSLog(
-                        "ShotPrompt: could not paste into %@ (%@); the screenshots and prompt are on the clipboard",
-                        appURL.lastPathComponent, error?.localizedDescription ?? "no Accessibility")
+                        "ShotPrompt: could not paste into %@ (%@); %@",
+                        appURL.lastPathComponent, error?.localizedDescription ?? "no Accessibility", saved)
                     return
                 }
-                var steps: [() -> Void] = [{ key(kVK_ANSI_N, to: app) }]
-                for url in images {
-                    guard let png = pngData(of: url) else { continue }
-                    steps.append {
-                        pb.clearContents()
-                        pb.setData(png, forType: .png)
-                        key(kVK_ANSI_V, to: app)
-                    }
-                }
-                steps.append {
-                    pb.clearContents()
-                    pb.setString(prompt, forType: .string)
-                    key(kVK_ANSI_V, to: app)
-                }
-                run(steps, waitingFor: app, deadline: Date().addingTimeInterval(5))
+                enqueue(
+                    images: images, prompt: prompt, board: pb,
+                    active: { app.isActive },
+                    schedule: { delay, action in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: action)
+                    },
+                    press: { key($0, to: app) })
             }
         }
     }
 
-    // Waits for the app to be in front (it may still be starting), then runs
-    // each step with a pause, so the chat has taken the last paste.
-    private static func run(_ steps: [() -> Void], waitingFor app: NSRunningApplication, deadline: Date) {
-        guard app.isActive || Date() > deadline else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { run(steps, waitingFor: app, deadline: deadline) }
+    static func saveFallback(images: [URL], prompt: String, board: NSPasteboard) -> String {
+        if copyToClipboard(images: images, prompt: prompt, pasteboard: board) {
+            return "the screenshots and prompt are on the clipboard"
+        }
+        board.clearContents()
+        return board.setString(prompt, forType: .string)
+            ? "only the prompt is on the clipboard" : "could not save to the clipboard"
+    }
+
+    typealias Schedule = (TimeInterval, @escaping () -> Void) -> Void
+
+    static func enqueue(
+        images: [URL], prompt: String, board: NSPasteboard,
+        active: @escaping () -> Bool, now: @escaping () -> Date = Date.init, schedule: @escaping Schedule,
+        press: @escaping (Int) -> Void
+    ) {
+        var steps: [() -> Void] = [{ press(kVK_ANSI_N) }]
+        for url in images {
+            guard let png = pngData(of: url) else { continue }
+            steps.append {
+                board.clearContents()
+                board.setData(png, forType: .png)
+                press(kVK_ANSI_V)
+            }
+        }
+        steps.append {
+            board.clearContents()
+            board.setString(prompt, forType: .string)
+            press(kVK_ANSI_V)
+        }
+        let deadline = now().addingTimeInterval(5)
+        run(steps, ready: { active() || now() > deadline }, schedule: schedule)
+    }
+
+    // Wait for activation or the startup deadline, then space out the pastes.
+    private static func run(_ steps: [() -> Void], ready: @escaping () -> Bool, schedule: @escaping Schedule) {
+        guard ready() else {
+            schedule(0.1) { run(steps, ready: ready, schedule: schedule) }
             return
         }
         for (i, step) in steps.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4 + Double(i) * 0.5, execute: step)
+            schedule(0.4 + Double(i) * 0.5, step)
         }
     }
 
