@@ -1881,14 +1881,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     @objc private func previewImage(_ sender: NSButton) {
         guard extraImages.indices.contains(sender.tag) else { return }
         let tag = sender.tag
-        showPreview(extraImages[tag], from: sender) { [weak self] in self?.removeExtra(at: tag) }
+        let url = extraImages[tag]
+        showPreview(url, from: sender) { [weak self] in self?.removeExtra(at: tag, matching: url) }
     }
 
     // The "Whole window" chip shows its image; Remove there leaves it out.
     @objc private func previewWindowShot(_ sender: NSButton) {
         guard let url = context.windowShot else { return }
         showPreview(url, from: sender) { [weak self, weak sender] in
-            guard let self, let sender else { return }
+            guard let self, let sender, self.context.windowShot == url else { return }
             self.removeChip(sender)
         }
     }
@@ -1939,6 +1940,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     @objc private func removeFromPreview(_ sender: NSButton) {
+        guard field?.isEditable == true, let box = preview?.contentViewController?.view,
+            sender.superview === box
+        else { return }
         let remove = previewRemove
         previewRemove = nil
         previewOrigin = nil
@@ -1947,8 +1951,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         refocus()
     }
 
-    private func removeExtra(at index: Int) {
-        guard extraImages.indices.contains(index) else { return }
+    func removeExtra(at index: Int, matching url: URL) {
+        guard field?.isEditable == true, extraImages.indices.contains(index), extraImages[index] == url else { return }
         extraImages.remove(at: index)
         layoutChips()
         releaseNote()
@@ -1958,6 +1962,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // An older preview closing after a newer one opened changes nothing.
         guard (notification.object as? NSPopover) === preview else { return }
         preview = nil
+        previewRemove = nil
         menuOpen = false
         if let o = previewOrigin, o.window != nil {
             panel?.makeFirstResponder(o)
@@ -1971,9 +1976,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     @objc private func removeImage(_ sender: NSButton) {
         guard extraImages.indices.contains(sender.tag) else { return }
         let focused = focusedChipIndex(sender)
-        extraImages.remove(at: sender.tag)
-        layoutChips()
-        releaseNote()
+        removeExtra(at: sender.tag, matching: extraImages[sender.tag])
         refocusAfterRemoving(focused)
     }
 
@@ -2050,7 +2053,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     @objc private func removeChip(_ sender: NSButton) {
-        guard let raw = sender.identifier?.rawValue else { return }
+        guard field?.isEditable == true, let raw = sender.identifier?.rawValue else { return }
         let focused = focusedChipIndex(sender)
         for kind in raw.split(separator: "+").compactMap({ ContextKind(rawValue: String($0)) }) {
             removedKinds.insert(kind)
@@ -4339,6 +4342,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         icon = nil
         preview?.close()
         preview = nil
+        previewRemove = nil
         failButton = nil
         failureAction = nil
         failureOutput = nil
