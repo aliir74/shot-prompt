@@ -19,7 +19,7 @@ jobs:
       - run: swift --version
       - name: Swift Format
         run: bash .github/check.sh lint
-      - name: Tests and 100% line coverage of ShotPromptCore and ShotPromptKit
+      - name: Tests and 100% line coverage of ShotPromptCore, ShotPromptKit and ShotPromptPresentation
         run: scripts/coverage.sh
       - name: Export coverage for the quality gate
         run: python3 .github/coverage_gate.py export coverage-summary.json

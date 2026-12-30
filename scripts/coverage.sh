@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs the tests with coverage and fails unless every line in
-# ShotPromptCore and ShotPromptKit is covered. The quality job checks the Mac and iOS apps separately.
+# ShotPromptCore, ShotPromptKit and ShotPromptPresentation is covered. The quality job checks the Mac and iOS apps separately.
 set -eu
 cd "$(dirname "$0")/.."
 THRESHOLD="${COVERAGE_THRESHOLD:-100}"
@@ -11,7 +11,7 @@ JSON="$(swift test --show-codecov-path)"
 python3 -I - "$JSON" "$(pwd -P)/" "$THRESHOLD" <<'PY'
 import json, sys
 path, root, threshold = sys.argv[1], sys.argv[2], float(sys.argv[3])
-prefixes = (root + "Sources/ShotPromptCore/", root + "Shared/ShotPromptKit/")
+prefixes = (root + "Sources/ShotPromptCore/", root + "Shared/ShotPromptKit/", root + "Sources/ShotPromptPresentation/")
 files = [f for d in json.load(open(path))["data"] for f in d["files"]
          if f["filename"].startswith(prefixes)]
 for prefix in prefixes:
@@ -31,6 +31,6 @@ for f in sorted(files, key=lambda f: f["filename"]):
 total = 100.0 * covered / count
 print(f"{'TOTAL':<40} {count:>7} {count - covered:>7} {total:>7.2f}%")
 if total < threshold:
-    sys.exit(f"coverage: {total:.2f}% of lines in Core and Kit is below {threshold:g}%")
+    sys.exit(f"coverage: {total:.2f}% of lines in Core, Kit and Presentation is below {threshold:g}%")
 print(f"coverage: {total:.2f}% >= {threshold:g}%")
 PY
