@@ -381,3 +381,33 @@ extension CaptureExtrasTests {
         XCTAssertEqual(childReads, webAreaSearchLimit / 2)
     }
 }
+
+extension CaptureExtrasTests {
+    func testWebAreaDeadlineStopsBeforeReadingQueuedPage() {
+        let root = AXUIElementCreateApplication(101)
+        let page = AXUIElementCreateApplication(102)
+        for elapsed in [webAreaSearchSeconds.nextDown, webAreaSearchSeconds, webAreaSearchSeconds.nextUp] {
+            var clock: TimeInterval = 0
+            var readPage = false
+            let address = "https://example.org/queued"
+            let info = Controller.readWindow(
+                .current, settings: .defaults, trusted: { true }, now: { clock },
+                attribute: { node, name in
+                    if name == kAXFocusedWindowAttribute { return root }
+                    if node === page {
+                        readPage = true
+                        if name == kAXRoleAttribute { return "AXWebArea" as NSString }
+                        if name == "AXURL" { return address as NSString }
+                    }
+                    if node === root, name == kAXChildrenAttribute {
+                        clock = elapsed
+                        return [page] as NSArray
+                    }
+                    return nil
+                })
+            XCTAssertEqual(clock, elapsed)
+            XCTAssertEqual(readPage, elapsed < webAreaSearchSeconds)
+            XCTAssertEqual(info.webURL, elapsed < webAreaSearchSeconds ? address : nil)
+        }
+    }
+}
