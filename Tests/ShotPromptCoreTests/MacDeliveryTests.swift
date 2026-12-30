@@ -213,6 +213,52 @@ extension T3PasteTests {
 
 extension T3PasteTests {
     @MainActor
+    func testChatOpeningRequiresBothPermissionAndAnAppBeforeSchedulingKeys() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let image = try makeTempDir(self).appendingPathComponent("capture.png")
+        writeImage(.png, to: image)
+        let png = try Data(contentsOf: image)
+        for trusted in [false, true] {
+            for app in [nil, "chat"] {
+                board.clearContents()
+                board.setString("unchanged", forType: .string)
+                var reports: [String] = []
+                var checks: [String] = []
+                var queue: [() -> Void] = []
+                var keys: [Int] = []
+                ChatPaster.finishOpening(
+                    app, trusted: trusted, images: [image], prompt: "compare", board: board,
+                    active: {
+                        checks.append($0)
+                        return true
+                    },
+                    schedule: { _, step in queue.append(step) },
+                    press: { code, target in
+                        XCTAssertEqual(target, "chat")
+                        keys.append(code)
+                    },
+                    reportFallback: { reports.append($0) })
+                XCTAssertTrue(keys.isEmpty)
+                if trusted && app != nil {
+                    XCTAssertTrue(reports.isEmpty)
+                    XCTAssertEqual(checks, ["chat"])
+                    XCTAssertEqual(board.string(forType: .string), "unchanged")
+                    for step in queue { step() }
+                    XCTAssertEqual(keys, [kVK_ANSI_N, kVK_ANSI_V, kVK_ANSI_V])
+                    XCTAssertNil(board.data(forType: .png))
+                } else {
+                    XCTAssertTrue(checks.isEmpty)
+                    XCTAssertTrue(queue.isEmpty)
+                    XCTAssertEqual(reports, ["the screenshots and prompt are on the clipboard"])
+                    XCTAssertEqual(board.data(forType: .png), png)
+                }
+                XCTAssertEqual(board.string(forType: .string), "compare")
+            }
+        }
+    }
+
+    @MainActor
     func testChatFallbackKeepsPromptEvenIfCapturesDisappear() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

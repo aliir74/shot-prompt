@@ -5202,23 +5202,35 @@ enum ChatPaster {
         open.activates = true
         NSWorkspace.shared.openApplication(at: appURL, configuration: open) { app, error in
             DispatchQueue.main.async {
-                // The panel is gone by now, so nothing you typed may be lost: it all goes on the clipboard.
-                guard trusted, let app else {
-                    let saved = saveFallback(images: images, prompt: prompt, board: pb)
-                    NSLog(
-                        "ShotPrompt: could not paste into %@ (%@); %@",
-                        appURL.lastPathComponent, error?.localizedDescription ?? "no Accessibility", saved)
-                    return
-                }
-                enqueue(
-                    images: images, prompt: prompt, board: pb,
-                    active: { app.isActive },
+                finishOpening(
+                    app, trusted: trusted, images: images, prompt: prompt, board: pb,
+                    active: { $0.isActive },
                     schedule: { delay, action in
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: action)
                     },
-                    press: { key($0, to: app) })
+                    press: { key($0, to: $1) },
+                    reportFallback: { saved in
+                        NSLog(
+                            "ShotPrompt: could not paste into %@ (%@); %@",
+                            appURL.lastPathComponent, error?.localizedDescription ?? "no Accessibility", saved)
+                    })
             }
         }
+    }
+
+    static func finishOpening<App>(
+        _ app: App?, trusted: Bool, images: [URL], prompt: String, board: NSPasteboard,
+        active: @escaping (App) -> Bool, schedule: @escaping Schedule, press: @escaping (Int, App) -> Void,
+        reportFallback: (String) -> Void
+    ) {
+        // The panel is gone by now, so nothing you typed may be lost.
+        guard trusted, let app else {
+            reportFallback(saveFallback(images: images, prompt: prompt, board: board))
+            return
+        }
+        enqueue(
+            images: images, prompt: prompt, board: board, active: { active(app) },
+            schedule: schedule, press: { press($0, app) })
     }
 
     static func saveFallback(images: [URL], prompt: String, board: NSPasteboard) -> String {
