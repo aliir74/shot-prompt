@@ -1,7 +1,6 @@
 #!/bin/sh
 # Runs the tests with coverage and fails unless every line in
-# ShotPromptCore and ShotPromptKit is covered. Apps/macOS/Sources (the AppKit shell) is
-# not measured; see README "Tests".
+# ShotPromptCore and ShotPromptKit is covered. The quality job checks the Mac and iOS apps separately.
 set -eu
 cd "$(dirname "$0")/.."
 THRESHOLD="${COVERAGE_THRESHOLD:-100}"

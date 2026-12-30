@@ -6,11 +6,10 @@ usage: coverage_gate.py export <summary.json>   merge test bundles and the app b
        coverage_gate.py check <summary.json>    enforce the gate (any OS)
 
 Swift emits no branch counters, so a 0/0 branch count is reported as unmeasured.
-Regions are the closest measure LLVM offers. They are printed but not enforced.
+Regions are the closest measure LLVM offers. They must be complete wherever LLVM provides them.
 """
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -64,7 +63,7 @@ def export(output: Path) -> None:
 def add_xcode(report: dict, files: dict) -> None:
     """Add files from an xccov report. It has lines and functions, never branches.
 
-    A file compiled into several targets keeps its best target, not a sum.
+    Keep LLVM data intact. For iOS require all instrumented targets to pass.
     """
     for target in report["targets"]:
         for item in target["files"]:
@@ -81,8 +80,17 @@ def add_xcode(report: dict, files: dict) -> None:
             }
             name = str(path.relative_to(ROOT))
             known = files.get(name)
-            if known is None or known["lines"]["covered"] < summary["lines"]["covered"]:
+            if known is None:
                 files[name] = summary
+            elif "regions" not in known:
+                # Keep the least complete target. Never combine counts from separate builds.
+                def rank(data: dict) -> tuple:
+                    return tuple(
+                        data[key]["covered"] / data[key]["count"] if data[key]["count"] else 0
+                        for key in ("lines", "functions")
+                    )
+
+                files[name] = min(known, summary, key=rank)
 
 
 def check(files: dict, expected: list) -> list:
@@ -98,10 +106,10 @@ def check(files: dict, expected: list) -> list:
         if not summary.get("lines", {}).get("count"):
             errors.append(f"{path}: no line data")
         before = len(errors)
-        for metric in ("lines", "functions", "branches"):
+        for metric in METRICS:
             counts = summary.get(metric)
             if counts is None:
-                if metric != "branches":
+                if metric in ("lines", "functions") or (metric == "regions" and "branches" in summary):
                     errors.append(f"{path}: no {metric} data")
             elif counts["covered"] != counts["count"]:
                 errors.append(f"{path}: {metric} {counts['covered']}/{counts['count']}")
@@ -125,6 +133,8 @@ def main() -> None:
         return
     tracked = run("git", "ls-files", "-z", "--", *SETTINGS["sources"]).split("\0")
     expected = sorted(p for p in tracked if p.endswith(".swift"))
+    missing = sum(not files.get(p, {}).get("lines", {}).get("count") for p in expected)
+    print(f"{missing} of {len(expected)} files unmeasured. Percentages cover measured files only.")
     for metric in METRICS:
         counts = [files[p][metric] for p in expected if metric in files.get(p, {})]
         covered, count = sum(c["covered"] for c in counts), sum(c["count"] for c in counts)

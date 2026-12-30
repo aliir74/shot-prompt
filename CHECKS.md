@@ -8,4 +8,4 @@ Run `bash .github/check.sh` on macOS with Xcode and Python 3. Use `bash .github/
 
 CI builds once. The `quality` job reads the report from `test`, which adds iOS data from `PhoneTests`. A local run has no iOS data, so its gate reports those files as missing.
 
-Swift emits no branch counters. The gate prints regions, the closest measure, and does not enforce them. There is no type coverage metric. The Swift, Python and shell files in `scripts` have no coverage.
+Swift emits no branch counters. LLVM regions must reach 100% for Swift package targets. Xcode’s iOS reports only supply lines and functions. There is no type coverage metric. The Swift, Python and shell files in `scripts` have no coverage.

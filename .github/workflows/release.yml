@@ -9,18 +9,21 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/tests.yml
   release:
+    needs: checks
+    permissions:
+      contents: write
     runs-on: macos-15
     # Job-level, so a step's `if` can read it (a step's own env is set too late).
     env:
       HAS_DEVELOPER_ID: ${{ secrets.DEVELOPER_ID_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Tests and 100% line coverage of ShotPromptCore
-        run: scripts/coverage.sh
       - name: Import the Developer ID certificate
         env:
           P12: ${{ secrets.DEVELOPER_ID_P12 }}

@@ -1,14 +1,49 @@
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import coverage_gate as gate
 
 from coverage_gate import ROOT, add_xcode, check, missed
 
 
-def summary(lines, functions=(1, 1), branches=(0, 0)):
-    names = ("lines", "functions", "branches")
-    return {n: {"covered": c, "count": t} for n, (c, t) in zip(names, (lines, functions, branches))}
+def summary(lines, functions=(1, 1), branches=(0, 0), regions=(1, 1)):
+    names = ("lines", "functions", "branches", "regions")
+    return {n: {"covered": c, "count": t} for n, (c, t) in zip(names, (lines, functions, branches, regions))}
 
 
 class GateTests(unittest.TestCase):
+    def test_export_and_check_require_every_tracked_file(self):
+        with TemporaryDirectory() as folder:
+            products = Path(folder)
+            output = products / "summary.json"
+            codecov = products / "codecov/report.json"
+            with patch.object(gate, "run", return_value=str(codecov)):
+                with self.assertRaisesRegex(SystemExit, "Missing instrumented binaries"):
+                    gate.export(output)
+            bundle = products / "Suite.xctest/Contents/MacOS/Suite"
+            bundle.parent.mkdir(parents=True)
+            bundle.touch()
+            (products / gate.SETTINGS["app"]).touch()
+            item = {"filename": str(ROOT / "A.swift"), "summary": summary((1, 1)), "segments": []}
+            llvm = json.dumps({"data": [{"files": [item]}]})
+            with patch.object(gate, "run", side_effect=[str(codecov), llvm]) as run:
+                with patch("sys.argv", ["gate", "export", str(output)]):
+                    gate.main()
+                self.assertIn(f"-object={products / gate.SETTINGS['app']}", run.call_args.args)
+            with patch("sys.argv", ["gate", "check", str(output)]), redirect_stdout(io.StringIO()) as log:
+                with patch.object(gate, "run", return_value="A.swift\0"):
+                    gate.main()
+                self.assertIn("PASS: 1 files", log.getvalue())
+                with patch.object(gate, "run", return_value="A.swift\0B.swift\0"):
+                    with self.assertRaisesRegex(SystemExit, "B.swift: missing instrumentation"):
+                        gate.main()
+                self.assertIn("1 of 2 files unmeasured", log.getvalue())
+
     def test_full_coverage_passes(self):
         self.assertEqual(check({"A.swift": summary((3, 3))}, ["A.swift"]), [])
 
@@ -17,6 +52,7 @@ class GateTests(unittest.TestCase):
             "lines 2/3": summary((2, 3)),
             "functions 0/1": summary((3, 3), functions=(0, 1)),
             "branches 1/2": summary((3, 3), branches=(1, 2)),
+            "regions 1/2": summary((3, 3), regions=(1, 2)),
             "no line data": summary((0, 0)),
         }
         for message, data in cases.items():
@@ -40,7 +76,7 @@ class GateTests(unittest.TestCase):
         data = summary((2, 3)) | {"missed": "3-6"}
         self.assertEqual(check({"A.swift": data}, ["A.swift"]), ["A.swift: lines 2/3", "    uncovered: 3-6"])
 
-    def test_xcode_report_keeps_the_best_target(self):
+    def test_xcode_report_cannot_hide_a_missing_target(self):
         def target(covered, runs):
             functions = [{"executionCount": runs}]
             path = str(ROOT / "App/A.swift")
@@ -48,8 +84,15 @@ class GateTests(unittest.TestCase):
 
         files = {}
         add_xcode({"targets": [target(3, 1), target(0, 0)]}, files)
-        self.assertEqual(files["App/A.swift"]["lines"], {"count": 4, "covered": 3})
-        self.assertEqual(files["App/A.swift"]["functions"], {"count": 1, "covered": 1})
+        self.assertEqual(files["App/A.swift"]["lines"], {"count": 4, "covered": 0})
+        self.assertEqual(files["App/A.swift"]["functions"], {"count": 1, "covered": 0})
+
+        llvm = summary((4, 4))
+        files = {"App/A.swift": llvm}
+        extra = target(5, 1)
+        extra["files"][0]["executableLines"] = 10
+        add_xcode({"targets": [extra]}, files)
+        self.assertEqual(files["App/A.swift"], llvm)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 name: Tests
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
@@ -31,7 +32,7 @@ jobs:
       - name: Build the iPhone app and Share Extension
         run: |
           xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme ShotPrompt \
-            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build
       - name: Test the iPhone composer and share inputs
         shell: bash
         run: |
@@ -51,7 +52,7 @@ jobs:
           echo "Running PhoneTests on $simulator with the iOS $sdk SDK"
           xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme PhoneTests \
             -sdk iphonesimulator -destination "platform=iOS Simulator,id=$simulator" \
-            -parallel-testing-enabled NO -enableCodeCoverage YES \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES -parallel-testing-enabled NO -enableCodeCoverage YES \
             -resultBundlePath "$RUNNER_TEMP/PhoneTests.xcresult" test
           python3 .github/coverage_gate.py xcode coverage-summary.json "$RUNNER_TEMP/PhoneTests.xcresult"
       - uses: actions/upload-artifact@v4
