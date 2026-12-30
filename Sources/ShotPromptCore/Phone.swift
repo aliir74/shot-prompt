@@ -1,8 +1,7 @@
 import Foundation
-import ShotPromptCore
 import ShotPromptKit
 
-func makePhoneReceiver(_ config: Config) -> PhoneReceiver? {
+public func makePhoneReceiver(_ config: Config) -> PhoneReceiver? {
     // Other custom commands might take a lookup flag as a prompt.
     guard listsLinkedThreads(dispatchBin: config.dispatchBin) else { return nil }
     func lookup(_ arguments: [String]) -> String {

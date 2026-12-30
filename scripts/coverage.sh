@@ -8,7 +8,7 @@ THRESHOLD="${COVERAGE_THRESHOLD:-100}"
 swift test --enable-code-coverage -Xswiftc -warnings-as-errors
 JSON="$(swift test --show-codecov-path)"
 
-python3 -I - "$JSON" "$PWD/" "$THRESHOLD" <<'PY'
+python3 -I - "$JSON" "$(pwd -P)/" "$THRESHOLD" <<'PY'
 import json, sys
 path, root, threshold = sys.argv[1], sys.argv[2], float(sys.argv[3])
 prefixes = (root + "Sources/ShotPromptCore/", root + "Shared/ShotPromptKit/")
