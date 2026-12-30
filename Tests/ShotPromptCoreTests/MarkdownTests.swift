@@ -3,6 +3,11 @@ import XCTest
 @testable import ShotPromptCore
 
 final class MarkdownTests: XCTestCase {
+    func testFoldedPromptKeepsItsLiteralFormatting() {
+        XCTAssertEqual(foldSummary([.prompt("  **Keep**\n this  ")]), "**Keep** this")
+        XCTAssertEqual(foldSummary([.fold(turn: 2, summary: "Earlier answer", open: false)]), "Earlier answer")
+    }
+
     func testParagraphs() {
         XCTAssertEqual(markdownBlocks("Hello\nworld\n\nBye"), [.paragraph("Hello\nworld"), .paragraph("Bye")])
         XCTAssertEqual(markdownBlocks("a\r\nb"), [.paragraph("a\nb")])

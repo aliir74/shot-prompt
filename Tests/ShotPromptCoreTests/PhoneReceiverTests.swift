@@ -47,6 +47,12 @@ final class PhoneReceiverTests: XCTestCase {
         try decoder.decode([Destination].self, from: post(.destinations, query).body)
     }
 
+    func testModelOverrideIsRejectedForAnExistingThread() throws {
+        let thread = try XCTUnwrap(targets().first { $0.thread != nil })
+        let shot = PhoneShot(id: UUID(), target: thread, prompt: "Continue", images: [], model: ["model": "other"])
+        XCTAssertEqual(post(.send, shot).status, 400)
+    }
+
     func testReceiverUsesTheLocalHostNameWithoutResolvingIt() throws {
         var name = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
         XCTAssertEqual(gethostname(&name, name.count - 1), 0)

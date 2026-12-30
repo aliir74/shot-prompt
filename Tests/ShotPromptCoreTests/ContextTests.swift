@@ -9,6 +9,11 @@ final class ContextTests: XCTestCase {
         title: "Meet - Weekly - Google Chrome - Ali (ovou.com)",
         document: "https://meet.google.com/cob-iekh-mqp?authuser=ali%40ovou.com#x", webURL: nil)
 
+    func testEmptyLabelDoesNotHideTheWindowTitle() {
+        XCTAssertFalse(titleRepeats("", ""))
+        XCTAssertEqual(elementChipLabel("#submit .primary"), "#submit .primary")
+    }
+
     func testSettingsDefaultsAndStoredValues() {
         XCTAssertEqual(ContextSettings(value: { _ in nil }), .defaults)
         XCTAssertFalse(ContextSettings.defaults.urlQuery)

@@ -17,6 +17,11 @@ final class ProjectMatchTests: XCTestCase {
         matchProject(w, serverFolder: server, projects: projects, home: "/Users/a")
     }
 
+    func testFilesystemRootCanHoldAProject() {
+        let root = Project(title: "Disk", root: "/")
+        XCTAssertEqual(matchProject(WindowInfo(document: "file:///tmp/note"), serverFolder: nil, projects: [root]), "/")
+    }
+
     func testPaths() {
         // The window's file, the longest root holding it.
         XCTAssertEqual(

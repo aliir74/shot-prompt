@@ -6,6 +6,12 @@ import XCTest
 final class LinkedThreadsTests: XCTestCase {
     let office = LinkedEnvironment(id: "env-office", label: "Office Mac")
 
+    func testRejectsThreadsWithoutAnEnvironmentIdentifier() {
+        let row =
+            #"{"environmentId":"","environment":"Office","id":"t1","title":"Task","project":"App","updatedAt":""}"#
+        XCTAssertNil(linkedSearchResponse("[\(row)]"))
+    }
+
     func testParsesTheJSONLineAndSkipsStderr() {
         let out = """
             t3-dispatch: Home Mac: answered HTTP 502

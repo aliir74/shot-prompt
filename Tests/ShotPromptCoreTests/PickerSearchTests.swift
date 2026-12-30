@@ -9,6 +9,14 @@ final class PickerSearchTests: XCTestCase {
         id: "hit", title: "Mariglod", project: "Shop",
         environment: LinkedEnvironment(id: "mini", label: "Mini"))
 
+    func testRemoteMetadataTakesPrecedenceWhenPresent() {
+        let fresh = OpenThread(
+            id: peer.id, title: "Fresh", project: "New project", updatedAt: Date(),
+            environment: peer.environment, state: .settled)
+        XCTAssertEqual(combinedSearchResults(local: [], remote: [fresh], cachedLinked: [peer]), [fresh])
+        XCTAssertNil(PickerSearch().selection(in: [.header("Recent"), .addFolder], current: nil))
+    }
+
     func testBothCompletionOrdersAndEmptyResults() {
         for order: [PickerSearch.Source] in [
             [.titles, .messages, .linked], [.titles, .linked, .messages],
