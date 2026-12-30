@@ -232,3 +232,122 @@ extension ThreadTests {
         XCTAssertEqual(popup.results, [])
     }
 }
+
+extension ThreadTests {
+    // Fetches enqueue their results on main. Cross both queues before inspecting the popup.
+    @MainActor
+    private func drainSearch(_ queue: DispatchQueue) async {
+        await withCheckedContinuation { done in
+            queue.async { DispatchQueue.main.async { done.resume() } }
+        }
+    }
+
+    @MainActor
+    func testPopupSearchRejectsRepliesFromCancelledWorkers() async throws {
+        let path = try makeDB(
+            schema + [
+                thread("old", "Old", updated: "2026-01-01"),
+                thread("new", "New", updated: "2026-01-02"),
+            ])
+        let titles = TitleLookup(databasePath: path)
+        var picks: [PopupChoice] = []
+        let popup = searchPopup()
+        popup.listingComplete = true
+        let queue = DispatchQueue(label: "test.picker.cancel")
+        let started = expectation(description: "old search started")
+        let newer = expectation(description: "replacement search started")
+        let release = DispatchSemaphore(value: 0)
+        let finish = DispatchSemaphore(value: 0)
+        defer {
+            release.signal()
+            finish.signal()
+            popup.cancelSearch()
+        }
+        popup.search.stringValue = "previous"
+        popup.searchT3("previous", recent: [], lookup: titles, supportsSearch: true, searchQueue: queue) {
+            args, request in
+            if args.first == "--list-threads" { return (true, "[]") }
+            started.fulfill()
+            guard release.wait(timeout: .now() + 5) == .success else {
+                XCTFail("Old search was never released")
+                return (false, "")
+            }
+            // A cancelled request must refuse a process launch, even if its worker was delayed.
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+            do {
+                _ = try runAndDrain(task, search: request)
+                XCTFail("Cancelled search launched a child")
+            } catch {
+                XCTAssertTrue(error is CancellationError)
+            }
+            return (true, #"["old"]"#)
+        }
+        await fulfillment(of: [started], timeout: 3)
+        popup.onPick = { picks.append($0) }
+        popup.search.stringValue = "replacement"
+        popup.searchT3("replacement", recent: [], lookup: titles, supportsSearch: true) { args, _ in
+            if args.first == "--list-threads" { return (true, "[]") }
+            newer.fulfill()
+            guard finish.wait(timeout: .now() + 5) == .success else {
+                XCTFail("New search was never released")
+                return (false, "")
+            }
+            return (true, #"["new"]"#)
+        }
+        popup.refresh(current: nil)
+        XCTAssertTrue(
+            popup.control(popup.search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        await fulfillment(of: [newer], timeout: 3)
+        release.signal()
+        await drainSearch(queue)
+        XCTAssertEqual(popup.results, [])
+        XCTAssertTrue(picks.isEmpty)
+        finish.signal()
+        for _ in 0..<200 {
+            if !picks.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(picks, [.target(.thread(id: "new"))])
+    }
+
+    @MainActor
+    func testPopupSearchTimeoutDiscardsLateResults() async throws {
+        let titles = TitleLookup(databasePath: try makeDB(schema + [thread("note", "Garden", updated: "2026-01-01")]))
+        let popup = searchPopup()
+        popup.listingComplete = true
+        let queue = DispatchQueue(label: "test.picker.timeout")
+        let release = DispatchSemaphore(value: 0)
+        defer {
+            release.signal()
+            popup.cancelSearch()
+        }
+        var picks: [PopupChoice] = []
+        popup.onPick = { picks.append($0) }
+        popup.search.stringValue = "orchid"
+        popup.searchT3(
+            "orchid", recent: [], lookup: titles, supportsSearch: true, searchQueue: queue, searchTimeout: 0.2
+        ) { args, _ in
+            if args.first == "--list-threads" { return (true, "[]") }
+            guard release.wait(timeout: .now() + 5) == .success else {
+                XCTFail("Timed-out search was never released")
+                return (false, "")
+            }
+            return (true, #"["note"]"#)
+        }
+        popup.refresh(current: nil)
+        XCTAssertTrue(
+            popup.control(popup.search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        let warning = PopupRow.header("Search incomplete · Check the destination")
+        for _ in 0..<200 {
+            if popup.rows.first == warning { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(popup.rows.first, warning)
+        release.signal()
+        await drainSearch(queue)
+        XCTAssertEqual(popup.rows.first, warning)
+        XCTAssertEqual(popup.results, [])
+        XCTAssertTrue(picks.isEmpty)
+    }
+}

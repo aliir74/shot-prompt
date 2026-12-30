@@ -832,6 +832,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     func searchT3(
         _ query: String, recent: [OpenThread], lookup: TitleLookup,
         supportsSearch: Bool = listsLinkedThreads(dispatchBin: config.dispatchBin),
+        searchQueue: DispatchQueue = .global(qos: .userInitiated),
+        searchTimeout: TimeInterval = 6,
         fetch: @escaping @Sendable ([String], SearchRequest) -> (ok: Bool, output: String) = { args, request in
             runDispatcher(
                 executable: config.dispatchBin, arguments: args,
@@ -876,17 +878,17 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
             guard let self, self.generation == request else { return }
             for linked in [false, true] {
                 let source: PickerSearch.Source = linked ? .linked : .messages
-                let lookup = SearchRequest()
+                let lookup = SearchRequest(timeout: searchTimeout)
                 self.requests.append(lookup)
                 // A child can ignore termination or leave a pipe open. Bound
                 // the UI wait independently, and accept each completion once.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + searchTimeout) { [weak self] in
                     guard let self, self.generation == request,
                         self.selection.finish(source, failed: true)
                     else { return }
                     self.searchPartArrived(term)
                 }
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                searchQueue.async { [weak self] in
                     let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
                     let response = fetch(args, lookup)
                     let output = response.ok ? response.output : ""
