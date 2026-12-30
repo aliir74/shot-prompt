@@ -230,7 +230,18 @@ struct SavedSheet: View {
     }
 }
 
-private struct SavedRow: View {
+struct SavedRow: View {
+    nonisolated static func summary(_ file: URL) -> (title: String, detail: String) {
+        guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
+        let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
+        let detail = [
+            draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
+            file.modified.formatted(date: .abbreviated, time: .shortened),
+        ]
+        .compactMap { $0 }.joined(separator: " · ")
+        return (title, detail)
+    }
+
     let file: URL
     @State private var title = ""
     @State private var detail = ""
@@ -240,14 +251,7 @@ private struct SavedRow: View {
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }.task {
             let summary = await Task.detached(priority: .utility) { [file] in
-                guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
-                let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
-                let detail = [
-                    draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
-                    file.modified.formatted(date: .abbreviated, time: .shortened),
-                ]
-                .compactMap { $0 }.joined(separator: " · ")
-                return (title, detail)
+                SavedRow.summary(file)
             }.value
             if !Task.isCancelled { (title, detail) = summary }
         }

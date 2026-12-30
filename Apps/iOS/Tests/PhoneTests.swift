@@ -1245,3 +1245,68 @@ extension PhoneTests {
         XCTAssertEqual(defaults.string(forKey: "capture"), previous)
     }
 }
+
+extension PhoneTests {
+    @MainActor func testSavedRowsDescribePendingSendsAndFallbackContent() throws {
+        let (composer, folder, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        var draft = composer.draft
+        draft.prompt = "Review these changes"
+        draft.context = ["Shared page", "More context"]
+        draft.images = [Data([1])]
+        let file = draft.file(in: folder)
+        try draft.save(in: folder)
+        let first = SavedRow.summary(file)
+        XCTAssertEqual(first.title, draft.prompt)
+        XCTAssertEqual(
+            first.detail, "Draft · Project · " + file.modified.formatted(date: .abbreviated, time: .shortened))
+        draft.prompt = ""
+        draft.submittedTo = try XCTUnwrap(composer.receiver?.url)
+        try draft.save(in: folder)
+        let pending = SavedRow.summary(file)
+        XCTAssertEqual(pending.title, "Shared page")
+        XCTAssertTrue(pending.detail.hasPrefix("Check send · Project · "))
+        draft.context = []
+        draft.target = nil
+        draft.submittedTo = nil
+        try draft.save(in: folder)
+        let images = SavedRow.summary(file)
+        XCTAssertEqual(images.title, "Shared images")
+        XCTAssertEqual(images.detail, "Draft · " + file.modified.formatted(date: .abbreviated, time: .shortened))
+        try Data("broken".utf8).write(to: file)
+        let broken = SavedRow.summary(file)
+        XCTAssertEqual(broken.title, "Unreadable draft")
+        XCTAssertTrue(broken.detail.isEmpty)
+    }
+
+    @MainActor func testSavedSheetLoadsOnlyDraftIDsAndKeepsActivePromptOnReadFailure() async throws {
+        let (composer, folder, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let original = composer.draft
+        let window = showSheet(SavedSheet(composer: composer))
+        defer { window.isHidden = true }
+        func rowCount() -> Int {
+            guard let list = descendants(UICollectionView.self, in: window).first else { return 0 }
+            return (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+        }
+        try await waitForSheet(window) { rowCount() == 1 }
+        XCTAssertTrue(composer.files.isEmpty)
+        var stored = Draft()
+        stored.prompt = "Second draft"
+        try stored.save(in: folder)
+        let corrupt = folder.appendingPathComponent(UUID().uuidString)
+        try Data([0]).write(to: corrupt)
+        try Data([0]).write(to: folder.appendingPathComponent("partial.tmp"))
+        composer.loadFiles()
+        try await waitForSheet(window) { rowCount() == 2 }
+        XCTAssertEqual(Set(composer.files), [stored.file(in: folder), corrupt])
+        XCTAssertThrowsError(try composer.load(corrupt))
+        XCTAssertEqual(composer.draft.id, original.id)
+        XCTAssertEqual(composer.draft.prompt, original.prompt)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.file(in: folder).path))
+        try composer.load(stored.file(in: folder))
+        XCTAssertEqual(composer.draft.id, stored.id)
+        XCTAssertEqual(try Draft.read(original.file(in: folder)).prompt, original.prompt)
+        composer.loadFiles()
+        try await waitForSheet(window) { rowCount() == 3 }
+        XCTAssertEqual(composer.files.count, 3)
+    }
+}
