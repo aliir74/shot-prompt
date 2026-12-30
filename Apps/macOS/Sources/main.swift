@@ -3299,7 +3299,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         DispatchQueue.global().async {
             let (ok, out) = Self.deliver(
                 app, prompt: prompt, images: images, cwd: cwd, thread: thread,
-                threadEnvironment: otherMac, modelChoice: modelChoice)
+                threadEnvironment: otherMac, modelChoice: modelChoice, services: .system)
             trace("deliver done ok=\(ok)")
             DispatchQueue.main.async {
                 let outcome = sendOutcome(
@@ -4179,53 +4179,81 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
+    struct DeliveryServices {
+        let configuration: Config
+        let staging: URL
+        var copy: ([URL], String) -> Bool
+        var canPaste: () -> Bool
+        var application: (Target) -> URL?
+        var paste: ([URL], String, URL) -> Void
+        var executable: (String) -> String?
+        var openTerminal: (URL) -> Bool
+
+        static var system: Self {
+            Self(
+                configuration: config, staging: stagedRoot,
+                copy: { images, prompt in
+                    DispatchQueue.main.sync { copyToClipboard(images: images, prompt: prompt) }
+                },
+                canPaste: {
+                    let ask = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                    return AXIsProcessTrustedWithOptions(ask)
+                },
+                application: appURL,
+                paste: { images, prompt, app in
+                    DispatchQueue.main.async { ChatPaster.paste(images: images, prompt: prompt, into: app) }
+                },
+                executable: cliPath, openTerminal: { NSWorkspace.shared.open($0) })
+        }
+    }
+
     // Sends to the target, off the main thread. A terminal or chat app gets
     // copies of the images, since the window shot is deleted when the panel goes.
-    private static func deliver(
+    static func deliver(
         _ target: Target, prompt: String, images: [URL], cwd: String,
-        thread: String?, threadEnvironment: String? = nil, modelChoice: [String: String]? = nil
+        thread: String?, threadEnvironment: String? = nil, modelChoice: [String: String]? = nil,
+        services: DeliveryServices
     )
         -> (ok: Bool, output: String)
     {
         switch target {
         case .command:
             return dispatch(
-                executable: config.dispatchBin, prompt: prompt, images: images, cwd: cwd,
-                environment: config.environment, home: config.home, thread: thread,
+                executable: services.configuration.dispatchBin, prompt: prompt, images: images, cwd: cwd,
+                environment: services.configuration.environment, home: services.configuration.home, thread: thread,
                 threadEnvironment: threadEnvironment, modelChoice: modelChoice)
         case .clipboard:
-            let copied = DispatchQueue.main.sync { copyToClipboard(images: images, prompt: prompt) }
+            let copied = services.copy(images, prompt)
             return copied ? (true, "") : (false, "cannot read the screenshot")
         case .claudeApp, .chatGPT:
             // Without Accessibility the keys cannot reach the app: say so and keep what you typed.
-            let ask = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            guard AXIsProcessTrustedWithOptions(ask) else {
+            guard services.canPaste() else {
                 return (false, accessibilityFailure)
             }
         case .claudeCode, .codex, .cursorAgent:
             break
         }
-        pruneStaged(in: stagedRoot, now: Date(), maxAge: 24 * 3600)
-        let folder = stagedRoot.appendingPathComponent(UUID().uuidString)
+        pruneStaged(in: services.staging, now: Date(), maxAge: 24 * 3600)
+        let folder = services.staging.appendingPathComponent(UUID().uuidString)
         let staged: [URL]
         do { staged = try stageImages(images, in: folder) } catch { return (false, error.localizedDescription) }
         if target.isChatApp {
-            guard let app = appURL(target) else {
+            guard let app = services.application(target) else {
                 return (false, "\(target.title) is not installed")
             }
-            DispatchQueue.main.async { ChatPaster.paste(images: staged, prompt: prompt, into: app) }
+            services.paste(staged, prompt, app)
             return (true, "")
         }
         let script = folder.appendingPathComponent("ShotPrompt.command")
         let text = terminalScript(
-            target, executable: target.executable.flatMap(cliPath), prompt: prompt,
+            target, executable: target.executable.flatMap(services.executable), prompt: prompt,
             images: staged, cwd: cwd)
         do {
             try text.write(to: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         } catch { return (false, error.localizedDescription) }
         // The default app for .command files: Terminal, or iTerm or another that took them.
-        return NSWorkspace.shared.open(script) ? (true, "") : (false, "could not open a terminal")
+        return services.openTerminal(script) ? (true, "") : (false, "could not open a terminal")
     }
 
     private func dismiss() {
