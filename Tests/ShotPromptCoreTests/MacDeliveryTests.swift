@@ -931,3 +931,87 @@ extension T3PasteTests {
         XCTAssertFalse(panel.isVisible)
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testComposerBecomesReplyAndRejectsEarlierTurnResults() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let image = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: image)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for title in [nil, "Review", String(repeating: "Long title ", count: 12)] as [String?] {
+            let owner = Controller(
+                captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+            defer { owner.closeMirror() }
+            let now = Date()
+            let thread = OpenThread(id: "fixture", title: title ?? "New", project: "Demo")
+            let destination = title == nil ? SendTarget.newThread(root: root.path) : thread.target
+            let start = try XCTUnwrap(
+                mirrorStart(ok: true, output: "http://127.0.0.1:3773/e/fixture", target: destination, mirrors: true))
+            let typed = "Question\nsecond line"
+            let prompt = typed + "\nprivate context"
+            func prepare() -> Bool {
+                owner.prepareMirror(
+                    start, typed: typed, prompt: prompt, started: now,
+                    toThread: title != nil, sentTo: destination)
+            }
+            XCTAssertFalse(prepare())
+            let (panel, field) = owner.buildPromptPanel(
+                capture: image, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+                visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+            ) { _ in }
+            let content = try XCTUnwrap(panel.contentView)
+            owner.pickerDataArrived(projects: [], threads: title == nil ? [] : [thread], for: field)
+            owner.replaceAttachments(context: CaptureContext(appName: "Fixture"), images: [])
+            XCTAssertTrue(content.subviews.contains { $0 is ChipButton })
+            field.string = typed
+            field.isEditable = false
+            XCTAssertTrue(prepare())
+            XCTAssertEqual(owner.target, thread.target)
+            XCTAssertEqual(owner.mirror?.prompt, prompt)
+            XCTAssertEqual(owner.mirror?.toThread, title != nil)
+            XCTAssertTrue(field.isEditable)
+            XCTAssertEqual(field.string, "")
+            XCTAssertEqual(field.placeholder, "Type a follow-up")
+            XCTAssertFalse(content.subviews.contains { $0 is ChipButton })
+            let header = try XCTUnwrap(
+                content.subviews.compactMap { $0 as? NSTextField }.first {
+                    $0.toolTip?.hasPrefix(typed) == true
+                })
+            XCTAssertTrue(header.stringValue.hasPrefix("Question second line\n"))
+            XCTAssertFalse(header.stringValue.contains("private context"))
+            if let title {
+                XCTAssertEqual(header.toolTip, typed + "\nin " + title + " · Demo")
+                if title.count > 100 { XCTAssertFalse(header.stringValue.contains(title)) }
+            }
+            let first = owner.mirrorGen
+            let answer = ReplySnapshot(
+                runStatus: "completed",
+                items: [
+                    ReplyItem(type: "assistant_message", status: "completed", text: "First answer")
+                ])
+            _ = owner.applyMirrorPoll(answer, generation: first, now: now.addingTimeInterval(1))
+            field.string = "Next"
+            XCTAssertTrue(
+                owner.prepareMirror(
+                    start, typed: "Next", prompt: "Next", started: now.addingTimeInterval(2),
+                    toThread: true, sentTo: thread.target))
+            XCTAssertEqual(owner.mirror?.turns.count, 1)
+            XCTAssertEqual(owner.mirror?.turns.first?.prompt, typed)
+            XCTAssertEqual(owner.mirror?.turns.first?.markdown, "First answer")
+            XCTAssertEqual(owner.mirror?.typed, "Next")
+            XCTAssertEqual(field.string, "")
+            XCTAssertFalse(owner.applyMirrorPoll(answer, generation: first, now: now.addingTimeInterval(3)))
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertFalse(panel.isKeyWindow)
+            let close = try XCTUnwrap(content.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "Close" })
+            XCTAssertTrue(close.sendAction(close.action, to: owner))
+            XCTAssertNil(owner.mirror)
+            XCTAssertNil(owner.field)
+            XCTAssertNil(panel.onSettleKey)
+            XCTAssertNil(panel.onMouseDown)
+        }
+    }
+}

@@ -3515,8 +3515,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 if let m = mirrorStart(ok: ok, output: out, target: sentTo, mirrors: mirrors) {
                     var toThread = false
                     if case .thread = sentTo { toThread = true }
-                    self.startMirror(
+                    if self.prepareMirror(
                         m, typed: typed, prompt: prompt, started: started, toThread: toThread, sentTo: sentTo)
+                    {
+                        self.pollMirror()
+                    }
                     return
                 }
                 switch outcome {
@@ -3589,14 +3592,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         return true
     }
 
-    private func startMirror(
+    // Install the turn before starting its first asynchronous database read.
+    func prepareMirror(
         _ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool,
         sentTo: SendTarget
-    ) {
-        guard let p = panel, let f = field, let content = p.contentView else { return }
+    ) -> Bool {
+        guard let p = panel, let f = field, let content = p.contentView else { return false }
         if beginFollowUp(m, typed: typed, prompt: prompt, started: started, shown: Date(), field: f) {
-            pollMirror()
-            return
+            return true
         }
         // First: from now on the resign-key observer makes the panel give the keys up for good.
         beginMirror(
@@ -3725,7 +3728,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         fitPrompt()
         showReply(replyView(nil, waited: 0, toThread: toThread))
-        pollMirror()
+        return true
     }
 
     // After a send the keys stay where they are: in the follow-up box when
