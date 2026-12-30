@@ -1,3 +1,5 @@
+import AppKit
+import ApplicationServices
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
@@ -250,5 +252,132 @@ extension CaptureExtrasTests {
                     return false
                 })
         }
+    }
+}
+
+extension CaptureExtrasTests {
+    func testLocalServerLookupRequiresOneListenerAndOneFolder() {
+        let page = WindowInfo(document: "http://localhost:8080/test", webURL: "http://localhost:8081")
+        var calls = [[String]]()
+        let folder = Controller.serverFolder(page) { task in
+            XCTAssertEqual(task.executableURL?.path, "/usr/sbin/lsof")
+            calls.append(task.arguments ?? [])
+            return Data((calls.count == 1 ? "p92\nf1\np92\nf2" : "p92\nfcwd\nn/tmp/a b").utf8)
+        }
+        XCTAssertEqual(folder, "/tmp/a b")
+        XCTAssertEqual(calls, [["-nP", "-iTCP:8080", "-sTCP:LISTEN", "-Fp"], ["-a", "-p", "92", "-d", "cwd", "-Fn"]])
+        XCTAssertNil(
+            Controller.serverFolder(WindowInfo(document: "https://example.org:8080")) { _ in
+                XCTFail("Remote addresses must not trigger process lookup")
+                return Data()
+            })
+        let fallback = WindowInfo(webURL: "http://127.0.0.1:4321")
+        for output in ["", "p1\np2"] {
+            XCTAssertNil(
+                Controller.serverFolder(fallback) { task in
+                    XCTAssertEqual(task.arguments?[1], "-iTCP:4321")
+                    return Data(output.utf8)
+                })
+        }
+        XCTAssertNil(Controller.serverFolder(fallback) { _ in throw CocoaError(.fileReadUnknown) })
+        XCTAssertNil(
+            Controller.serverFolder(fallback) { task in
+                Data((task.arguments?.first == "-a" ? "n/tmp/a\nn/tmp/b" : "p1").utf8)
+            })
+    }
+
+    func testContextSkipsAccessibilityWhenDisabledOrDenied() {
+        let app = NSRunningApplication.current
+        var settings = ContextSettings.defaults
+        settings.title = false
+        settings.url = false
+        settings.element = false
+        settings.autoProject = false
+        for enabled in [false, true] {
+            settings.title = enabled
+            var checked = false
+            let info = Controller.readWindow(
+                app, settings: settings,
+                trusted: {
+                    checked = true
+                    return false
+                },
+                attribute: { _, _ in
+                    XCTFail("Unexpected accessibility read")
+                    return nil
+                })
+            XCTAssertEqual(checked, enabled)
+            XCTAssertEqual(info.appName, app.localizedName)
+            XCTAssertEqual(info.bundleID, app.bundleIdentifier)
+            XCTAssertNil(info.title)
+            XCTAssertNil(info.document)
+            XCTAssertNil(info.webURL)
+        }
+    }
+
+    func testWindowContextPrefersDocumentThenNearestWebArea() {
+        let root = AXUIElementCreateApplication(101)
+        let child = AXUIElementCreateApplication(102)
+        let sibling = AXUIElementCreateApplication(103)
+        let deep = AXUIElementCreateApplication(104)
+        let page = "https://example.org/path"
+        for document in [page, nil] {
+            for asURL in [false, true] {
+                let info = Controller.readWindow(
+                    .current, settings: .defaults, trusted: { true }, now: { 0 },
+                    attribute: { node, name in
+                        switch name {
+                        case kAXFocusedWindowAttribute: return root
+                        case kAXTitleAttribute: return "Tab" as NSString
+                        case kAXDocumentAttribute: return document as NSString?
+                        case kAXChildrenAttribute:
+                            XCTAssertNil(document)
+                            if node === root { return [child, sibling] as NSArray }
+                            if node === child { return [deep] as NSArray }
+                            return nil
+                        case kAXRoleAttribute:
+                            XCTAssertNil(document)
+                            XCTAssertFalse(node === deep)
+                            return (node === sibling ? "AXWebArea" : "AXGroup") as NSString
+                        case "AXURL":
+                            if asURL { return NSURL(string: page) }
+                            return page as NSString
+                        default:
+                            XCTFail(name)
+                            return nil
+                        }
+                    })
+                XCTAssertEqual(info.title, "Tab")
+                XCTAssertEqual(info.document, document)
+                XCTAssertEqual(info.webURL, document == nil ? page : nil)
+            }
+        }
+    }
+
+    func testMalformedWindowAndCyclicAccessibilityTree() {
+        let missing = Controller.readWindow(
+            .current, settings: .defaults, trusted: { true }, now: { 0 },
+            attribute: { _, name in
+                XCTAssertEqual(name, kAXFocusedWindowAttribute)
+                return "invalid" as NSString
+            })
+        XCTAssertNil(missing.title)
+        let root = AXUIElementCreateApplication(101)
+        var visits = 0
+        var childReads = 0
+        let info = Controller.readWindow(
+            .current, settings: .defaults, trusted: { true }, now: { 0 },
+            attribute: { _, name in
+                if name == kAXFocusedWindowAttribute { return root }
+                if name == kAXRoleAttribute { visits += 1 }
+                if name == kAXChildrenAttribute {
+                    childReads += 1
+                    return [root, root] as NSArray
+                }
+                return nil
+            })
+        XCTAssertNil(info.webURL)
+        XCTAssertEqual(visits, webAreaSearchLimit)
+        XCTAssertEqual(childReads, webAreaSearchLimit / 2)
     }
 }

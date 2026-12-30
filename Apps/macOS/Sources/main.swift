@@ -1635,19 +1635,24 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // AXDocument (a browser's page address, a document app's file), else the
     // address of the page in its web area (Electron apps). Safari shows its
     // address to neither. Without the Accessibility grant, only the app.
-    private static func readWindow(_ app: NSRunningApplication, settings: ContextSettings) -> WindowInfo {
+    static func readWindow(
+        _ app: NSRunningApplication, settings: ContextSettings,
+        trusted: () -> Bool = AXIsProcessTrusted,
+        now: () -> TimeInterval = CFAbsoluteTimeGetCurrent,
+        attribute: (AXUIElement, String) -> CFTypeRef? = axValue
+    ) -> WindowInfo {
         var w = WindowInfo(appName: app.localizedName, bundleID: app.bundleIdentifier)
-        guard settings.needsAccessibility, AXIsProcessTrusted() else { return w }
+        guard settings.needsAccessibility, trusted() else { return w }
         let a = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(a, 0.5)
-        guard let focused = axValue(a, kAXFocusedWindowAttribute),
+        guard let focused = attribute(a, kAXFocusedWindowAttribute),
             CFGetTypeID(focused) == AXUIElementGetTypeID()
         else { return w }
         let win = focused as! AXUIElement
-        w.title = axValue(win, kAXTitleAttribute) as? String
-        w.document = axValue(win, kAXDocumentAttribute) as? String
+        w.title = attribute(win, kAXTitleAttribute) as? String
+        w.document = attribute(win, kAXDocumentAttribute) as? String
         if cleanURL(w.document, keepQuery: true) == nil {
-            w.webURL = webAreaURL(in: win)
+            w.webURL = webAreaURL(in: win, now: now, attribute: attribute)
         }
         return w
     }
@@ -1735,35 +1740,41 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     // The first web area's address, breadth first, within a bounded walk.
-    private static func webAreaURL(in window: AXUIElement) -> String? {
+    private static func webAreaURL(
+        in window: AXUIElement, now: () -> TimeInterval, attribute: (AXUIElement, String) -> CFTypeRef?
+    ) -> String? {
         var queue = ArraySlice([window])
         var visited = 0
-        let deadline = Date().addingTimeInterval(webAreaSearchSeconds)
-        while let e = queue.popFirst(), visited < webAreaSearchLimit, Date() < deadline {
+        let deadline = now() + webAreaSearchSeconds
+        while let e = queue.popFirst(), visited < webAreaSearchLimit, now() < deadline {
             visited += 1
-            if axValue(e, kAXRoleAttribute) as? String == "AXWebArea", let u = axValue(e, "AXURL") {
+            if attribute(e, kAXRoleAttribute) as? String == "AXWebArea", let u = attribute(e, "AXURL") {
                 return (u as? URL)?.absoluteString ?? u as? String
             }
-            queue.append(contentsOf: axValue(e, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+            let remaining = webAreaSearchLimit - visited - queue.count
+            if remaining > 0, let children = attribute(e, kAXChildrenAttribute) as? [AXUIElement] {
+                queue.append(contentsOf: children.prefix(remaining))
+            }
         }
         return nil
     }
 
     // The folder of the server behind a localhost page, through lsof.
-    private static func serverFolder(_ w: WindowInfo) -> String? {
+    static func serverFolder(
+        _ w: WindowInfo, run: (Process) throws -> Data = { try runAndDrain($0, output: Pipe()) }
+    ) -> String? {
+        func lsof(_ arguments: [String]) -> String {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+            task.arguments = arguments
+            task.standardError = FileHandle.nullDevice
+            guard let data = try? run(task) else { return "" }
+            return String(decoding: data, as: UTF8.self)
+        }
         guard let port = localPort(w.document) ?? localPort(w.webURL),
             let pid = lsofField(lsof(["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp"]), "p")
         else { return nil }
         return lsofField(lsof(["-a", "-p", pid, "-d", "cwd", "-Fn"]), "n")
-    }
-
-    private static func lsof(_ arguments: [String]) -> String {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        task.arguments = arguments
-        task.standardError = FileHandle.nullDevice
-        guard let data = try? runAndDrain(task, output: Pipe()) else { return "" }
-        return String(decoding: data, as: UTF8.self)
     }
 
     // Shows the context in the open panel and lets the window pick the project.
