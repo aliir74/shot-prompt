@@ -15,7 +15,18 @@ final class ModelBar: NSView {
     var enabled = true { didSet { render() } }
     var choice: [String: String]? { catalog?.selection }
 
-    init(width: CGFloat) {
+    typealias Fetch = @Sendable (String, SearchRequest) -> (ok: Bool, output: String)
+    private let fetch: Fetch
+
+    init(
+        width: CGFloat,
+        fetch: @escaping Fetch = { folder, request in
+            runDispatcher(
+                executable: config.dispatchBin, arguments: ["--list-models", "--cwd", folder],
+                environment: config.environment, home: config.home, search: request)
+        }
+    ) {
+        self.fetch = fetch
         super.init(frame: NSRect(x: 14, y: PanelMetrics.footerHeight, width: width - 28, height: 38))
         for button in [model, effort, reset] {
             button.isBordered = false
@@ -63,10 +74,8 @@ final class ModelBar: NSView {
         loadError = nil
         lookup = request
         render()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let response = runDispatcher(
-                executable: config.dispatchBin, arguments: ["--list-models", "--cwd", folder],
-                environment: config.environment, home: config.home, search: request)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, fetch] in
+            let response = fetch(folder, request)
             let json = response.output.split(separator: "\n").last { $0.hasPrefix("{") } ?? ""
             let parsed = response.ok ? try? JSONDecoder().decode(ThreadModels.self, from: Data(json.utf8)) : nil
             DispatchQueue.main.async {

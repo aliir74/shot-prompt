@@ -17,6 +17,7 @@ let package = Package(
             name: "ShotPrompt", dependencies: ["ShotPromptCore", "ShotPromptKit", "ShotPromptPresentation"],
             path: "Apps/macOS/Sources"),
         .testTarget(
-            name: "ShotPromptCoreTests", dependencies: ["ShotPromptCore", "ShotPromptKit", "ShotPromptPresentation"]),
+            name: "ShotPromptCoreTests",
+            dependencies: ["ShotPrompt", "ShotPromptCore", "ShotPromptKit", "ShotPromptPresentation"]),
     ]
 )
