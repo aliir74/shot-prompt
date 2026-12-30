@@ -402,6 +402,12 @@ extension T3PasteTests {
         }
         let context = CaptureContext(windowShot: whole)
         owner.replaceAttachments(context: context, images: [second])
+        let retired = chips()
+        owner.replaceAttachments(context: context, images: [second])
+        for button in retired {
+            XCTAssertTrue(button.sendAction(button.action, to: owner))
+            XCTAssertNil(shown)
+        }
         let (old, stale) = try preview(XCTUnwrap(chips().first))
         let (current, remove) = try preview(XCTUnwrap(chips().last))
         close(old)

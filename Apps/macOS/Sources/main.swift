@@ -1930,7 +1930,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    @objc private func previewMain() {
+    @objc private func thumbnailClicked(_ gesture: NSClickGestureRecognizer) {
+        guard let view = gesture.view else { return }
+        previewMain(view)
+    }
+
+    private func previewMain(_ sender: NSView) {
+        guard sender === thumbnail else { return }
         guard let url = image, let t = thumbnail else { return }
         showPreview(url, from: t, onRemove: nil)
     }
@@ -2054,9 +2060,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Keys on the thumbnail: Space shows the capture; the first capture
     // can't be removed (Esc drops the whole panel).
     private func stopKeyed(_ v: NSView, _ key: ChipKey, _ event: NSEvent) {
+        guard v === thumbnail else { return }
         if mirror == nil { armIdle() }
         switch key {
-        case .remove where event.keyCode == 49: previewMain()
+        case .remove where event.keyCode == 49: previewMain(v)
         case .remove: NSSound.beep()
         case .previous: moveFocus(from: v, by: -1)
         case .next: moveFocus(from: v, by: 1)
@@ -2550,11 +2557,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         iv.imageScaling = .scaleProportionallyUpOrDown
         iv.autoresizingMask = [.minYMargin]
         iv.toolTip = "Click to see the capture"
-        iv.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(previewMain)))
+        iv.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(thumbnailClicked(_:))))
         iv.setAccessibilityElement(true)
         iv.setAccessibilityRole(.button)
         iv.setAccessibilityLabel("Capture 1, always sent. Space to show")
-        iv.onPress = { [weak self] in self?.previewMain() }
+        iv.onPress = { [weak self, weak iv] in if let iv { self?.previewMain(iv) } }
         iv.onKey = { [weak self, weak iv] key, event in
             guard let self, let iv else { return }
             self.stopKeyed(iv, key, event)
@@ -3545,16 +3552,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             alignTop: false)
         thumbnail?.frameCapture(radius: 4)
         let x = 12 + MirrorMetrics.thumbWidth + 10
-        let close = FirstMouseButton(
-            image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")!,
-            target: self, action: #selector(closeMirror))
-        close.isBordered = false
-        close.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
-        close.contentTintColor = .tertiaryLabelColor
-        close.frame = NSRect(x: PanelMetrics.width - 12 - 18, y: top - 24, width: 18, height: 18)
-        close.autoresizingMask = [.minYMargin]
-        close.toolTip = "Close"
-        content.addSubview(close)
+        let close = installCloseButton(in: content, top: top)
         // The prompt as sent on one line, and under it where the reply comes from.
         let label = NSTextField(labelWithString: "")
         let labelWidth = close.frame.minX - 8 - x
@@ -3608,7 +3606,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         label.autoresizingMask = [.minYMargin]
         content.addSubview(label)
         sentLabel = label
-        closeButton = close
 
         let copy = installReplyControls(in: content, status: status)
 
@@ -3660,7 +3657,27 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if p.isKeyWindow { p.makeFirstResponder(f) }
     }
 
-    @objc func closeMirror() { dismiss() }
+    func installCloseButton(in content: NSView, top: CGFloat) -> NSButton {
+        let close = FirstMouseButton(
+            image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")!,
+            target: self, action: #selector(closeReplyClicked(_:)))
+        close.isBordered = false
+        close.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        close.contentTintColor = .tertiaryLabelColor
+        close.frame = NSRect(x: PanelMetrics.width - 12 - 18, y: top - 24, width: 18, height: 18)
+        close.autoresizingMask = [.minYMargin]
+        close.toolTip = "Close"
+        content.addSubview(close)
+        closeButton = close
+        return close
+    }
+
+    @objc private func closeReplyClicked(_ sender: NSButton) {
+        guard sender === closeButton else { return }
+        closeMirror()
+    }
+
+    func closeMirror() { dismiss() }
 
     // `Settle` or Cmd+Shift+S: settle the thread in T3, as its own Settle
     // button does, then close the panel. A refusal stays on the status line.
@@ -3828,6 +3845,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // Opens or closes an earlier reply. The line stays where it was on screen.
     @objc private func toggleFold(_ sender: FoldButton) {
+        guard replyStack?.arrangedSubviews.contains(where: { $0 === sender }) == true else { return }
         if openTurns.remove(sender.turn) == nil { openTurns.insert(sender.turn) }
         drawBlocks(markdown: mirrorView?.markdown ?? "")
         fitPrompt()

@@ -316,13 +316,22 @@ extension MacControlsTests {
         let prompt = try XCTUnwrap(owner.blockView(.prompt("Follow up")) as? NSStackView)
         XCTAssertTrue(prompt.arrangedSubviews.first is NSBox)
         XCTAssertEqual((prompt.arrangedSubviews.last as? NSTextField)?.stringValue, "You: Follow up")
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+        _ = owner.installReplyControls(in: content, status: nil)
+        let scroll = try XCTUnwrap(content.subviews.compactMap { $0 as? NSScrollView }.first)
+        let stack = try XCTUnwrap(scroll.documentView?.subviews.compactMap { $0 as? NSStackView }.first)
         for open in [false, true] {
             let block = MarkdownBlock.fold(turn: 3, summary: "Earlier", open: open)
             let button = try XCTUnwrap(owner.blockView(block) as? FoldButton)
+            stack.addArrangedSubview(button)
             XCTAssertEqual(button.turn, 3)
             XCTAssertEqual(button.attributedTitle.string, open ? "▾ Earlier" : "▸ Earlier")
             XCTAssertEqual(button.toolTip, open ? "Hide this reply" : "Show this reply")
             XCTAssertTrue(button.target === owner)
+            XCTAssertTrue(button.sendAction(button.action, to: button.target))
+            XCTAssertEqual(owner.openTurns.contains(3), !open)
+            stack.removeArrangedSubview(button)
+            button.removeFromSuperview()
             XCTAssertTrue(button.sendAction(button.action, to: button.target))
             XCTAssertEqual(owner.openTurns.contains(3), !open)
         }
@@ -555,6 +564,13 @@ extension MacControlsTests {
         XCTAssertTrue(open.sendAction(open.action, to: open.target))
         XCTAssertEqual(Array(destinations.dropFirst()), [link, link])
         XCTAssertEqual(handlers, [nil, app, nil])
+        let oldCopy = try XCTUnwrap(content.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Copy" })
+        _ = owner.installReplyControls(in: content, status: status)
+        board.setString("unchanged", forType: .string)
+        XCTAssertTrue(oldCopy.sendAction(oldCopy.action, to: oldCopy.target))
+        XCTAssertTrue(open.sendAction(open.action, to: open.target))
+        XCTAssertEqual(board.string(forType: .string), "unchanged")
+        XCTAssertEqual(handlers, [nil, app, nil])
     }
 }
 
@@ -593,6 +609,7 @@ extension MacControlsTests {
             return try XCTUnwrap(content.subviews.compactMap { $0 as? NSButton }.last { $0.title == "Settle" })
         }
         let first = try present("first")
+        let oldClose = owner.installCloseButton(in: content, top: 400)
         XCTAssertFalse(first.isHidden)
         XCTAssertTrue(first.sendAction(first.action, to: first.target))
         XCTAssertTrue(first.isHidden)
@@ -613,6 +630,10 @@ extension MacControlsTests {
         XCTAssertEqual(resets, 1)
         for view in content.subviews where view !== status { view.removeFromSuperview() }
         let second = try present("second")
+        _ = owner.installCloseButton(in: content, top: 400)
+        XCTAssertTrue(oldClose.sendAction(oldClose.action, to: oldClose.target))
+        XCTAssertEqual(owner.mirror?.threadID, "second")
+        XCTAssertEqual(resets, 1)
         XCTAssertTrue(first.sendAction(first.action, to: first.target))
         XCTAssertEqual(requests.count, 2)
         XCTAssertFalse(second.isHidden)
@@ -627,6 +648,9 @@ extension MacControlsTests {
         XCTAssertEqual(resets, 2)
         XCTAssertTrue(second.sendAction(second.action, to: second.target))
         XCTAssertEqual(requests.count, 3)
+        let activeClose = owner.installCloseButton(in: content, top: 400)
+        XCTAssertTrue(activeClose.sendAction(activeClose.action, to: activeClose.target))
+        XCTAssertEqual(resets, 3)
     }
 }
 
