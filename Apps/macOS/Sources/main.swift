@@ -1609,7 +1609,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let region = captureRegion(of: image)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var w = Self.readWindow(app, settings: settings)
-            if settings.element, let r = region { w.element = Self.element(at: center(r), in: app) }
+            if settings.element, let r = region {
+                w.element = Self.element(at: center(r), appPID: app.processIdentifier)
+            }
             if settings.windowShot, CGPreflightScreenCaptureAccess() {
                 w.windowShot = Self.windowShot(of: app, region: region, capture: image)
             }
@@ -1659,26 +1661,34 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The element under a point, with its ancestors, when it belongs to the
     // captured app (and not, say, the icon this app shows over the capture).
-    private static func element(at point: CGPoint, in app: NSRunningApplication) -> String? {
-        guard AXIsProcessTrusted() else { return nil }
+    static func element(
+        at point: CGPoint, appPID: pid_t,
+        trusted: () -> Bool = AXIsProcessTrusted,
+        hitTest: (AXUIElement, Float, Float, UnsafeMutablePointer<AXUIElement?>) -> AXError =
+            AXUIElementCopyElementAtPosition,
+        owner: (AXUIElement, UnsafeMutablePointer<pid_t>) -> AXError = AXUIElementGetPid,
+        attribute: (AXUIElement, String) -> CFTypeRef? = axValue
+    ) -> String? {
+        guard appPID > 0, trusted() else { return nil }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.5)
-        var hit: AXUIElement?
-        var pid: pid_t = 0
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-            let first = hit, AXUIElementGetPid(first, &pid) == .success, pid == app.processIdentifier
-        else { return nil }
+        var node: AXUIElement?
+        guard hitTest(system, Float(point.x), Float(point.y), &node) == .success else { return nil }
         var nodes: [ElementInfo] = []
-        var node: AXUIElement? = first
         while let e = node, nodes.count < 8 {
+            var pid: pid_t = 0
+            guard owner(e, &pid) == .success, pid == appPID else { break }
+            let role = attribute(e, kAXRoleAttribute) as? String
+            // Only static text can name itself by value. Never request typed field contents.
+            let value = role == kAXStaticTextRole ? attribute(e, kAXValueAttribute) as? String : nil
             nodes.append(
                 ElementInfo(
-                    role: axValue(e, kAXRoleAttribute) as? String, subrole: axValue(e, kAXSubroleAttribute) as? String,
-                    title: axValue(e, kAXTitleAttribute) as? String,
-                    label: axValue(e, kAXDescriptionAttribute) as? String,
-                    value: axValue(e, kAXValueAttribute) as? String, domID: axValue(e, "AXDOMIdentifier") as? String,
-                    classes: axValue(e, "AXDOMClassList") as? [String] ?? []))
-            node = axValue(e, kAXParentAttribute).flatMap {
+                    role: role, subrole: attribute(e, kAXSubroleAttribute) as? String,
+                    title: attribute(e, kAXTitleAttribute) as? String,
+                    label: attribute(e, kAXDescriptionAttribute) as? String,
+                    value: value, domID: attribute(e, "AXDOMIdentifier") as? String,
+                    classes: attribute(e, "AXDOMClassList") as? [String] ?? []))
+            node = attribute(e, kAXParentAttribute).flatMap {
                 CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
             }
         }

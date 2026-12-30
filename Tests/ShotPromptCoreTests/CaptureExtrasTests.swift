@@ -411,3 +411,101 @@ extension CaptureExtrasTests {
         }
     }
 }
+
+extension CaptureExtrasTests {
+    func testElementRejectsUntrustedMissingAndForeignHitsBeforeReadingAttributes() {
+        XCTAssertNil(
+            Controller.element(
+                at: .zero, appPID: -1,
+                trusted: {
+                    XCTFail("Invalid process must short-circuit before the trust check")
+                    return false
+                }))
+        enum Failure: CaseIterable { case denied, hitError, missing, unknownOwner, foreign }
+        for failure in Failure.allCases {
+            let result = Controller.element(
+                at: CGPoint(x: 14, y: 25), appPID: 101, trusted: { failure != .denied },
+                hitTest: { _, x, y, hit in
+                    XCTAssertNotEqual(failure, .denied)
+                    XCTAssertEqual(x, 14)
+                    XCTAssertEqual(y, 25)
+                    if failure == .hitError { return .cannotComplete }
+                    if failure != .missing { hit.pointee = AXUIElementCreateApplication(101) }
+                    return .success
+                },
+                owner: { _, pid in
+                    XCTAssertTrue(failure == .unknownOwner || failure == .foreign)
+                    pid.pointee = failure == .foreign ? 202 : 101
+                    return failure == .unknownOwner ? .cannotComplete : .success
+                },
+                attribute: { _, name in
+                    XCTFail("Read \(name) without an owned hit")
+                    return nil
+                })
+            XCTAssertNil(result)
+        }
+    }
+
+    func testElementSkipsEditableValuesAndStopsAtForeignParent() {
+        let field = AXUIElementCreateApplication(101)
+        let group = AXUIElementCreateApplication(102)
+        let foreign = AXUIElementCreateApplication(103)
+        let result = Controller.element(
+            at: .zero, appPID: 101, trusted: { true },
+            hitTest: { _, _, _, hit in
+                hit.pointee = field
+                return .success
+            },
+            owner: { node, pid in
+                pid.pointee = node === foreign ? 202 : 101
+                return .success
+            },
+            attribute: { node, name in
+                XCTAssertFalse(node === foreign)
+                switch name {
+                case kAXRoleAttribute: return (node === field ? "AXTextField" : "AXGroup") as NSString
+                case kAXSubroleAttribute: return node === field ? "AXSecureTextField" as NSString : nil
+                case kAXValueAttribute:
+                    XCTFail("Requested an editable or container value")
+                    return nil
+                case kAXDescriptionAttribute: return node === group ? "Sign in" as NSString : nil
+                case kAXParentAttribute: return node === field ? group : foreign
+                case "AXDOMIdentifier": return node === field ? "login" as NSString : nil
+                case "AXDOMClassList": return node === field ? ["input"] as NSArray : nil
+                default: return nil
+                }
+            })
+        XCTAssertEqual(result, "TextField #login .input in Group “Sign in”")
+    }
+
+    func testElementReadsStaticTextAndBoundsParentTraversal() {
+        let label = AXUIElementCreateApplication(101)
+        for cyclic in [true, false] {
+            var reads = 0
+            let result = Controller.element(
+                at: .zero, appPID: 101, trusted: { true },
+                hitTest: { _, _, _, hit in
+                    hit.pointee = label
+                    return .success
+                },
+                owner: { _, pid in
+                    pid.pointee = 101
+                    return .success
+                },
+                attribute: { _, name in
+                    switch name {
+                    case kAXRoleAttribute: return "AXStaticText" as NSString
+                    case kAXValueAttribute:
+                        reads += 1
+                        return "Ready" as NSString
+                    case kAXParentAttribute:
+                        if cyclic { return label }
+                        return "invalid" as NSString
+                    default: return nil
+                    }
+                })
+            XCTAssertEqual(reads, cyclic ? 8 : 1)
+            XCTAssertEqual(result, cyclic ? "StaticText “Ready” in StaticText “Ready”" : "StaticText “Ready”")
+        }
+    }
+}
