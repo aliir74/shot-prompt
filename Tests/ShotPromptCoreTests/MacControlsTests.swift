@@ -183,6 +183,8 @@ extension MacControlsTests {
         _ = NSApplication.shared
         let frame = NSRect(x: 0, y: 0, width: 240, height: 60)
         let editor = PromptTextView(frame: frame)
+        // Match the compose panel’s TextKit 1 layout path.
+        _ = editor.layoutManager
         editor.font = .systemFont(ofSize: 14)
         editor.textContainerInset = NSSize(width: 4, height: 8)
         let empty = try pixels(editor)
@@ -207,6 +209,7 @@ extension MacControlsTests {
         chip.highlight(true)
         XCTAssertNotEqual(try pixels(chip), normal)
         chip.highlight(false)
+        XCTAssertEqual(try pixels(chip), normal)
         chip.isBordered = true
         XCTAssertNotEqual(try pixels(chip), normal)
 

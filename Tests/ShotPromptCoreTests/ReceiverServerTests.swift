@@ -4,30 +4,32 @@ import XCTest
 @testable import ShotPromptCore
 
 final class ReceiverServerTests: XCTestCase {
-    // A port the OS just handed out, so parallel CI jobs never collide on it.
-    func freePort() -> UInt16 {
+    // Hold a bound socket without listening for the connection-refused probe.
+    private func reservedPort() throws -> UInt16 {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        defer { Darwin.close(fd) }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        addTeardownBlock { Darwin.close(fd) }
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_addr.s_addr = inet_addr("127.0.0.1")
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        withUnsafeMutablePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                _ = Darwin.bind(fd, $0, len)
-                _ = Darwin.getsockname(fd, $0, &len)
+        try withUnsafeMutablePointer(to: &addr) { ptr in
+            try ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                guard Darwin.bind(fd, $0, len) == 0, Darwin.getsockname(fd, $0, &len) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
             }
         }
         return UInt16(bigEndian: addr.sin_port)
     }
 
-    // Starts a server and waits until it listens.
+    // Let the listener claim an ephemeral port atomically and keep it until teardown.
     func startServer(
-        port: UInt16, maxBody: Int = maxReceiverBody,
+        maxBody: Int = maxReceiverBody,
         onReply: ((HTTPRequest?, HTTPResponse) -> Void)? = nil,
         handler: @escaping (HTTPRequest) -> HTTPResponse
-    ) throws -> ReceiverServer {
-        let server = try ReceiverServer(port: port, maxBody: maxBody, onReply: onReply, handler: handler)
+    ) throws -> UInt16 {
+        let server = try ReceiverServer(port: 0, maxBody: maxBody, onReply: onReply, handler: handler)
         let ready = expectation(description: "ready")
         server.start { error in
             XCTAssertNil(error)
@@ -35,7 +37,7 @@ final class ReceiverServerTests: XCTestCase {
         }
         wait(for: [ready], timeout: 5)
         addTeardownBlock { server.stop() }
-        return server
+        return try XCTUnwrap(server.listener.port).rawValue
     }
 
     // Sends raw bytes (optionally in two writes, or half-closing early) and returns the reply.
@@ -67,8 +69,7 @@ final class ReceiverServerTests: XCTestCase {
     }
 
     func testServesRequestsSplitAcrossReads() throws {
-        let port = freePort()
-        _ = try startServer(port: port) { req in HTTPResponse(status: 200, text: "got \(req.method) \(req.body.count)")
+        let port = try startServer { req in HTTPResponse(status: 200, text: "got \(req.method) \(req.body.count)")
         }
         let reply = exchange(
             port: port,
@@ -81,8 +82,7 @@ final class ReceiverServerTests: XCTestCase {
     }
 
     func testBadAndTooLarge() throws {
-        let port = freePort()
-        _ = try startServer(port: port, maxBody: 10) { _ in HTTPResponse(status: 200, text: "") }
+        let port = try startServer(maxBody: 10) { _ in HTTPResponse(status: 200, text: "") }
         XCTAssertTrue(exchange(port: port, [Data("nonsense\r\n\r\n".utf8)]).hasPrefix("HTTP/1.1 400"))
         XCTAssertTrue(
             exchange(port: port, [Data("POST / HTTP/1.1\r\nContent-Length: 99\r\n\r\n".utf8)])
@@ -90,8 +90,7 @@ final class ReceiverServerTests: XCTestCase {
     }
 
     func testClientHangsUpMidRequest() throws {
-        let port = freePort()
-        _ = try startServer(port: port) { _ in HTTPResponse(status: 200, text: "") }
+        let port = try startServer { _ in HTTPResponse(status: 200, text: "") }
         XCTAssertTrue(
             exchange(port: port, [Data("GET / HTTP/1.1\r\n".utf8)], closeAfterSend: true)
                 .contains("incomplete request"))
@@ -110,9 +109,17 @@ final class ReceiverServerTests: XCTestCase {
                 maxBody: 10), .handle(HTTPRequest(method: "GET", path: "/")))
     }
 
+    func testConcurrentListenersServeOnlyTheirOwnRequests() throws {
+        let first = try startServer { _ in HTTPResponse(status: 200, text: "first") }
+        let second = try startServer { _ in HTTPResponse(status: 200, text: "second") }
+        XCTAssertNotEqual(first, second)
+        let request = [Data("GET / HTTP/1.1\r\n\r\n".utf8)]
+        XCTAssertTrue(exchange(port: first, request).hasSuffix("first"))
+        XCTAssertTrue(exchange(port: second, request).hasSuffix("second"))
+    }
+
     func testPortInUseFails() throws {
-        let port = freePort()
-        _ = try startServer(port: port) { _ in HTTPResponse(status: 200, text: "") }
+        let port = try startServer { _ in HTTPResponse(status: 200, text: "") }
         let second = try ReceiverServer(port: port) { _ in HTTPResponse(status: 200, text: "") }
         let failed = expectation(description: "failed")
         second.start { error in
@@ -124,11 +131,10 @@ final class ReceiverServerTests: XCTestCase {
     }
 
     func testReportsEveryReplyWithItsRequest() throws {
-        let port = freePort()
         var lines: [String] = []
         let lock = NSLock()
-        _ = try startServer(
-            port: port, maxBody: 10,
+        let port = try startServer(
+            maxBody: 10,
             onReply: { req, res in
                 lock.lock()
                 lines.append(replyLogLine(req, res))
@@ -158,15 +164,15 @@ final class ReceiverServerTests: XCTestCase {
 
     // GET /route asks each peer's /projects with the shared token.
     func testProbeReceiver() throws {
-        let port = freePort()
-        _ = try startServer(port: port) { req in
+        let port = try startServer { req in
             req.path == "/projects" && req.headers["authorization"] == "Bearer tok"
                 ? HTTPResponse(status: 200, json: Data("[]".utf8)) : HTTPResponse(status: 401, message: "no")
         }
         let base = "http://127.0.0.1:\(port)"
         XCTAssertTrue(probeReceiver(base, token: "tok"))
         XCTAssertFalse(probeReceiver(base, token: "wrong"))
-        XCTAssertFalse(probeReceiver("http://127.0.0.1:\(freePort())", token: "tok", timeout: 1), "nothing listens")
+        XCTAssertFalse(
+            probeReceiver("http://127.0.0.1:\(try reservedPort())", token: "tok", timeout: 1), "nothing listens")
         XCTAssertFalse(probeReceiver("http://[::1", token: "tok"), "not a URL")
     }
 }
