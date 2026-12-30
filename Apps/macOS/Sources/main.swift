@@ -1675,19 +1675,39 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         var node: AXUIElement?
         guard hitTest(system, Float(point.x), Float(point.y), &node) == .success else { return nil }
         var nodes: [ElementInfo] = []
+        var staticText: [(Int, AXUIElement)] = []
+        var mayReadText = true
         while let e = node, nodes.count < 8 {
             var pid: pid_t = 0
             guard owner(e, &pid) == .success, pid == appPID else { break }
             let role = attribute(e, kAXRoleAttribute) as? String
-            // Only static text can name itself by value. Never request typed field contents.
-            let value = role == kAXStaticTextRole ? attribute(e, kAXValueAttribute) as? String : nil
+            // Rich editors can expose typed text as static descendants. Defer
+            // their names until the entire path to an owned window is known.
+            let subrole = attribute(e, kAXSubroleAttribute) as? String
+            let isStatic = role == kAXStaticTextRole
+            if isStatic { staticText.append((nodes.count, e)) }
+            if role == nil || role == kAXTextAreaRole || role == kAXTextFieldRole || role == kAXComboBoxRole
+                || subrole == kAXSecureTextFieldSubrole || attribute(e, "AXEditable") as? Bool == true
+            {
+                mayReadText = false
+            }
             nodes.append(
                 ElementInfo(
-                    role: role, subrole: attribute(e, kAXSubroleAttribute) as? String,
-                    title: attribute(e, kAXTitleAttribute) as? String,
-                    label: attribute(e, kAXDescriptionAttribute) as? String,
-                    value: value, domID: attribute(e, "AXDOMIdentifier") as? String,
+                    role: role, subrole: subrole,
+                    title: isStatic ? nil : attribute(e, kAXTitleAttribute) as? String,
+                    label: isStatic ? nil : attribute(e, kAXDescriptionAttribute) as? String,
+                    domID: attribute(e, "AXDOMIdentifier") as? String,
                     classes: attribute(e, "AXDOMClassList") as? [String] ?? []))
+            if role == kAXWindowRole || role == kAXApplicationRole {
+                if mayReadText {
+                    for (index, text) in staticText {
+                        nodes[index].title = attribute(text, kAXTitleAttribute) as? String
+                        nodes[index].label = attribute(text, kAXDescriptionAttribute) as? String
+                        nodes[index].value = attribute(text, kAXValueAttribute) as? String
+                    }
+                }
+                break
+            }
             node = attribute(e, kAXParentAttribute).flatMap {
                 CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
             }

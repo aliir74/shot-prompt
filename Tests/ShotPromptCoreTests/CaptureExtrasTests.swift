@@ -478,9 +478,15 @@ extension CaptureExtrasTests {
         XCTAssertEqual(result, "TextField #login .input in Group “Sign in”")
     }
 
-    func testElementReadsStaticTextAndBoundsParentTraversal() {
+    func testStaticTextRequiresAnOwnedPathOutsideEditors() {
         let label = AXUIElementCreateApplication(101)
-        for cyclic in [true, false] {
+        let parent = AXUIElementCreateApplication(102)
+        let window = AXUIElementCreateApplication(103)
+        for kind in [
+            "ordinary", "AXTextArea", "AXTextField", "AXComboBox", "editable", "secure", "unknown", "foreign", "cycle",
+            "invalid",
+        ] {
+            var visits = 0
             var reads = 0
             let result = Controller.element(
                 at: .zero, appPID: 101, trusted: { true },
@@ -488,24 +494,40 @@ extension CaptureExtrasTests {
                     hit.pointee = label
                     return .success
                 },
-                owner: { _, pid in
-                    pid.pointee = 101
+                owner: { node, pid in
+                    pid.pointee = kind == "foreign" && node === window ? 202 : 101
                     return .success
                 },
-                attribute: { _, name in
+                attribute: { node, name in
                     switch name {
-                    case kAXRoleAttribute: return "AXStaticText" as NSString
-                    case kAXValueAttribute:
-                        reads += 1
-                        return "Ready" as NSString
+                    case kAXRoleAttribute:
+                        visits += 1
+                        if node === label { return "AXStaticText" as NSString }
+                        if node === window { return "AXWindow" as NSString }
+                        if kind == "unknown" { return nil }
+                        return (kind.hasPrefix("AX") ? kind : "AXGroup") as NSString
+                    case kAXSubroleAttribute:
+                        return kind == "secure" && node === parent ? "AXSecureTextField" as NSString : nil
+                    case "AXEditable": return NSNumber(value: kind == "editable" && node === parent)
+                    case kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute:
+                        if node === label {
+                            XCTAssertEqual(kind, "ordinary")
+                            if name == kAXValueAttribute {
+                                reads += 1
+                                return "Ready" as NSString
+                            }
+                        }
+                        return nil
                     case kAXParentAttribute:
-                        if cyclic { return label }
-                        return "invalid" as NSString
+                        if kind == "cycle" { return label }
+                        if kind == "invalid" { return "invalid" as NSString }
+                        return node === label ? parent : window
                     default: return nil
                     }
                 })
-            XCTAssertEqual(reads, cyclic ? 8 : 1)
-            XCTAssertEqual(result, cyclic ? "StaticText “Ready” in StaticText “Ready”" : "StaticText “Ready”")
+            if kind == "cycle" { XCTAssertEqual(visits, 8) }
+            XCTAssertEqual(reads, kind == "ordinary" ? 1 : 0, kind)
+            XCTAssertEqual(result, kind == "ordinary" ? "StaticText “Ready”" : "StaticText", kind)
         }
     }
 }
