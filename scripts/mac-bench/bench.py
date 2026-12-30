@@ -136,6 +136,16 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     code = code.replace("    private var selected: Int?", "    fileprivate var selected: Int?")
     assert "p.orderFrontRegardless()" not in code and not re.search(r"let app =\s+appInFront", code)
     driver = (HERE / "Driver.swift").read_text()
+    # Older revisions construct the controller without arguments. Keep the
+    # benchmark on its fixture directories and a private pasteboard on newer ones.
+    if re.search(r"init\(\s*captureDirs:", code):
+        original = "let controller = Controller()"
+        assert driver.count(original) == 1
+        driver = driver.replace(original, """
+let benchmarkBoard = NSPasteboard.withUniqueName()
+defer { benchmarkBoard.releaseGlobally() }
+let controller = Controller(captureDirs: config.captureDirs, initialFolder: defaultFolder(),
+                            replyPasteboard: { benchmarkBoard })""")
     if "private weak var retiredIcon" in code:
         # Only in this unordered test process, record the real key handler
         # and give its hidden composer simulated key-window ownership.
