@@ -152,3 +152,83 @@ final class TargetPopupTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
     }
 }
+
+extension ThreadTests {
+    @MainActor
+    private func searchPopup() -> TargetPopup {
+        _ = NSApplication.shared
+        let popup = TargetPopup()
+        popup.cachedLinked = { [] }
+        popup.rowsFor = { [unowned popup] term in
+            popupRows(
+                threads: [], entries: [], detectedRoot: nil, current: .thread(id: "other"),
+                query: term, now: Date(), results: popup.results)
+        }
+        return popup
+    }
+
+    @MainActor
+    func testPopupSearchWaitsForListingAndPicksOnlyTheLatestQuery() async throws {
+        let path = try makeDB(schema + [thread("note", "Garden", updated: "2026-01-01")])
+        let titles = TitleLookup(databasePath: path)
+        let popup = searchPopup()
+        defer { popup.cancelSearch() }
+        var picks: [PopupChoice] = []
+        popup.onPick = { picks.append($0) }
+        popup.onSearch = { [unowned popup] query in
+            popup.searchT3(query, recent: [], lookup: titles, supportsSearch: true) { args, _ in
+                XCTAssertEqual(args.last, "--search-threads=orchid")
+                if args.first == "--list-threads" {
+                    return (
+                        true,
+                        #"[{"environmentId":"peer","environment":"Other","id":"remote","title":"Orchid","project":"Demo","updatedAt":""}]"#
+                    )
+                }
+                return (true, #"["note"]"#)
+            }
+        }
+        for query in ["garden", "  orchid  "] {
+            popup.search.stringValue = query
+            popup.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        }
+        XCTAssertTrue(
+            popup.control(popup.search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        for _ in 0..<200 {
+            if popup.results?.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(Set((popup.results ?? []).map(\.id)), ["note", "remote"])
+        XCTAssertTrue(picks.isEmpty)
+        popup.listingComplete = true
+        let top = try XCTUnwrap(popup.results?.first)
+        XCTAssertEqual(top.id, "remote")
+        XCTAssertEqual(picks, [.target(top.target)])
+        popup.listingComplete = true
+        XCTAssertEqual(picks.count, 1)
+        popup.search.stringValue = ""
+        popup.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        XCTAssertNil(popup.results)
+        XCTAssertFalse(popup.window.isVisible)
+    }
+
+    @MainActor
+    func testPopupSearchShowsIncompleteWhenCatalogIsMissing() async throws {
+        let titles = TitleLookup(databasePath: dir.appendingPathComponent("missing.sqlite").path)
+        let popup = searchPopup()
+        defer { popup.cancelSearch() }
+        popup.search.stringValue = "garden"
+        popup.searchT3("garden", recent: [], lookup: titles, supportsSearch: false) { _, _ in
+            XCTFail("Local search should not dispatch")
+            return (false, "")
+        }
+        popup.refresh(current: nil)
+        XCTAssertEqual(popup.rows.first, .header("Searching…"))
+        let warning = PopupRow.header("Search incomplete · Check the destination")
+        for _ in 0..<200 {
+            if popup.rows.first == warning { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(popup.rows.first, warning)
+        XCTAssertEqual(popup.results, [])
+    }
+}

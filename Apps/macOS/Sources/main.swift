@@ -754,11 +754,14 @@ final class PopupCell: NSTableCellView {
 
 // Prepare the local index alongside the thumbnail and recent destinations.
 // All access to SQLite and the index stays on this capture's serial worker.
-private final class TitleLookup {
+final class TitleLookup {
     let worker = DispatchQueue(label: "ShotPrompt.titles", qos: .userInitiated)
-    private(set) var catalog = ThreadCatalog(databasePath: config.t3Database)
+    private let databasePath: String
+    private(set) var catalog: ThreadCatalog
 
-    init() {
+    init(databasePath: String = config.t3Database) {
+        self.databasePath = databasePath
+        catalog = ThreadCatalog(databasePath: databasePath)
         worker.async { [weak self] in _ = self?.index() }
     }
 
@@ -772,7 +775,7 @@ private final class TitleLookup {
     // SQLITE_IOERR_LOCK until the last connection to this file closes.
     // Drop the connection and its data version together, on their owner queue.
     func reset() {
-        catalog = ThreadCatalog(databasePath: config.t3Database)
+        catalog = ThreadCatalog(databasePath: databasePath)
     }
 }
 
@@ -826,7 +829,15 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
 
     // Local titles never wait for a subprocess. Only the latest query may
     // update this popup, whichever order the three sources complete in.
-    fileprivate func searchT3(_ query: String, recent: [OpenThread], lookup: TitleLookup) {
+    func searchT3(
+        _ query: String, recent: [OpenThread], lookup: TitleLookup,
+        supportsSearch: Bool = listsLinkedThreads(dispatchBin: config.dispatchBin),
+        fetch: @escaping @Sendable ([String], SearchRequest) -> (ok: Bool, output: String) = { args, request in
+            runDispatcher(
+                executable: config.dispatchBin, arguments: args,
+                environment: config.environment, home: config.home, search: request)
+        }
+    ) {
         cancelSearch()
         let request = generation
         matches = nil
@@ -837,7 +848,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
         // An instant preview is never evidence that ranking has finished.
-        let live = (2...200).contains(term.unicodeScalars.count) && listsLinkedThreads(dispatchBin: config.dispatchBin)
+        let live = (2...200).contains(term.unicodeScalars.count) && supportsSearch
         selection = PickerSearch(live: live, listingComplete: listingComplete)
         let preview = previous + recent.prefix(maxThreads)
         results = localSearchResults(query: term, catalog: preview.filter { !live || $0.environment == nil }, ids: [])
@@ -877,9 +888,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
                 }
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
-                    let response = runDispatcher(
-                        executable: config.dispatchBin, arguments: args,
-                        environment: config.environment, home: config.home, search: lookup)
+                    let response = fetch(args, lookup)
                     let output = response.ok ? response.output : ""
                     let remote = linked ? LinkedThreadListing(ok: response.ok, output: output) : nil
                     let ids = linked ? [] : try? JSONDecoder().decode([String].self, from: Data(output.utf8))
@@ -895,11 +904,13 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         }
     }
 
+    var cachedLinked: () -> [OpenThread] = { linkedThreadCache }
+
     private func searchPartArrived(_ term: String) {
         if pending == 0 { spinner.stopAnimation(nil) }
         guard let matches else { return }
         let local = matches.results(ids: messageIDs, limit: 50)
-        results = combinedSearchResults(local: local, remote: remoteHits, query: term, cachedLinked: linkedThreadCache)
+        results = combinedSearchResults(local: local, remote: remoteHits, query: term, cachedLinked: cachedLinked())
         refresh(current: nil)
         if selection.takePick() { choose(selected) }
     }
