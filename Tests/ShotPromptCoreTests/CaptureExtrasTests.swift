@@ -468,14 +468,16 @@ extension CaptureExtrasTests {
                 case kAXValueAttribute:
                     XCTFail("Requested an editable or container value")
                     return nil
-                case kAXDescriptionAttribute: return node === group ? "Sign in" as NSString : nil
+                case kAXTitleAttribute, kAXDescriptionAttribute:
+                    XCTFail("Read an unverified name")
+                    return nil
                 case kAXParentAttribute: return node === field ? group : foreign
                 case "AXDOMIdentifier": return node === field ? "login" as NSString : nil
                 case "AXDOMClassList": return node === field ? ["input"] as NSArray : nil
                 default: return nil
                 }
             })
-        XCTAssertEqual(result, "TextField #login .input in Group “Sign in”")
+        XCTAssertEqual(result, "TextField #login .input")
     }
 
     func testStaticTextRequiresAnOwnedPathOutsideEditors() {
@@ -483,7 +485,8 @@ extension CaptureExtrasTests {
         let parent = AXUIElementCreateApplication(102)
         let window = AXUIElementCreateApplication(103)
         for kind in [
-            "ordinary", "AXTextArea", "AXTextField", "AXComboBox", "editable", "secure", "unknown", "foreign", "cycle",
+            "ordinary", "AXTextArea", "AXTextField", "AXComboBox", "editable", "highest", "secure", "unknown",
+            "foreign", "cycle",
             "invalid",
         ] {
             var visits = 0
@@ -508,7 +511,10 @@ extension CaptureExtrasTests {
                         return (kind.hasPrefix("AX") ? kind : "AXGroup") as NSString
                     case kAXSubroleAttribute:
                         return kind == "secure" && node === parent ? "AXSecureTextField" as NSString : nil
-                    case "AXEditable": return NSNumber(value: kind == "editable" && node === parent)
+                    case "AXEditableAncestor":
+                        return kind == "editable" && node === parent ? parent : nil
+                    case "AXHighestEditableAncestor":
+                        return kind == "highest" && node === label ? parent : nil
                     case kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute:
                         if node === label {
                             XCTAssertEqual(kind, "ordinary")
@@ -529,5 +535,61 @@ extension CaptureExtrasTests {
             XCTAssertEqual(reads, kind == "ordinary" ? 1 : 0, kind)
             XCTAssertEqual(result, kind == "ordinary" ? "StaticText “Ready”" : "StaticText", kind)
         }
+    }
+}
+
+extension CaptureExtrasTests {
+    func testEditorDescendantsNeverRequestNames() {
+        for role in ["AXHeading", "AXLink"] {
+            for direct in [true, false] {
+                let roles = (direct ? [] : ["AXStaticText"]) + [role, "AXTextArea", "AXWindow"]
+                let result = syntheticElement(roles) { _, name in
+                    XCTFail("Requested \(name) inside an editor")
+                    return "private draft" as NSString
+                }
+                XCTAssertEqual(result, direct ? String(role.dropFirst(2)) : "StaticText")
+            }
+        }
+    }
+
+    func testElementNamesRequireOwnedRootWithinEightNodes() {
+        let path = ["AXButton", "AXGroup"] + Array(repeating: "AXGroup", count: 5)
+        let safe = syntheticElement(path + ["AXApplication"]) { index, name in
+            if index == 0 && name == kAXTitleAttribute { return "Run" as NSString }
+            if index == 1 && name == kAXDescriptionAttribute { return "Build" as NSString }
+            return nil
+        }
+        XCTAssertEqual(safe, "Button “Run” in Group “Build”")
+        let truncated = syntheticElement(path + ["AXGroup", "AXWindow"]) { _, name in
+            XCTFail("Requested \(name) before verifying the root")
+            return nil
+        }
+        XCTAssertEqual(truncated, "Button")
+    }
+
+    private func syntheticElement(_ roles: [String], readName: (Int, String) -> CFTypeRef?) -> String? {
+        let nodes = roles.indices.map { AXUIElementCreateApplication(pid_t(100 + $0)) }
+        return Controller.element(
+            at: .zero, appPID: 101, trusted: { true },
+            hitTest: { _, _, _, hit in
+                hit.pointee = nodes[0]
+                return .success
+            },
+            owner: { _, pid in
+                pid.pointee = 101
+                return .success
+            },
+            attribute: { node, name in
+                guard let index = nodes.firstIndex(where: { $0 === node }) else {
+                    XCTFail("Unexpected node")
+                    return nil
+                }
+                switch name {
+                case kAXRoleAttribute: return roles[index] as NSString
+                case kAXParentAttribute: return index + 1 < nodes.count ? nodes[index + 1] : nil
+                case kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute: return readName(index, name)
+                default: return nil
+                }
+            })
     }
 }
