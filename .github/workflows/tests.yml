@@ -72,6 +72,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 .github/test_coverage_gate.py
+      - run: python3 -B -m unittest discover -s scripts/mac-bench
       - uses: actions/download-artifact@v4
         with:
           name: coverage-summary

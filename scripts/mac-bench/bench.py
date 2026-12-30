@@ -99,6 +99,15 @@ esac
     return hashlib.sha256(png).hexdigest()
 
 
+def without_panel_ordering(code):
+    # Only rewrite standalone calls on local variables. Refuse unfamiliar
+    # expressions rather than accidentally ordering a benchmark window in.
+    code = re.sub(r"(?m)^([ \t]*)\w+\.orderFrontRegardless\(\)[ \t]*$", r"\1()", code)
+    if "orderFrontRegardless" in code:
+        raise ValueError("benchmark still contains orderFrontRegardless")
+    return code
+
+
 def build(folder, revision):
     folder.mkdir()
     paths = ["Package.swift", "Shared", "Sources", "Tests", "Apps/macOS/Sources"]
@@ -123,7 +132,7 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     code = code[:re.search(r" {8}let app =\s+appInFront\(", code).start()] + """
         let app: NSRunningApplication? = nil
 """ + code[code.index("        let toT3 = pastesIntoT3"):]
-    code = code.replace("p.orderFrontRegardless()", "()").replace("p.makeKey()", "()")
+    code = code.replace("p.makeKey()", "()")
     code = code.replace("self.panel?.makeKey()", "()").replace("panel?.makeKey()", "()").replace("pop.window.makeKey()", "()")
     code = code.replace("p.addChildWindow(pop.window, ordered: .above)", "()")
     code = code.replace("let moment = captureMoment(", "_ = captureMoment(")
@@ -136,7 +145,7 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     code = code.replace("NSAccessibilityPriorityLevel.high.rawValue])", "NSAccessibilityPriorityLevel.high.rawValue]) }")
     code = code.replace("    private var pending = 0", "    fileprivate var pending = 0")
     code = code.replace("    private var selected: Int?", "    fileprivate var selected: Int?")
-    assert "p.orderFrontRegardless()" not in code and not re.search(r"let app =\s+appInFront", code)
+    assert not re.search(r"let app =\s+appInFront", code)
     driver = (HERE / "Driver.swift").read_text()
     # Older revisions construct the controller without arguments. Keep the
     # benchmark on its fixture directories and a private pasteboard on newer ones.
@@ -164,7 +173,7 @@ let controller = Controller(captureDirs: config.captureDirs, initialFolder: defa
     if "func decodeThenShow(" not in code:
         driver = driver.replace("decodeThenShow(", "show(")
         code = code.replace("decodeThenShow(", "show(")
-    main.write_text(code + driver)
+    main.write_text(without_panel_ordering(code + driver))
     dispatch = folder / "Sources/ShotPromptCore/Dispatch.swift"
     anchor = "else { try task.run() }"
     assert dispatch.read_text().count(anchor) == 1
