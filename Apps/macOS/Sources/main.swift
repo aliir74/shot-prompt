@@ -1451,7 +1451,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // Register complete files in watcher order, so a slow decode cannot
     // attach a screenshot to a later draft. The icon takes keys immediately.
-    private func loadThumbnail(_ url: URL, iconView: NSView? = nil) {
+    func loadThumbnail(_ url: URL, iconView: NSView? = nil) {
         let token = thumbnailToken
         thumbQueue.async { [weak self, weak iconView] in
             let cg = captureThumbnail(of: url)

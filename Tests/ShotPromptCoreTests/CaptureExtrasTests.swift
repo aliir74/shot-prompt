@@ -654,3 +654,57 @@ extension CaptureExtrasTests {
         }
     }
 }
+
+extension CaptureExtrasTests {
+    @MainActor
+    func testLateThumbnailDoesNotRebuildReplacedChipsAndCurrentLoadRestoresFocus() async throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let primary = root.appendingPathComponent("primary.png")
+        let removed = root.appendingPathComponent("removed.png")
+        let extra = root.appendingPathComponent("extra.png")
+        writePNG(primary, width: 80, height: 60)
+        writePNG(removed, width: 50, height: 40)
+        writePNG(extra, width: 30, height: 20)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        let (panel, _) = owner.buildPromptPanel(
+            capture: primary, anchor: NSRect(x: 700, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .clipboard,
+            modelConfiguration: nil
+        ) { _ in }
+        panel.keyable = false
+        let content = try XCTUnwrap(panel.contentView)
+        let thumb = try XCTUnwrap(content.subviews.compactMap { $0 as? ThumbView }.first)
+        func chip() throws -> ChipButton {
+            try XCTUnwrap(content.subviews.compactMap { $0 as? ChipButton }.first)
+        }
+        owner.replaceAttachments(context: CaptureContext(), images: [removed])
+        owner.loadThumbnail(removed)
+        owner.replaceAttachments(context: CaptureContext(), images: [extra])
+        let current = try chip()
+        XCTAssertTrue(panel.makeFirstResponder(current))
+        // The serial queue delivers the primary after the removed image.
+        let icon = NSView()
+        icon.wantsLayer = true
+        owner.loadThumbnail(primary, iconView: icon)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while thumb.image == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(thumb.image?.size, NSSize(width: 80, height: 60))
+        XCTAssertNotNil(icon.layer?.contents)
+        XCTAssertTrue(try chip() === current)
+        owner.loadThumbnail(extra)
+        let refreshDeadline = ContinuousClock.now + .seconds(5)
+        while current.superview != nil && ContinuousClock.now < refreshDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let refreshed = try chip()
+        XCTAssertFalse(refreshed === current)
+        XCTAssertTrue(panel.firstResponder === refreshed)
+        XCTAssertEqual(refreshed.accessibilityLabel(), "Capture 2. Space to show, Delete to remove")
+        XCTAssertFalse(panel.isVisible)
+    }
+}
