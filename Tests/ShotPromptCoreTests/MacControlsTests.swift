@@ -727,3 +727,70 @@ extension MacControlsTests {
         XCTAssertFalse(panel.isKeyWindow)
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    func testProjectChooserKeepsSelectionOrderAndRespectsStartFolderSettings() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let config = Config(environment: [:], home: root)
+        let suite = "ShotPromptTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folders = ["First", "Second", "Other"].map { root.appendingPathComponent($0) }
+        for url in folders { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        XCTAssertTrue(recentFolders(in: defaults).isEmpty)
+        defaults.set([folders[1].path, folders[2].path], forKey: recentFoldersKey)
+        let selected = chooseProjectFolders(defaults: defaults) { panel in
+            XCTAssertTrue(panel.canChooseDirectories)
+            XCTAssertFalse(panel.canChooseFiles)
+            XCTAssertTrue(panel.allowsMultipleSelection)
+            XCTAssertEqual(panel.prompt, "Add")
+            return Array(folders.prefix(2))
+        }
+        XCTAssertEqual(selected, folders.prefix(2).map(\.path))
+        XCTAssertTrue(chooseProjectFolders(defaults: defaults, present: { _ in [] }).isEmpty)
+        let paths = folders.map { ($0.path as NSString).standardizingPath }
+        XCTAssertEqual(recentFolders(in: defaults), paths)
+        XCTAssertEqual(allProjects(configuration: config, defaults: defaults).map(\.root), paths)
+        XCTAssertEqual(defaultFolder(configuration: config, defaults: defaults), paths[0])
+        defaults.set(0, forKey: lastTargetMinutesKey)
+        XCTAssertEqual(defaultFolder(configuration: config, defaults: defaults), root.path)
+        let override = Config(environment: ["SHOT_PROMPT_CWD": paths[2]], home: root)
+        XCTAssertEqual(defaultFolder(configuration: override, defaults: defaults), paths[2])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: config.t3Database))
+    }
+
+    @MainActor
+    func testPromptPanelRoutesSettleAndSelectAllToLocalEditor() throws {
+        _ = NSApplication.shared
+        let panel = PromptPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        defer { panel.contentView = nil }
+        let editor = NSTextView(frame: panel.contentView!.bounds)
+        editor.string = "draft"
+        panel.contentView?.addSubview(editor)
+        XCTAssertTrue(panel.makeFirstResponder(editor))
+        func shortcut(_ text: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers,
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: text,
+                    charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+        var settled = 0
+        panel.onSettleKey = {
+            settled += 1
+            return true
+        }
+        XCTAssertTrue(panel.performKeyEquivalent(with: try shortcut("S", 1, [.command, .shift])))
+        XCTAssertTrue(panel.performKeyEquivalent(with: try shortcut("س", 1, [.command, .shift])))
+        XCTAssertEqual(settled, 2)
+        XCTAssertTrue(panel.performKeyEquivalent(with: try shortcut("a", 0, .command)))
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 5))
+        XCTAssertFalse(panel.performKeyEquivalent(with: try shortcut("s", 1, [])))
+        XCTAssertEqual(settled, 2)
+        XCTAssertFalse(panel.isVisible)
+    }
+}

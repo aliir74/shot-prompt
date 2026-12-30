@@ -94,7 +94,9 @@ func cliPath(_ name: String) -> String? {
     findExecutable(name, in: cliSearchPath(home: config.home))
 }
 
-var recentFolders: [String] { UserDefaults.standard.stringArray(forKey: recentFoldersKey) ?? [] }
+func recentFolders(in defaults: UserDefaults = .standard) -> [String] {
+    defaults.stringArray(forKey: recentFoldersKey) ?? []
+}
 
 // Only t3-dispatch knows --list-threads: another command might take it for a prompt.
 func refreshLinkedThreads(
@@ -122,32 +124,37 @@ func refreshLinkedThreads(
 }
 
 // T3's projects (when T3 is there) and the folders you sent to.
-func allProjects() -> [Project] {
-    mergeProjects(t3: loadProjects(databasePath: config.t3Database), recent: recentFolders)
+func allProjects(configuration: Config = config, defaults: UserDefaults = .standard) -> [Project] {
+    mergeProjects(t3: loadProjects(databasePath: configuration.t3Database), recent: recentFolders(in: defaults))
 }
 
 // The folder dialog behind "Add project folder…", in the menu bar menu and
 // the panel's popup: the folders you choose join the recent ones. Returns
 // them, first chosen first; empty when you cancel.
-func chooseProjectFolders() -> [String] {
+func chooseProjectFolders(
+    defaults: UserDefaults = .standard,
+    present: (NSOpenPanel) -> [URL] = { panel in
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+) -> [String] {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = true
     panel.prompt = "Add"
-    NSApp.activate(ignoringOtherApps: true)
-    guard panel.runModal() == .OK else { return [] }
-    let paths = panel.urls.map(\.path)
-    var list = recentFolders
+    let paths = present(panel).map(\.path)
+    guard !paths.isEmpty else { return [] }
+    var list = recentFolders(in: defaults)
     for path in paths.reversed() { list = rememberFolder(path, in: list) }
-    UserDefaults.standard.set(list, forKey: recentFoldersKey)
+    defaults.set(list, forKey: recentFoldersKey)
     return paths
 }
 
-func defaultFolder() -> String {
+func defaultFolder(configuration: Config = config, defaults: UserDefaults = .standard) -> String {
     startFolder(
-        environment: config.cwdFromEnvironment, recent: recentFolders, home: config.home,
-        lastTargetMinutes: lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey)))
+        environment: configuration.cwdFromEnvironment, recent: recentFolders(in: defaults), home: configuration.home,
+        lastTargetMinutes: lastTargetMinutes(defaults.object(forKey: lastTargetMinutesKey)))
 }
 
 // Screenshots copied for a CLI or chat app to read after the panel is gone; kept a day.
@@ -1154,7 +1161,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     init(
         captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard,
         replyWorkspace: ReplyWorkspace = .system,
-        resetFolder: @escaping () -> String = defaultFolder,
+        resetFolder: @escaping () -> String = { defaultFolder() },
         deliveryServices: @escaping () -> DeliveryServices = { .system },
         validateLocalThread: @escaping (OpenThread) -> ThreadValidation = {
             validateThread($0, databasePath: config.t3Database)
@@ -3529,7 +3536,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         setStatus(thread == nil ? "Launching…" : "Sending…")
         layoutStatus()
         if case .newThread = sentTo, app.usesProject {
-            UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders), forKey: recentFoldersKey)
+            UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders()), forKey: recentFoldersKey)
         }
         DispatchQueue.global().async { [deliveryServices] in
             let (ok, out) = Self.deliver(
