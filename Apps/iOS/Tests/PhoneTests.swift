@@ -704,3 +704,22 @@ extension PhoneTests {
         }
     }
 }
+
+extension PhoneTests {
+    func testEveryReceiverRouteUsesOneRootSlash() async throws {
+        for origin in ["https://fixture.invalid:9443", "https://[::1]:8443", "https://fixture.invalid"] {
+            for suffix in ["", "/"] {
+                let receiver = try Receiver(address: origin + suffix, token: "fixture")
+                for route in PhoneRoute.allCases {
+                    let _: String = try await receiver.call(route, "fixture") { request in
+                        XCTAssertEqual(request.url?.absoluteString, origin + route.rawValue)
+                        let response = HTTPURLResponse(
+                            url: receiver.url, statusCode: 200, httpVersion: nil, headerFields: nil)
+                        return (Data(#""ok""#.utf8), try XCTUnwrap(response))
+                    }
+                }
+                XCTAssertEqual(receiver.url.absoluteString, origin + suffix)
+            }
+        }
+    }
+}

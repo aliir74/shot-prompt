@@ -99,8 +99,12 @@ struct Receiver: Codable, Equatable {
         _ route: PhoneRoute, _ input: Input,
         transport: Transport = { try await Receiver.session.data(for: $0) }
     ) async throws -> Output {
-        var request = URLRequest(
-            url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
+        // PhoneRoute already includes the leading slash. Set the whole path so
+        // Foundation versions agree when the saved origin also ends in a slash.
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.path = route.rawValue
+        guard let endpoint = parts?.url else { throw Problem("Invalid receiver address.") }
+        var request = URLRequest(url: endpoint, timeoutInterval: route == .environments ? 5 : 25)
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
