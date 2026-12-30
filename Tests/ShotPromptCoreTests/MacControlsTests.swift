@@ -520,6 +520,10 @@ extension MacControlsTests {
 
         let settings = try failure(accessibilityFailure)
         XCTAssertEqual(settings.title, "Open Settings")
+        XCTAssertTrue(copy.sendAction(copy.action, to: copy.target))
+        copy.keyDown(with: try key(49))
+        XCTAssertTrue(destinations.isEmpty)
+        XCTAssertTrue(settings.superview === content)
         XCTAssertTrue(settings.sendAction(settings.action, to: settings.target))
         XCTAssertEqual(
             destinations.first?.absoluteString,
@@ -609,6 +613,9 @@ extension MacControlsTests {
         XCTAssertEqual(resets, 1)
         for view in content.subviews where view !== status { view.removeFromSuperview() }
         let second = try present("second")
+        XCTAssertTrue(first.sendAction(first.action, to: first.target))
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertFalse(second.isHidden)
         XCTAssertTrue(second.sendAction(second.action, to: second.target))
         delayed(true, "")
         XCTAssertEqual(owner.mirror?.threadID, "second")
@@ -661,9 +668,11 @@ extension MacControlsTests {
         XCTAssertEqual(chips().count, locked.count)
         owner.replaceAttachments(context: context, images: images)
         XCTAssertTrue(locked.allSatisfy { $0.superview == nil })
+        let staleFile = try XCTUnwrap(chips().first { $0.identifier?.rawValue == "file+title" })
         let stale = try XCTUnwrap(chips().last)
         owner.replaceAttachments(context: context, images: images)
         stale.keyDown(with: try key(51))
+        XCTAssertTrue(staleFile.sendAction(staleFile.action, to: staleFile.target))
         let active = chips()
         XCTAssertEqual(active.count, 7)
         XCTAssertTrue(active.allSatisfy { $0.isEnabled && $0.frame.width > 0 && $0.frame.maxX <= content.bounds.width })

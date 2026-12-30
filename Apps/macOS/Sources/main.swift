@@ -1894,8 +1894,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // A capture at a readable size, under its chip or the thumbnail. A
     // capture chip's preview has its own Remove button.
     private var preview: NSPopover?
+    private func isActiveChip(_ sender: NSButton) -> Bool {
+        sender.isEnabled && chipViews.contains { $0 === sender }
+    }
+
     @objc private func previewImage(_ sender: NSButton) {
-        guard extraImages.indices.contains(sender.tag) else { return }
+        guard isActiveChip(sender), extraImages.indices.contains(sender.tag) else { return }
         let tag = sender.tag
         let images = extraImages
         let url = images[tag]
@@ -1916,7 +1920,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The "Whole window" chip shows its image; Remove there leaves it out.
     @objc private func previewWindowShot(_ sender: NSButton) {
-        guard let url = context.windowShot else { return }
+        guard isActiveChip(sender), let url = context.windowShot else { return }
         showPreview(url, from: sender) { [weak self] in
             guard let self, self.context.windowShot == url,
                 let current = self.chipViews.first(where: { $0.identifier?.rawValue == ContextKind.windowShot.rawValue }
@@ -2006,7 +2010,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     @objc private func removeImage(_ sender: NSButton) {
-        guard extraImages.indices.contains(sender.tag) else { return }
+        guard isActiveChip(sender), extraImages.indices.contains(sender.tag) else { return }
         let focused = focusedChipIndex(sender)
         removeExtra(at: sender.tag, matching: extraImages[sender.tag])
         refocusAfterRemoving(focused)
@@ -2065,7 +2069,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func chipKeyed(_ b: ChipButton, _ key: ChipKey, _ event: NSEvent) {
         // A queued key may refer to a chip locked by Send or replaced by a thumbnail refresh.
-        guard b.isEnabled, chipViews.contains(where: { $0 === b }) else { return }
+        guard isActiveChip(b) else { return }
         if mirror == nil { armIdle() }
         let isCapture = b.action == #selector(previewImage(_:))
         let isWindow = b.action == #selector(previewWindowShot(_:))
@@ -2085,7 +2089,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     @objc private func removeChip(_ sender: NSButton) {
-        guard field?.isEditable == true, let raw = sender.identifier?.rawValue else { return }
+        guard isActiveChip(sender), field?.isEditable == true, let raw = sender.identifier?.rawValue else { return }
         let focused = focusedChipIndex(sender)
         for kind in raw.split(separator: "+").compactMap({ ContextKind(rawValue: String($0)) }) {
             removedKinds.insert(kind)
@@ -2098,6 +2102,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // The settings menu from the gear in the panel: the same menu as the menu
     // bar icon, which a full menu bar can hide. A change shows at once in the chips.
     @objc private func openSettings(_ sender: NSButton) {
+        guard sender === gear else { return }
         let menu = settingsMenu.newMenu()
         menuObservers += holdOpen(while: menu)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
@@ -3636,9 +3641,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         keepKeys()
         p.onMouseDown = { [weak self] e in self?.mirrorClicked(e) }
-        p.onSettleKey = { [weak self] in
-            guard let self, let b = self.settleButton, !b.isHidden else { return false }
-            self.settleThread()
+        p.onSettleKey = { [weak self, weak p] in
+            guard let self, let p, self.panel === p, let b = self.settleButton, !b.isHidden else { return false }
+            self.settleThread(b)
             return true
         }
         fitPrompt()
@@ -3659,7 +3664,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // `Settle` or Cmd+Shift+S: settle the thread in T3, as its own Settle
     // button does, then close the panel. A refusal stays on the status line.
-    @objc private func settleThread() {
+    @objc private func settleThread(_ sender: NSButton) {
+        guard sender === settleButton, !sender.isHidden else { return }
         guard let m = mirror, !settling, !followUpSending else { return }
         settling = true
         statusNoted = false
@@ -3777,7 +3783,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         copy.frame.origin = NSPoint(x: PanelMetrics.width - 12 - copy.frame.width, y: 10)
         copy.isHidden = true
         content.addSubview(copy)
-        let open = FirstMouseButton(title: "Open in T3", target: self, action: #selector(openInT3))
+        let open = FirstMouseButton(title: "Open in T3", target: self, action: #selector(openThreadClicked(_:)))
         panelButtonStyle(open)
         open.toolTip = "Open this thread in T3 Code"
         open.sizeToFit()
@@ -4106,6 +4112,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // `Copy`: the latest reply's markdown source.
     @objc private func copyReply(_ sender: NSButton) {
+        guard sender === copyButton else { return }
         guard let text = mirrorView?.markdown else { return }
         let board = replyPasteboard()
         board.clearContents()
@@ -4145,10 +4152,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         b.title = failure.action.title
         b.sizeToFit()
         b.toolTip = output
-        b.onKey = { [weak self] key, event in
+        b.onKey = { [weak self, weak b] key, event in
+            guard let b, self?.failButton === b else { return }
             switch key {
             // Space presses it; Delete does nothing here.
-            case .remove where event.keyCode == 49: self?.runFailureAction()
+            case .remove where event.keyCode == 49: self?.runFailureAction(b)
             case .remove: break
             case .next: if let b = self?.failButton { self?.moveFocus(from: b, by: 1) }
             case .backAndType:
@@ -4163,7 +4171,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         fitMirrorStatus()
     }
 
-    @objc private func runFailureAction() {
+    @objc private func runFailureAction(_ sender: NSButton) {
+        guard sender === failButton else { return }
         switch failureAction {
         case .openT3? where mirror?.url != nil:
             // Under a reply: the thread itself, which opens T3 too.
@@ -4192,7 +4201,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     // `Open in T3`: the thread's link, in the T3 app when it is installed.
-    @objc private func openInT3() {
+    @objc private func openThreadClicked(_ sender: NSButton) {
+        guard sender === openButton else { return }
+        openInT3()
+    }
+
+    private func openInT3() {
         guard let url = mirror?.url else { return }
         replyWorkspace.open(url, replyWorkspace.t3Application())
     }
