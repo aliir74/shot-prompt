@@ -158,3 +158,88 @@ final class MacControlsTests: XCTestCase {
         }
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    private func pixels(_ view: NSView, draw: (() -> Void)? = nil) throws -> Data {
+        let w = Int(view.bounds.width)
+        let h = Int(view.bounds.height)
+        let bitmap = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: w * 4, bitsPerPixel: 32))
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.cgContext.clear(view.bounds)
+        if let draw { draw() } else { view.draw(view.bounds) }
+        return Data(bytes: try XCTUnwrap(bitmap.bitmapData), count: w * h * 4)
+    }
+
+    @MainActor
+    func testPlaceholderDisappearsWhileEditing() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 60)
+        let editor = PromptTextView(frame: frame)
+        editor.font = .systemFont(ofSize: 14)
+        editor.textContainerInset = NSSize(width: 4, height: 8)
+        let empty = try pixels(editor)
+        editor.placeholder = "Ask a question"
+        XCTAssertNotEqual(try pixels(editor), empty)
+        editor.string = "Example"
+        let typed = try pixels(editor)
+        editor.placeholder = "Different hint"
+        XCTAssertEqual(try pixels(editor), typed)
+        XCTAssertNotEqual(typed, empty)
+    }
+
+    @MainActor
+    func testChipAndDestinationHighlights() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 120, height: 30)
+        let chip = ChipButton(frame: frame)
+        chip.title = "Context"
+        chip.isBordered = false
+        XCTAssertGreaterThan(chip.chipWidth, chip.fittingSize.width)
+        let normal = try pixels(chip)
+        chip.highlight(true)
+        XCTAssertNotEqual(try pixels(chip), normal)
+        chip.highlight(false)
+        chip.isBordered = true
+        XCTAssertNotEqual(try pixels(chip), normal)
+
+        let row = PopupRowView(frame: frame)
+        row.selectionHighlightStyle = .none
+        let plain = try pixels(row) { row.drawSelection(in: row.bounds) }
+        XCTAssertTrue(plain.allSatisfy { $0 == 0 })
+        row.selectionHighlightStyle = .regular
+        let selected = try pixels(row) { row.drawSelection(in: row.bounds) }
+        XCTAssertNotEqual(selected, plain)
+        XCTAssertTrue(selected.prefix(4).allSatisfy { $0 == 0 })
+        let surface = PanelSurface(frame: frame)
+        XCTAssertNotEqual(try pixels(surface), plain)
+    }
+
+    @MainActor
+    func testPromptPinsToTopUntilItNeedsScrolling() throws {
+        _ = NSApplication.shared
+        let clip = TopClipView(frame: NSRect(x: 0, y: 0, width: 120, height: 60))
+        clip.documentView = FlippedView(frame: NSRect(x: 0, y: 0, width: 120, height: 300))
+        let proposed = clip.bounds.offsetBy(dx: 0, dy: 50)
+        XCTAssertEqual(clip.constrainBoundsRect(proposed).minY, 0)
+        clip.pinTop = false
+        XCTAssertEqual(clip.constrainBoundsRect(proposed).minY, 50)
+        XCTAssertEqual(clip.constrainBoundsRect(proposed.offsetBy(dx: 0, dy: 500)).maxY, 300)
+        let scroller = ThinScroller(frame: NSRect(x: 0, y: 0, width: 8, height: 180))
+        scroller.knobProportion = 0.25
+        scroller.isEnabled = true
+        let track = try pixels(scroller) { scroller.drawKnobSlot(in: scroller.bounds, highlight: true) }
+        XCTAssertTrue(track.allSatisfy { $0 == 0 })
+        let start = try pixels(scroller)
+        XCTAssertNotEqual(start, track)
+        scroller.doubleValue = 1
+        XCTAssertNotEqual(try pixels(scroller), start)
+    }
+}
