@@ -733,15 +733,30 @@ extension PhoneTests {
     }
 
     @MainActor private func waitForSheet(
-        _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line, until ready: () -> Bool
+        _ window: UIWindow, timeout: Duration = .seconds(15), file: StaticString = #filePath, line: UInt = #line,
+        until ready: () -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(15)
+        // A cold simulator can spend the whole timeout in the first layout.
+        // Let SwiftUI start its tasks, then check again after every suspension.
+        window.layoutIfNeeded()
+        if ready() { return }
+        let deadline = ContinuousClock.now + timeout
         repeat {
+            try await Task.sleep(for: .milliseconds(25))
             window.layoutIfNeeded()
             if ready() { return }
-            try await Task.sleep(for: .milliseconds(25))
         } while ContinuousClock.now < deadline
         XCTFail("Sheet did not reach the expected state", file: file, line: line)
+    }
+
+    @MainActor func testSheetWaitChecksReadinessAfterSlowInitialLayout() async throws {
+        let window = UIWindow()
+        var checks = 0
+        try await waitForSheet(window, timeout: .zero) {
+            checks += 1
+            return checks == 2
+        }
+        XCTAssertEqual(checks, 2)
     }
 
     @MainActor private func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
