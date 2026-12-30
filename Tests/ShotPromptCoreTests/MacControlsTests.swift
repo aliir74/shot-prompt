@@ -7,11 +7,11 @@ import XCTest
 // Only construct standalone controls. The executable's launch globals are not initialized under XCTest.
 final class MacControlsTests: XCTestCase {
     @MainActor
-    private func key(_ code: UInt16, flags: NSEvent.ModifierFlags = [], text: String = "") throws -> NSEvent {
+    private func key(_ code: UInt16) throws -> NSEvent {
         try XCTUnwrap(
             NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
-                context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
     }
 
     @MainActor
@@ -73,6 +73,11 @@ final class MacControlsTests: XCTestCase {
     func testToolProgressReusesLabelsAndClears() throws {
         _ = NSApplication.shared
         let activity = ActivityView()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 120), styleMask: .borderless, backing: .buffered,
+            defer: false)
+        window.contentView = activity
+        defer { window.contentView = nil }
         XCTAssertTrue(activity.isFlipped)
         XCTAssertEqual(activity.intrinsicContentSize.height, ActivityView.dotsHeight)
         let clip = try XCTUnwrap(activity.subviews.compactMap { $0 as? FlippedView }.first)
@@ -93,8 +98,23 @@ final class MacControlsTests: XCTestCase {
         XCTAssertEqual(
             second.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, .systemRed
         )
+        func waitForRemoval(_ label: NSTextField) {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while label.superview != nil && ContinuousClock.now < deadline {
+                CATransaction.flush()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            }
+            XCTAssertNil(label.superview)
+        }
+        window.displayIfNeeded()
+        CATransaction.flush()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
         activity.update([failure])
+        waitForRemoval(first)
+        XCTAssertEqual(clip.subviews, [second])
         activity.update([])
+        waitForRemoval(second)
+        XCTAssertTrue(clip.subviews.isEmpty)
         XCTAssertEqual(activity.intrinsicContentSize.height, ActivityView.dotsHeight)
     }
 
@@ -114,7 +134,10 @@ final class MacControlsTests: XCTestCase {
         let cell = PopupCell(.item(project))
         XCTAssertEqual(cell.subviews.compactMap { $0 as? NSTextField }.count, 1)
         XCTAssertEqual(cell.toolTip, "/demo")
-        for (state, linked) in [(ThreadState.active, false), (.active, true), (.settled, false), (.snoozed, false)] {
+        for (state, linked, symbol) in [
+            (ThreadState.active, false, "bubble.left.and.bubble.right"), (.active, true, "desktopcomputer"),
+            (.settled, false, "checkmark.circle"), (.snoozed, false, "moon.zzz"),
+        ] {
             let item = PopupItem(
                 target: .thread(id: "test"), title: "Review", detail: "Project", toolTip: "Review in Project",
                 state: state, linked: linked)
@@ -123,7 +146,10 @@ final class MacControlsTests: XCTestCase {
             row.layoutSubtreeIfNeeded()
             let fields = row.subviews.compactMap { $0 as? NSTextField }
             XCTAssertEqual(fields.map(\.stringValue), ["Review", "Project"])
-            XCTAssertNotNil(row.imageView?.image)
+            let expected = try XCTUnwrap(NSImage(systemSymbolName: symbol, accessibilityDescription: nil))
+            XCTAssertEqual(
+                try XCTUnwrap(row.imageView?.image?.tiffRepresentation), try XCTUnwrap(expected.tiffRepresentation),
+                symbol)
             XCTAssertGreaterThan(try XCTUnwrap(fields.first).frame.minY, try XCTUnwrap(fields.last).frame.minY)
             row.backgroundStyle = .emphasized
             XCTAssertEqual(row.imageView?.contentTintColor, .alternateSelectedControlTextColor)
