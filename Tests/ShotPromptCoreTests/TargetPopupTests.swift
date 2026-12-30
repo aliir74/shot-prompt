@@ -351,3 +351,71 @@ extension ThreadTests {
         XCTAssertTrue(picks.isEmpty)
     }
 }
+
+extension ThreadTests {
+    private func listingFixture(name: String = "t3-dispatch") throws -> Config {
+        let home = try makeTempDir(self)
+        let executable = home.appendingPathComponent(name)
+        let script = """
+            #!/bin/sh
+            echo called > "$MARKER"
+            [ "$#" = 1 ] && [ "$1" = "--list-threads" ] || exit 1
+            echo '[{"environmentId":"peer","environment":"Other","id":"remote","title":"Orchid","project":"Demo","updatedAt":""}]'
+            """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        return Config(
+            environment: [
+                "SHOT_PROMPT_DISPATCH": executable.path, "MARKER": home.appendingPathComponent("called").path,
+            ], home: home)
+    }
+
+    @MainActor
+    func testLinkedRefreshNeverSendsListingFlagToCustomCommands() async throws {
+        let fixture = try listingFixture(name: "other-command")
+        let worker = DispatchQueue(label: "fixture.custom")
+        refreshLinkedThreads(configuration: fixture, worker: worker, timeout: 0) { _ in
+            XCTFail("Unsupported dispatcher received a listing request")
+        }
+        await drainSearch(worker)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.home.appendingPathComponent("called").path))
+    }
+
+    @MainActor
+    func testLinkedRefreshDeliversParsedDestinationOnMainQueue() async throws {
+        let fixture = try listingFixture()
+        let worker = DispatchQueue(label: "fixture.linked")
+        var replies: [LinkedThreadListing] = []
+        refreshLinkedThreads(configuration: fixture, worker: worker) { listing in
+            XCTAssertTrue(Thread.isMainThread)
+            replies.append(listing)
+        }
+        await drainSearch(worker)
+        XCTAssertEqual(replies.count, 1)
+        let listing = try XCTUnwrap(replies.first)
+        XCTAssertTrue(listing.complete)
+        XCTAssertEqual(listing.rows.map(\.id), ["remote"])
+        XCTAssertEqual(listing.rows.first?.target.environmentID, "peer")
+    }
+
+    @MainActor
+    func testLinkedRefreshTimeoutWinsOverLateListing() async throws {
+        let fixture = try listingFixture()
+        let worker = DispatchQueue(label: "fixture.late", attributes: .initiallyInactive)
+        let timeout = expectation(description: "Listing deadline reached")
+        var replies: [LinkedThreadListing] = []
+        refreshLinkedThreads(configuration: fixture, worker: worker, timeout: 0) { listing in
+            XCTAssertTrue(Thread.isMainThread)
+            replies.append(listing)
+            timeout.fulfill()
+        }
+        await fulfillment(of: [timeout], timeout: 3)
+        worker.activate()
+        await drainSearch(worker)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.home.appendingPathComponent("called").path))
+        XCTAssertEqual(replies.count, 1)
+        let listing = try XCTUnwrap(replies.first)
+        XCTAssertFalse(listing.complete)
+        XCTAssertTrue(listing.rows.isEmpty)
+    }
+}

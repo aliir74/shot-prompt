@@ -102,8 +102,11 @@ var recentFolders: [String] { UserDefaults.standard.stringArray(forKey: recentFo
 var linkedThreadCache: [OpenThread] = []
 
 // Only t3-dispatch knows --list-threads: another command might take it for a prompt.
-func refreshLinkedThreads(then done: @escaping (LinkedThreadListing) -> Void) {
-    guard listsLinkedThreads(dispatchBin: config.dispatchBin) else { return }
+func refreshLinkedThreads(
+    configuration: Config, worker: DispatchQueue = .global(), timeout: TimeInterval = 6,
+    then done: @escaping (LinkedThreadListing) -> Void
+) {
+    guard listsLinkedThreads(dispatchBin: configuration.dispatchBin) else { return }
     // The process can leave an output pipe open after termination. Bound
     // the picker's wait too. Only the first result reaches this composer.
     var receive: ((LinkedThreadListing) -> Void)? = done
@@ -111,13 +114,13 @@ func refreshLinkedThreads(then done: @escaping (LinkedThreadListing) -> Void) {
         receive?(listing)
         receive = nil
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
         finish(LinkedThreadListing(ok: false, output: ""))
     }
-    DispatchQueue.global().async {
+    worker.async {
         let (ok, out) = runDispatcher(
-            executable: config.dispatchBin, arguments: listThreadsArguments,
-            environment: config.environment, home: config.home, search: SearchRequest())
+            executable: configuration.dispatchBin, arguments: listThreadsArguments,
+            environment: configuration.environment, home: configuration.home, search: SearchRequest())
         let listing = LinkedThreadListing(ok: ok, output: out)
         DispatchQueue.main.async { finish(listing) }
     }
@@ -2516,7 +2519,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             linkedRead += 1
             let request = linkedRead
             let prior = lastTarget
-            refreshLinkedThreads { [weak self] listing in
+            refreshLinkedThreads(configuration: config) { [weak self] listing in
                 guard let self, request == self.linkedRead else { return }
                 self.linkedThreadsArrived(listing, for: opened, lastAtStart: prior)
             }

@@ -220,11 +220,15 @@ extension T3PasteTests {
         let prompt = "Explain this\nسلام"
         board.clearContents()
         board.setString("old", forType: .string)
-        _ = ChatPaster.saveFallback(images: [image], prompt: prompt, board: board)
+        XCTAssertEqual(
+            ChatPaster.saveFallback(images: [image], prompt: prompt, board: board),
+            "only the prompt is on the clipboard")
         XCTAssertEqual(board.string(forType: .string), prompt)
         XCTAssertNil(board.data(forType: .png))
         writeImage(.png, to: image)
-        _ = ChatPaster.saveFallback(images: [image], prompt: prompt, board: board)
+        XCTAssertEqual(
+            ChatPaster.saveFallback(images: [image], prompt: prompt, board: board),
+            "the screenshots and prompt are on the clipboard")
         XCTAssertEqual(board.string(forType: .string), prompt)
         XCTAssertEqual(board.data(forType: .png), try Data(contentsOf: image))
     }
