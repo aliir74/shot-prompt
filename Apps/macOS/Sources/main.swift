@@ -1134,12 +1134,30 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
+    typealias SettleCompletion = @MainActor (Bool, String) -> Void
+    typealias SettleDispatch = ([String], @escaping SettleCompletion) -> Void
+
+    private static func dispatchSettle(_ arguments: [String], completion: @escaping SettleCompletion) {
+        DispatchQueue.global().async {
+            let (ok, out) = runDispatcher(
+                executable: config.dispatchBin, arguments: arguments,
+                environment: config.environment, home: config.home)
+            DispatchQueue.main.async { completion(ok, out) }
+        }
+    }
+
+    private let settleDispatch: SettleDispatch
+    private let resetFolder: () -> String
     private let replyWorkspace: ReplyWorkspace
 
     init(
         captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard,
-        replyWorkspace: ReplyWorkspace = .system
+        replyWorkspace: ReplyWorkspace = .system,
+        resetFolder: @escaping () -> String = defaultFolder,
+        settleDispatch: @escaping SettleDispatch = Controller.dispatchSettle
     ) {
+        self.settleDispatch = settleDispatch
+        self.resetFolder = resetFolder
         self.replyWorkspace = replyWorkspace
         watchers = captureDirs.map { CaptureWatcher(directory: $0) }
         target = .newThread(root: initialFolder)
@@ -3554,7 +3572,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if p.isKeyWindow { p.makeFirstResponder(f) }
     }
 
-    @objc private func closeMirror() { dismiss() }
+    @objc func closeMirror() { dismiss() }
 
     // `Settle` or Cmd+Shift+S: settle the thread in T3, as its own Settle
     // button does, then close the panel. A refusal stays on the status line.
@@ -3568,27 +3586,21 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         status?.toolTip = nil
         fitMirrorStatus()
         let gen = mirrorGen
-        let thread = m.threadID
-        DispatchQueue.global().async { [weak self] in
-            let (ok, out) = runDispatcher(
-                executable: config.dispatchBin, arguments: settleArguments(thread: thread),
-                environment: config.environment, home: config.home)
-            DispatchQueue.main.async { [weak self] in
-                // The panel closed, or a follow-up began, while the settle ran.
-                guard let self, gen == self.mirrorGen, self.mirror != nil else { return }
-                self.settling = false
-                if ok {
-                    self.panel?.animationBehavior = .none
-                    self.dismiss()
-                    return
-                }
-                NSLog("ShotPrompt settle failed: %@", out)
-                self.statusNoted = true
-                self.actedSinceNote = false
-                self.setStatus(settleFailure(out), tone: .error)
-                self.status?.toolTip = out
-                if let v = self.mirrorView { self.applyStatus(v) }
+        settleDispatch(settleArguments(thread: m.threadID)) { [weak self] ok, out in
+            // The panel closed, or a follow-up began, while the settle ran.
+            guard let self, gen == self.mirrorGen, self.mirror != nil else { return }
+            self.settling = false
+            if ok {
+                self.panel?.animationBehavior = .none
+                self.dismiss()
+                return
             }
+            NSLog("ShotPrompt settle failed: %@", out)
+            self.statusNoted = true
+            self.actedSinceNote = false
+            self.setStatus(settleFailure(out), tone: .error)
+            self.status?.toolTip = out
+            if let v = self.mirrorView { self.applyStatus(v) }
         }
     }
 
@@ -4300,7 +4312,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         entries = []
         picked = nil
         detectedRoot = nil
-        target = .newThread(root: defaultFolder())
+        target = .newThread(root: resetFolder())
         app = nil
         Self.discard(window?.windowShot)
         contextReads += 1

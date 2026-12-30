@@ -553,3 +553,72 @@ extension MacControlsTests {
         XCTAssertEqual(handlers, [nil, app, nil])
     }
 }
+
+extension MacControlsTests {
+    @MainActor
+    func testSettleRefusalRetryAndLateCompletion() throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var requests: [[String]] = []
+        var replies: [Controller.SettleCompletion] = []
+        var resets = 0
+        let owner = Controller(
+            captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board },
+            resetFolder: {
+                resets += 1
+                return "/fixture"
+            },
+            settleDispatch: { args, reply in
+                requests.append(args)
+                replies.append(reply)
+            })
+        defer { withExtendedLifetime(owner) {} }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
+        let status = NSTextField(labelWithString: "")
+        content.addSubview(status)
+        func present(_ thread: String) throws -> NSButton {
+            let now = Date()
+            owner.beginMirror(
+                .init(
+                    threadID: thread, url: nil, toThread: true, since: "",
+                    prompt: "Question", started: now, shown: now, typed: "Question", turns: []))
+            _ = owner.installReplyControls(in: content, status: status)
+            owner.updateReply(
+                ReplyView(phase: .done, markdown: "Reply", status: "Done", polling: false, offersOpen: false))
+            return try XCTUnwrap(content.subviews.compactMap { $0 as? NSButton }.last { $0.title == "Settle" })
+        }
+        let first = try present("first")
+        XCTAssertFalse(first.isHidden)
+        XCTAssertTrue(first.sendAction(first.action, to: first.target))
+        XCTAssertTrue(first.isHidden)
+        XCTAssertEqual(status.stringValue, "Settling…")
+        XCTAssertTrue(first.sendAction(first.action, to: first.target))
+        XCTAssertEqual(requests, [["--thread", "first", "--settle"]])
+        let refusal = #"{"message":"Thread is still running."}"#
+        try XCTUnwrap(replies.first)(false, refusal)
+        XCTAssertEqual(status.toolTip, refusal)
+        XCTAssertTrue(status.stringValue.hasSuffix("Could not settle: Thread is still running."))
+        XCTAssertFalse(first.isHidden)
+        XCTAssertTrue(first.sendAction(first.action, to: first.target))
+        XCTAssertNil(status.toolTip)
+        XCTAssertEqual(replies.count, 2)
+        let delayed = try XCTUnwrap(replies.last)
+        owner.closeMirror()
+        XCTAssertNil(owner.mirror)
+        XCTAssertEqual(resets, 1)
+        for view in content.subviews where view !== status { view.removeFromSuperview() }
+        let second = try present("second")
+        XCTAssertTrue(second.sendAction(second.action, to: second.target))
+        delayed(true, "")
+        XCTAssertEqual(owner.mirror?.threadID, "second")
+        XCTAssertEqual(resets, 1)
+        XCTAssertTrue(second.isHidden)
+        XCTAssertEqual(requests.last, ["--thread", "second", "--settle"])
+        try XCTUnwrap(replies.last)(true, "")
+        XCTAssertNil(owner.mirror)
+        XCTAssertEqual(resets, 2)
+        XCTAssertTrue(second.sendAction(second.action, to: second.target))
+        XCTAssertEqual(requests.count, 3)
+    }
+}
