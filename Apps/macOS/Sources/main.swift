@@ -4684,9 +4684,16 @@ func toggleOpenAtLogin() {
 // and every capture reads them again, so a change applies to the next capture.
 final class SettingsMenu: NSObject, NSMenuDelegate {
     private var item: NSStatusItem?
+    private let defaults: UserDefaults
+    private let center: NotificationCenter
+
+    init(defaults: UserDefaults = .standard, center: NotificationCenter = .default) {
+        self.defaults = defaults
+        self.center = center
+    }
 
     func start() {
-        if UserDefaults.standard.object(forKey: showMenuBarIconKey) as? Bool == false { return }
+        if defaults.object(forKey: showMenuBarIconKey) as? Bool == false { return }
         let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         i.button?.image = NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: "ShotPrompt")
         i.menu = newMenu()
@@ -4703,14 +4710,14 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     // Built each time it opens, so it shows the current settings and apps.
     func menuNeedsUpdate(_ menu: NSMenu) {
         populate(
-            menu, defaults: .standard, target: currentTarget(), dispatcher: config.dispatchBin,
+            menu, target: currentTarget(), dispatcher: config.dispatchBin,
             installed: isInstalled, loginEnabled: runByLaunchAgent ? nil : SMAppService.mainApp.status == .enabled,
             accessibility: AXIsProcessTrusted, screenAccess: CGPreflightScreenCaptureAccess, applications: appsMenu)
     }
 
     // Keep permission queries lazy: the menu only needs them when the corresponding option is on.
     func populate(
-        _ menu: NSMenu, defaults: UserDefaults, target: Target, dispatcher: String,
+        _ menu: NSMenu, target: Target, dispatcher: String,
         installed: (Target) -> Bool, loginEnabled: Bool?, accessibility: () -> Bool, screenAccess: () -> Bool,
         applications: ([String]) -> NSMenu
     ) {
@@ -4718,7 +4725,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         // Destination submenus keep their own automatic validation.
         menu.autoenablesItems = false
         menu.removeAllItems()
-        let s = ContextSettings(value: { defaults.object(forKey: $0) })
+        let s = ContextSettings(value: { self.defaults.object(forKey: $0) })
         let sendTo = NSMenuItem(title: "Send to: \(target.title)", action: nil, keyEquivalent: "")
         sendTo.submenu = targetsMenu(target, dispatcher: dispatcher, isInstalled: installed)
         menu.addItem(sendTo)
@@ -4821,7 +4828,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func pickTarget(_ m: NSMenuItem) {
-        UserDefaults.standard.set(m.representedObject as? String, forKey: targetKey)
+        defaults.set(m.representedObject as? String, forKey: targetKey)
     }
 
     @objc func addFolder() {
@@ -4846,6 +4853,12 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         return h
     }
 
+    private struct Toggle {
+        let key: String
+        let needsAX: Bool
+        let needsScreen: Bool
+    }
+
     private func toggle(
         _ title: String, _ key: String, _ on: Bool, needsAX: Bool = false,
         needsScreen: Bool = false
@@ -4853,7 +4866,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         let m = NSMenuItem(title: title, action: #selector(flip(_:)), keyEquivalent: "")
         m.target = self
         m.state = on ? .on : .off
-        m.representedObject = [key, needsAX, needsScreen] as [Any]
+        m.representedObject = Toggle(key: key, needsAX: needsAX, needsScreen: needsScreen)
         return m
     }
 
@@ -4867,15 +4880,15 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
 
     @objc private func chooseLastTarget(_ m: NSMenuItem) {
         guard let minutes = m.representedObject as? Int else { return }
-        UserDefaults.standard.set(minutes, forKey: lastTargetMinutesKey)
-        NotificationCenter.default.post(name: settingsChangedNotification, object: nil)
+        defaults.set(minutes, forKey: lastTargetMinutesKey)
+        center.post(name: settingsChangedNotification, object: nil)
     }
 
     @objc private func flip(_ m: NSMenuItem) {
-        guard let info = m.representedObject as? [Any], let key = info[0] as? String,
-            let needsAX = info[1] as? Bool, let needsScreen = info[2] as? Bool
-        else { return }
-        writeSetting(key, on: m.state != .on, needsAX: needsAX, needsScreen: needsScreen)
+        guard let toggle = m.representedObject as? Toggle else { return }
+        writeSetting(
+            toggle.key, on: m.state != .on, needsAX: toggle.needsAX, needsScreen: toggle.needsScreen,
+            defaults: defaults, center: center)
     }
 
     // Excluded apps first (checked), then the other open apps. Clicking one
@@ -4914,10 +4927,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
 
     @objc private func flipApp(_ m: NSMenuItem) {
         guard let id = m.representedObject as? String else { return }
-        var list = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) }).excludedApps
+        var list = ContextSettings(value: { self.defaults.object(forKey: $0) }).excludedApps
         if let i = list.firstIndex(of: id) { list.remove(at: i) } else { list.append(id) }
-        UserDefaults.standard.set(list, forKey: ContextSettingKey.excludedApps)
-        NotificationCenter.default.post(name: settingsChangedNotification, object: nil)
+        defaults.set(list, forKey: ContextSettingKey.excludedApps)
+        center.post(name: settingsChangedNotification, object: nil)
     }
 
     @objc func openAccessibility() {

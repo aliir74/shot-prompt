@@ -87,6 +87,20 @@ class GateTests(unittest.TestCase):
         data = summary((2, 3)) | {"missed": "3-6"}
         self.assertEqual(check({"A.swift": data}, ["A.swift"]), ["A.swift: lines 2/3", "    uncovered: 3-6"])
 
+    def test_new_phone_run_replaces_old_data_and_exposes_missing_files(self):
+        app, share = "Apps/iOS/App/A.swift", "Apps/iOS/Share/B.swift"
+        mac = "Apps/macOS/Sources/main.swift"
+        files = {mac: summary((4, 4))}
+        def result(path, covered):
+            return {"path": str(ROOT / path), "executableLines": 2, "coveredLines": covered,
+                    "functions": [{"executionCount": covered}]}
+
+        add_xcode({"targets": [{"files": [result(app, 1), result(share, 2)]}]}, files)
+        add_xcode({"targets": [{"files": [result(app, 2)]}]}, files)
+        self.assertEqual(check(files, [mac, app, share]), [f"{share}: missing instrumentation"])
+        add_xcode({"targets": [{"files": [result(app, 2)]}, {"files": [result(app, 0)]}]}, files)
+        self.assertEqual(files[app]["lines"]["covered"], 0)
+
     def test_xcode_report_cannot_hide_a_missing_target(self):
         def target(covered, runs):
             functions = [{"executionCount": runs}]

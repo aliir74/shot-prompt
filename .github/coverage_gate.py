@@ -65,6 +65,10 @@ def add_xcode(report: dict, files: dict) -> None:
 
     Keep LLVM data intact. For iOS require all instrumented targets to pass.
     """
+    # A rerun must not inherit a passing file or a missed line from a previous simulator run.
+    for name in list(files):
+        if name.startswith("Apps/iOS/") and "regions" not in files[name]:
+            del files[name]
     for target in report["targets"]:
         for item in target["files"]:
             path = Path(item["path"]).resolve()

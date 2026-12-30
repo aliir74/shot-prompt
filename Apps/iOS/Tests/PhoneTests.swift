@@ -74,12 +74,14 @@ final class PhoneTests: XCTestCase {
     }
 
     @MainActor func testEndingEditingDefersFocusChangeUntilAfterViewUpdate() async {
-        var typing = true
+        var typing = false
         let editor = PromptEditor(
             text: .constant("draft"),
             typing: .init(get: { typing }, set: { typing = $0 }))
         let coordinator = editor.makeCoordinator()
         let view = PromptEditor.makeEditor()
+        coordinator.textViewDidBeginEditing(view)
+        XCTAssertTrue(typing)
         coordinator.textViewDidEndEditing(view)
         XCTAssertTrue(typing)
         await withCheckedContinuation { continuation in
@@ -1501,5 +1503,72 @@ extension PhoneTests {
         XCTAssertThrowsError(try Receiver.forget { _ in errSecInteractionNotAllowed }) { error in
             XCTAssertEqual(error.localizedDescription, "Could not remove the saved connection.")
         }
+    }
+}
+
+extension PhoneTests {
+    @MainActor func testShareObjectFallbackValidatesProviderContents() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 17, height: 13)).image { _ in }
+        let data = try XCTUnwrap(image.pngData())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(try SharePayload.decode(url as NSURL, as: .image, error: nil), data)
+        XCTAssertEqual(try SharePayload.decode(data as NSData, as: .image, error: nil), data)
+        let jpeg = try SharePayload.decode(image, as: .image, error: nil)
+        XCTAssertEqual(UIImage(data: jpeg)?.size, UIImage(data: data)?.size)
+        let page = try XCTUnwrap(URL(string: "https://example.org/notes"))
+        XCTAssertEqual(try SharePayload.decode(page as NSURL, as: .url, error: nil), page.dataRepresentation)
+        XCTAssertEqual(try SharePayload.decode("note" as NSString, as: .plainText, error: nil), Data("note".utf8))
+
+        func rejects(_ item: NSSecureCoding?, _ type: UTType, _ message: String, error: Error? = nil) {
+            XCTAssertThrowsError(try SharePayload.decode(item, as: type, error: error)) {
+                XCTAssertEqual($0.localizedDescription, message)
+            }
+        }
+        rejects(url as NSURL, .url, "Could not read the shared item.")
+        rejects(page as NSURL, .image, "Could not read the shared item.")
+        rejects(nil, .image, "Access expired", error: Problem("Access expired"))
+        rejects(UIImage(), .image, "Could not load image.")
+        rejects(Data("broken".utf8) as NSData, .image, "Could not read this image.")
+        rejects("" as NSString, .plainText, "Use a nonempty attachment under 25 MB.")
+    }
+}
+
+extension PhoneTests {
+    func testSharedDraftFolderCreationAndMissingContainer() throws {
+        XCTAssertThrowsError(try Draft.prepareFolder(in: nil)) {
+            XCTAssertEqual($0.localizedDescription, "Check that both targets use the same App Group.")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = try Draft.prepareFolder(in: root)
+        XCTAssertEqual(folder.path, root.appendingPathComponent("Library/Application Support/Drafts").path)
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        var draft = Draft()
+        draft.prompt = "Saved on device"
+        XCTAssertEqual(draft.file(in: folder).modified, .distantPast)
+        try draft.save(in: folder)
+        let reopened = try Draft.prepareFolder(in: root)
+        XCTAssertEqual(try Draft.read(draft.file(in: reopened)).prompt, draft.prompt)
+        XCTAssertGreaterThan(draft.file(in: reopened).modified, .distantPast)
+    }
+
+    func testMovieTransferCopiesTheProvidersTemporaryFile() async throws {
+        let source = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        let provider = NSItemProvider()
+        provider.registerFileRepresentation(
+            forTypeIdentifier: UTType.mpeg4Movie.identifier, fileOptions: [], visibility: .all
+        ) { reply in
+            reply(source, false, nil)
+            return nil
+        }
+        let copy: Recording = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadTransferable(type: Recording.self) { continuation.resume(with: $0) }
+        }
+        XCTAssertNotEqual(copy.url, source)
+        guard copy.url != source else { return }
+        defer { try? FileManager.default.removeItem(at: copy.url) }
+        XCTAssertEqual(try Data(contentsOf: copy.url), try Data(contentsOf: source))
     }
 }

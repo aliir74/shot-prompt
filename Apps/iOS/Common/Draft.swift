@@ -44,16 +44,20 @@ struct Draft: Codable, Identifiable {
     static let defaults = UserDefaults(suiteName: group)!
     static var folder: URL {
         get throws {
-            guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
-            else { throw Problem("Check that both targets use the same App Group.") }
-            let url = base.appendingPathComponent("Library/Application Support/Drafts", isDirectory: true)
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            var excluded = url
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try excluded.setResourceValues(values)
-            return url
+            try prepareFolder(in: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group))
         }
+    }
+
+    static func prepareFolder(in base: URL?) throws -> URL {
+        guard let base
+        else { throw Problem("Check that both targets use the same App Group.") }
+        let url = base.appendingPathComponent("Library/Application Support/Drafts", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        var excluded = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try excluded.setResourceValues(values)
+        return url
     }
 
     func file(in folder: URL) -> URL { folder.appendingPathComponent(id.uuidString) }

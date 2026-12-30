@@ -16,7 +16,7 @@ final class SettingsMenuTests: XCTestCase {
     @MainActor
     func testPrivacySettingsRebuildWithoutUnneededPermissionChecks() throws {
         let defaults = try isolatedDefaults()
-        let owner = SettingsMenu()
+        let owner = SettingsMenu(defaults: defaults)
         let menu = NSMenu()
         for key in [
             ContextSettingKey.title, ContextSettingKey.url, ContextSettingKey.element,
@@ -30,7 +30,7 @@ final class SettingsMenuTests: XCTestCase {
         var screenReads = 0
         func render(granted: Bool) {
             owner.populate(
-                menu, defaults: defaults, target: .clipboard, dispatcher: "/test/dispatch",
+                menu, target: .clipboard, dispatcher: "/test/dispatch",
                 installed: { $0 == .clipboard }, loginEnabled: nil,
                 accessibility: {
                     axReads += 1
@@ -86,12 +86,12 @@ final class SettingsMenuTests: XCTestCase {
     @MainActor
     func testDestinationsAndExcludedApplications() throws {
         let defaults = try isolatedDefaults()
-        let owner = SettingsMenu()
+        let owner = SettingsMenu(defaults: defaults)
         let menu = NSMenu()
         let names = ["z": "Zoom", "a": "Alpha", "b": "Browser", "c": "Chat"]
         defaults.set(["z", "a"], forKey: ContextSettingKey.excludedApps)
         owner.populate(
-            menu, defaults: defaults, target: .command, dispatcher: "/test/dispatch",
+            menu, target: .command, dispatcher: "/test/dispatch",
             installed: { [.clipboard, .command].contains($0) }, loginEnabled: true,
             accessibility: { true }, screenAccess: { true },
             applications: { ids in owner.appsMenu(ids, running: ["c", "z", "b", "b"]) { names[$0] ?? $0 } })
@@ -124,7 +124,7 @@ extension SettingsMenuTests {
     func testSettingsWindowRefreshAndActionsStayInSync() throws {
         let defaults = try isolatedDefaults()
         let center = NotificationCenter()
-        let menu = SettingsMenu()
+        let menu = SettingsMenu(defaults: defaults, center: center)
         var writes: [String] = []
         let owner = SettingsWindow(defaults: defaults, center: center) { key, on, ax, screen in
             writes.append(key)
@@ -261,5 +261,63 @@ extension SettingsMenuTests {
                 }
             }
         }
+    }
+}
+
+extension SettingsMenuTests {
+    @MainActor
+    func testMenuActionsPersistChoicesAndRebuildFromTheSamePreferences() throws {
+        let defaults = try isolatedDefaults()
+        let center = NotificationCenter()
+        let owner = SettingsMenu(defaults: defaults, center: center)
+        let menu = owner.newMenu()
+        XCTAssertTrue(menu.delegate === owner)
+        // Populate with fixture applications instead of asking the live delegate for permissions.
+        menu.delegate = nil
+        defaults.set(["first"], forKey: ContextSettingKey.excludedApps)
+        defaults.set(true, forKey: ContextSettingKey.app)
+        defaults.set(0, forKey: lastTargetMinutesKey)
+        func rebuild() {
+            owner.populate(
+                menu, target: .command, dispatcher: "/fixture", installed: { _ in true },
+                loginEnabled: false, accessibility: { true }, screenAccess: { true },
+                applications: { ids in owner.appsMenu(ids, running: ["first", "second"]) { $0 } })
+        }
+        func choose(_ item: NSMenuItem?, notify: Bool = true) throws {
+            let item = try XCTUnwrap(item)
+            let action = try XCTUnwrap(item.action)
+            XCTAssertTrue(item.target === owner)
+            let change = XCTNSNotificationExpectation(
+                name: settingsChangedNotification, object: nil, notificationCenter: center)
+            change.isInverted = !notify
+            XCTAssertTrue(NSApp.sendAction(action, to: owner, from: item))
+            // Menu actions post synchronously, so a short wait catches unexpected notifications.
+            wait(for: [change], timeout: notify ? 1 : 0.05)
+        }
+        rebuild()
+        XCTAssertEqual(menu.item(withTitle: "Open at login")?.state, .off)
+        let targets = try XCTUnwrap(menu.items.first?.submenu)
+        try choose(targets.item(withTitle: Target.clipboard.title), notify: false)
+        XCTAssertEqual(defaults.string(forKey: targetKey), Target.clipboard.rawValue)
+        try choose(menu.item(withTitle: "15 min"))
+        try choose(menu.item(withTitle: "App name"))
+        let apps = try XCTUnwrap(menu.item(withTitle: "Never from these apps")?.submenu)
+        try choose(apps.item(withTitle: "second"))
+        XCTAssertEqual(defaults.stringArray(forKey: ContextSettingKey.excludedApps), ["first", "second"])
+        try choose(apps.item(withTitle: "first"))
+        XCTAssertEqual(defaults.stringArray(forKey: ContextSettingKey.excludedApps), ["second"])
+        rebuild()
+        XCTAssertEqual(menu.item(withTitle: "App name")?.state, .off)
+        XCTAssertEqual(menu.item(withTitle: "15 min")?.state, .on)
+        let updated = try XCTUnwrap(menu.item(withTitle: "Never from these apps")?.submenu)
+        XCTAssertEqual(updated.items.map(\.title), ["second", "first"])
+        XCTAssertEqual(updated.items.map(\.state), [.on, .off])
+        for item in [menu.item(withTitle: "App name"), menu.item(withTitle: "Off"), updated.items.first] {
+            item?.representedObject = [false]
+            try choose(item, notify: false)
+        }
+        XCTAssertFalse(defaults.bool(forKey: ContextSettingKey.app))
+        XCTAssertEqual(defaults.integer(forKey: lastTargetMinutesKey), 15)
+        XCTAssertEqual(defaults.stringArray(forKey: ContextSettingKey.excludedApps), ["second"])
     }
 }
