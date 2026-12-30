@@ -1588,9 +1588,6 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         .map { topLeft($0, primaryHeight: primary.frame.height) }
     }
 
-    // Reads the captured window off the main thread (Accessibility calls can
-    // take a moment), then shows its chips and picks its project. A newer
-    // capture makes the result stale. An excluded app is not read at all.
     func beginContextRead(settings: ContextSettings) -> Int {
         contextReads += 1
         window = nil
@@ -1602,6 +1599,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         return contextReads
     }
 
+    // Reads the captured window off the main thread (Accessibility calls can
+    // take a moment), then shows its chips and picks its project. A newer
+    // capture makes the result stale. An excluded app is not read at all.
     private func readContext(_ app: NSRunningApplication?, image: URL) {
         let settings = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
         let read = beginContextRead(settings: settings)
@@ -1687,6 +1687,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let info =
             CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ShotPrompt-window")
+        return windowShot(info: info, pid: app.processIdentifier, region: region, capture: capture, directory: dir) {
+            task in
+            try runAndDrain(task)
+            return task.terminationStatus == 0
+        }
+    }
+
+    static func windowShot(
+        info: [[String: Any]], pid: Int32, region: CGRect?, capture: URL, directory: URL,
+        run: (Process) throws -> Bool
+    ) -> URL? {
         let windows = info.compactMap { w -> ListedWindow? in
             guard let id = w[kCGWindowNumber as String] as? Int, let pid = w[kCGWindowOwnerPID as String] as? Int32,
                 let bounds = (w[kCGWindowBounds as String] as? NSDictionary)
@@ -1694,15 +1706,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             else { return nil }
             return ListedWindow(id: id, pid: pid, layer: w[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds)
         }
-        guard let win = pickWindow(windows, pid: app.processIdentifier, at: region.map(center)) else { return nil }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ShotPrompt-window")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let out = dir.appendingPathComponent("window-\(UUID().uuidString).png")
+        guard let win = pickWindow(windows, pid: pid, at: region.map(center)) else { return nil }
+        do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) } catch {
+            return nil
+        }
+        let out = directory.appendingPathComponent("window-\(UUID().uuidString).png")
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         task.arguments = ["-x", "-o", "-l", String(win.id), out.path]
-        do { try runAndDrain(task) } catch { return nil }
-        guard task.terminationStatus == 0, let shot = pixelSize(of: out) else {
+        guard (try? run(task)) == true, let shot = pixelSize(of: out) else {
             discard(out)
             return nil
         }

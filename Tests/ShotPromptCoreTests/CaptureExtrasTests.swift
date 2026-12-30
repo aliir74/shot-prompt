@@ -3,6 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 
+@testable import ShotPrompt
 @testable import ShotPromptCore
 
 final class CaptureExtrasTests: XCTestCase {
@@ -179,5 +180,75 @@ final class CaptureExtrasTests: XCTestCase {
         XCTAssertEqual(
             imageGuide(captures: 4, windowShot: false),
             "Images: 1 is your capture; 2 to 4 are more captures, in the order taken.")
+    }
+}
+
+extension CaptureExtrasTests {
+    private func window(_ id: Int, pid: Int32 = 10, layer: Int = 0, x: CGFloat = 200) -> [String: Any] {
+        [
+            kCGWindowNumber as String: id,
+            kCGWindowOwnerPID as String: pid,
+            kCGWindowLayer as String: layer,
+            kCGWindowBounds as String: CGRect(x: x, y: 60, width: 150, height: 100).dictionaryRepresentation,
+        ]
+    }
+
+    func testWindowCaptureChoosesMatchingAppAndOutlinesRegionAtPixelScale() throws {
+        let root = try makeTempDir(self)
+        let source = root.appendingPathComponent("crop.png")
+        writePNG(source, width: 100, height: 60)
+        let original = try Data(contentsOf: source)
+        let info = [[:], window(1, pid: 11), window(2, layer: 1), window(3, x: 0), window(4)]
+        let region = CGRect(x: 225, y: 80, width: 50, height: 30)
+        let result = Controller.windowShot(info: info, pid: 10, region: region, capture: source, directory: root) {
+            task in
+            XCTAssertEqual(task.executableURL?.path, "/usr/sbin/screencapture")
+            let args = try XCTUnwrap(task.arguments)
+            XCTAssertEqual(Array(args.dropLast()), ["-x", "-o", "-l", "4"])
+            let output = URL(fileURLWithPath: try XCTUnwrap(args.last))
+            XCTAssertEqual(output.deletingLastPathComponent().path, root.path)
+            self.writePNG(output, width: 300, height: 200)
+            return true
+        }
+        let image = try XCTUnwrap(result)
+        XCTAssertGreaterThan(redness(image, 48, 70), 100)
+        XCTAssertGreaterThan(redness(image, 100, 38), 100)
+        XCTAssertLessThan(redness(image, 100, 70), 10)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+    }
+
+    func testWindowCaptureDiscardsInvalidPartialAndDuplicateFiles() throws {
+        let root = try makeTempDir(self)
+        let source = root.appendingPathComponent("whole.png")
+        writePNG(source, width: 300, height: 200)
+        let original = try Data(contentsOf: source)
+        for scenario in ["throw", "failed", "invalid", "duplicate"] {
+            var attempted = false
+            let result = Controller.windowShot(
+                info: [window(7)], pid: 10, region: nil, capture: source, directory: root
+            ) { task in
+                attempted = true
+                let output = URL(fileURLWithPath: try XCTUnwrap(task.arguments?.last))
+                if scenario == "invalid" {
+                    try Data("broken".utf8).write(to: output)
+                } else {
+                    self.writePNG(output, width: scenario == "duplicate" ? 300 : 600, height: 200)
+                }
+                if scenario == "throw" { throw CocoaError(.fileWriteUnknown) }
+                return scenario != "failed"
+            }
+            XCTAssertTrue(attempted)
+            XCTAssertNil(result, scenario)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["whole.png"], scenario)
+            XCTAssertEqual(try Data(contentsOf: source), original)
+        }
+        for (pid, destination) in [(Int32(11), root), (10, source)] {
+            XCTAssertNil(
+                Controller.windowShot(info: [window(7)], pid: pid, region: nil, capture: source, directory: destination)
+                { _ in
+                    XCTFail("A missing window or unusable output directory must prevent capture")
+                    return false
+                })
+        }
     }
 }

@@ -758,12 +758,20 @@ extension T3PasteTests {
             let match = SendTarget.newThread(root: project.root)
             XCTAssertNotEqual(original, match)
             var settings = ContextSettings.defaults
+            let superseded = owner.beginContextRead(settings: settings)
             let read = owner.beginContextRead(settings: settings)
             if typing { field.string = "Keep the original destination" }
             let source = WindowInfo(
                 appName: "Browser", bundleID: "org.example.fixture", title: "Issue 42",
                 webURL: "https://example.org/issues?private=hidden")
             owner.finishContextRead(read, window: source, serverFolder: project.root, settings: settings)
+            let obsolete = root.appendingPathComponent("obsolete.png")
+            writeImage(.png, to: obsolete)
+            owner.finishContextRead(
+                superseded, window: WindowInfo(title: "Old", windowShot: obsolete), serverFolder: nil,
+                settings: settings)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: obsolete.path))
+            XCTAssertTrue(owner.field === field)
             XCTAssertEqual(owner.target, typing ? original : match)
             let url = try XCTUnwrap(chips().first { $0.identifier?.rawValue == "url" })
             XCTAssertFalse(try XCTUnwrap(url.toolTip).contains("hidden"))
