@@ -399,6 +399,7 @@ extension MacControlsTests {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let owner = Controller(captureDirs: [], initialFolder: "/fixture", replyPasteboard: { board })
+        defer { withExtendedLifetime(owner) {} }
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 540, height: 400))
         let status = NSTextField(labelWithString: "")
         content.addSubview(status)
