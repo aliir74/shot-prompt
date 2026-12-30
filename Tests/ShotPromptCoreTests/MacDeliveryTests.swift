@@ -862,3 +862,72 @@ extension T3PasteTests {
         }
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testExplicitLinkedPickSurvivesExclusionsAndSameIDCatalogChanges() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let image = root.appendingPathComponent("fixture.png")
+        writeImage(.png, to: image)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var validated: [OpenThread] = []
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board },
+            resetFolder: { root.path },
+            validateLocalThread: {
+                validated.append($0)
+                return .current
+            })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: image, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+        ) { _ in }
+        let content = try XCTUnwrap(panel.contentView)
+        let local = OpenThread(id: "shared", title: "Local review", project: "Local")
+        let project = Project(title: "Detected", root: root.appendingPathComponent("Detected").path)
+        owner.pickerDataArrived(projects: [project], threads: [local], for: field)
+        let listing = LinkedThreadListing(
+            ok: true,
+            output:
+                #"[{"environmentId":"other","environment":"Other Mac","id":"shared","title":"Remote review","project":"Remote","updatedAt":"2026-10-01T12:00:00Z"}]"#
+        )
+        let remote = try XCTUnwrap(listing.rows.first)
+        owner.linkedThreadsArrived(listing, for: field, lastAtStart: nil)
+        let popup = try XCTUnwrap(owner.preparePopup())
+        for thread in [remote, local] {
+            XCTAssertTrue(popup.rows.indices.contains { popupChoice(popup.rows, at: $0) == .target(thread.target) })
+        }
+        popup.onPick(.target(remote.target))
+        XCTAssertEqual(owner.target, remote.target)
+        XCTAssertTrue(validated.isEmpty)
+        let chip = try XCTUnwrap(
+            content.subviews.compactMap { $0 as? NSButton }.first {
+                $0.toolTip?.contains("Remote review") == true
+            })
+        let destination = try XCTUnwrap(chip.toolTip)
+        XCTAssertTrue(destination.contains("Other Mac"))
+        var settings = ContextSettings.defaults
+        let read = owner.beginContextRead(settings: settings)
+        settings.excludedApps = ["org.example.fixture"]
+        owner.finishContextRead(
+            read, window: WindowInfo(appName: "Fixture", bundleID: "org.example.fixture", title: "Private"),
+            serverFolder: project.root, settings: settings)
+        XCTAssertTrue(content.subviews.compactMap { $0 as? ChipButton }.isEmpty)
+        XCTAssertEqual(owner.target, remote.target)
+        owner.linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: field, lastAtStart: nil)
+        settings.excludedApps = []
+        owner.refreshContext(settings: settings)
+        XCTAssertEqual(owner.target, remote.target)
+        XCTAssertEqual(chip.accessibilityLabel(), destination)
+        XCTAssertTrue(field.string.isEmpty)
+        let next = try XCTUnwrap(owner.preparePopup())
+        next.onPick(.target(local.target))
+        XCTAssertEqual(validated, [local])
+        XCTAssertEqual(owner.target, local.target)
+        XCTAssertTrue(try XCTUnwrap(chip.toolTip).contains("Local review"))
+        XCTAssertFalse(panel.isVisible)
+    }
+}
