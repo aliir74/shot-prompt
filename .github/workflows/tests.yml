@@ -9,8 +9,10 @@ permissions:
   contents: read
 
 jobs:
+  # PRs use the Intel pool to avoid ARM runner shortages. Main runs natively on ARM.
   test:
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
