@@ -67,6 +67,56 @@ final class ModelBarTests: XCTestCase {
     }
 
     @MainActor
+    func testProjectRefreshKeepsModelAndRejectsUnavailableMenuChoices() async throws {
+        _ = NSApplication.shared
+        let bar = ModelBar(width: 480) { _, _ in
+            let json = Self.catalog.replacingOccurrences(of: #","effort":"hi""#, with: "")
+            return (true, json.replacingOccurrences(of: "\n", with: ""))
+        }
+        let buttons = bar.subviews.compactMap { $0 as? NSButton }
+        let model = try XCTUnwrap(buttons.first)
+        let effort = try XCTUnwrap(buttons.dropFirst().first)
+        var shown: NSMenu?
+        bar.present = { menu, _ in shown = menu }
+        let project = SendTarget.newThread(root: "/fixture")
+        bar.update(for: project)
+        try await loaded(model)
+        model.performClick(nil)
+        let initial = try XCTUnwrap(shown)
+        initial.performActionForItem(at: initial.numberOfItems - 1)
+        let chosen = ["instance": "b", "model": "y"]
+        XCTAssertEqual(bar.choice, chosen)
+        bar.update(for: project)
+        XCTAssertTrue(model.isEnabled)
+        XCTAssertEqual(bar.choice, chosen)
+        model.performClick(nil)
+        let models = try XCTUnwrap(shown)
+        XCTAssertEqual(models.items.filter { $0.state == .on }.map(\.tag), [1])
+        let invalid = try XCTUnwrap(models.items.first { $0.title == "Chat" })
+        invalid.tag = 99
+        models.performActionForItem(at: models.index(of: invalid))
+        XCTAssertEqual(bar.choice, chosen)
+        effort.performClick(nil)
+        let levels = try XCTUnwrap(shown)
+        XCTAssertEqual(levels.items.first?.title, "Model default")
+        XCTAssertEqual(levels.items.first?.state, .on)
+        let high = try XCTUnwrap(levels.items.last)
+        XCTAssertEqual(high.title, "High")
+        levels.performActionForItem(at: levels.index(of: high))
+        XCTAssertEqual(bar.choice?["effort"], "hi")
+        high.tag = 99
+        levels.performActionForItem(at: levels.index(of: high))
+        XCTAssertEqual(bar.choice, ["instance": "b", "model": "y", "effort": "hi"])
+        bar.hide()
+        shown = nil
+        XCTAssertTrue(effort.sendAction(effort.action, to: effort.target))
+        XCTAssertNil(shown)
+        levels.performActionForItem(at: 0)
+        XCTAssertNil(bar.choice)
+        XCTAssertTrue(bar.isHidden)
+    }
+
+    @MainActor
     func testLookupFailureAndDismissal() async throws {
         _ = NSApplication.shared
         let bar = ModelBar(width: 480) { folder, _ in
