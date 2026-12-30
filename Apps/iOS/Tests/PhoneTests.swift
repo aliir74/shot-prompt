@@ -723,3 +723,84 @@ extension PhoneTests {
         }
     }
 }
+
+extension PhoneTests {
+    @MainActor private func showSheet<Content: View>(_ content: Content) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIHostingController(rootView: content)
+        window.isHidden = false
+        return window
+    }
+
+    @MainActor private func waitForSheet(
+        _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line, until ready: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            window.layoutIfNeeded()
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        } while ContinuousClock.now < deadline
+        XCTFail("Sheet did not reach the expected state", file: file, line: line)
+    }
+
+    @MainActor private func descendants<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
+        view.subviews.flatMap { child in
+            [child as? T].compactMap { $0 } + descendants(type, in: child)
+        }
+    }
+
+    @MainActor func testConnectionSheetLoadsSavedAddressAndSecureToken() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var original = try Receiver(address: "home-mac.example.ts.net:8444", token: "fixture-only")
+        original.peers = ["https://work-mac.example.ts.net:8444"]
+        let composer = Composer(defaults: defaults, connection: original)
+        await composer.discover()
+        let window = showSheet(ConnectionSheet(composer: composer))
+        defer { window.isHidden = true }
+        try await waitForSheet(window) {
+            let fields = descendants(UITextField.self, in: window)
+            return fields.contains { $0.text == original.url.absoluteString }
+                && fields.contains { $0.isSecureTextEntry && $0.text == original.token }
+        }
+        XCTAssertEqual(composer.connection, original)
+    }
+
+    @MainActor func testAddressChangesClearOnlyThePreviousReceiversToken() throws {
+        let saved = try Receiver(address: "home.invalid:8444", token: "fixture")
+        let other = "https://other.invalid"
+        XCTAssertTrue(ConnectionSheet.shouldClearToken(saved.token, for: other, saved: saved))
+        XCTAssertTrue(ConnectionSheet.shouldClearToken(saved.token, for: "", saved: saved))
+        XCTAssertFalse(ConnectionSheet.shouldClearToken(saved.token, for: saved.url.absoluteString, saved: saved))
+        XCTAssertFalse(ConnectionSheet.shouldClearToken("replacement", for: other, saved: saved))
+        XCTAssertFalse(ConnectionSheet.shouldClearToken("new", for: other, saved: nil))
+    }
+
+    @MainActor func testDestinationSheetGroupsRecentThreadsProjectsAndOverflow() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let composer = Composer(defaults: defaults, connection: nil)
+        let window = showSheet(TargetSheet(composer: composer))
+        defer { window.isHidden = true }
+        try await waitForSheet(window) { !descendants(UICollectionView.self, in: window).isEmpty }
+        let project = Destination(id: "project", title: "Project", detail: "Local")
+        composer.select(project)
+        composer.rows =
+            [project]
+            + (1...7).map { index in
+                Destination(id: "t\(index)", title: "Thread \(index)", detail: "Local", thread: "thread-\(index)")
+            }
+        func groups() -> [Int] {
+            guard let list = descendants(UICollectionView.self, in: window).first else { return [] }
+            return (0..<list.numberOfSections).map { list.numberOfItems(inSection: $0) }.filter { $0 > 0 }
+        }
+        try await waitForSheet(window) { groups() == [5, 1, 2] }
+        XCTAssertEqual(groups(), [5, 1, 2])
+        composer.rows = [project]
+        try await waitForSheet(window) { groups() == [1] }
+        XCTAssertEqual(composer.draft.target, project)
+    }
+}

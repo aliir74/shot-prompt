@@ -8,6 +8,11 @@ struct ConnectionSheet: View {
     @State private var checking = false
     @State private var problem: String?
 
+    static func shouldClearToken(_ token: String, for address: String, saved: Receiver?) -> Bool {
+        guard let saved else { return false }
+        return saved.url.absoluteString != address && token == saved.token
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -81,7 +86,7 @@ struct ConnectionSheet: View {
                 token = composer.connection?.token ?? ""
             }
             .onChange(of: address) { _, new in
-                if let old = composer.connection, old.url.absoluteString != new && token == old.token { token = "" }
+                if Self.shouldClearToken(token, for: new, saved: composer.connection) { token = "" }
             }
         }
     }
