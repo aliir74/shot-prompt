@@ -12,17 +12,7 @@ struct ShotPromptApp: App {
             ComposerView(composer: composer)
                 .onAppear { consumeCapture() }
                 .onChange(of: phase) { _, value in
-                    if value == .active {
-                        let current = Receiver.load()
-                        if !composer.busy, current != composer.connection { composer.connect(current) }
-                        composer.syncDefault()
-                        consumeCapture()
-                    }
-                    if value == .background {
-                        CaptureIntent.source = nil
-                        composer.cancelReturn()
-                        if !composer.draft.isEmpty && composer.receipt == nil { _ = composer.store() }
-                    }
+                    Self.transition(to: value, composer: composer, connection: Receiver.load, consume: consumeCapture)
                 }
                 .onChange(of: composer.receipt?.state) { _, state in
                     // Loading the next capture clears the previous receipt, sometimes
@@ -42,6 +32,23 @@ struct ShotPromptApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: .captureReady)) { _ in consumeCapture() }
                 .onChange(of: composer.importing) { _, importing in if !importing { consumeCapture() } }
                 .onChange(of: composer.busy) { _, busy in if !busy { consumeCapture() } }
+        }
+    }
+
+    @MainActor static func transition(
+        to phase: ScenePhase, composer: Composer, connection: () -> Receiver?, consume: () -> Void
+    ) {
+        if phase == .active {
+            if !composer.busy {
+                let current = connection()
+                if current != composer.connection { composer.connect(current) }
+            }
+            composer.syncDefault()
+            consume()
+        } else if phase == .background {
+            CaptureIntent.source = nil
+            composer.cancelReturn()
+            if !composer.draft.isEmpty && composer.receipt == nil { _ = composer.store() }
         }
     }
 

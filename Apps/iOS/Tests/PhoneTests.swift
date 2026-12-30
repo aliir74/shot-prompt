@@ -1362,3 +1362,67 @@ extension PhoneTests {
         XCTAssertThrowsError(try Draft.removeFile(saved))
     }
 }
+
+extension PhoneTests {
+    @MainActor func testForegroundLoadsConnectionBeforeConsumingAndLeavesActiveSendAlone() throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let next = try Receiver(address: "next.invalid", token: "test")
+        var reads = 0
+        var arrivals: [Receiver?] = []
+        func transition(_ phase: ScenePhase) {
+            ShotPromptApp.transition(
+                to: phase, composer: composer,
+                connection: {
+                    reads += 1
+                    return next
+                }, consume: { arrivals.append(composer.connection) })
+        }
+        transition(.inactive)
+        XCTAssertTrue(arrivals.isEmpty)
+        composer.busy = true
+        transition(.active)
+        XCTAssertEqual(reads, 0)
+        XCTAssertNotNil(composer.draft.target)
+        composer.busy = false
+        transition(.active)
+        XCTAssertNil(composer.draft.target)
+        let revision = composer.discovery
+        transition(.active)
+        XCTAssertEqual(composer.discovery, revision)
+        XCTAssertEqual(arrivals, [nil, next, next])
+        XCTAssertEqual(reads, 2)
+    }
+
+    @MainActor func testBackgroundSavesOnlyUnsentContentAndForgetsReturnApp() async throws {
+        let (composer, folder, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        defer { CaptureIntent.source = nil }
+        func background() {
+            ShotPromptApp.transition(
+                to: .background, composer: composer,
+                connection: {
+                    XCTFail("Read receiver in background")
+                    return nil
+                }, consume: { XCTFail("Consumed capture in background") })
+        }
+        composer.reset()
+        background()
+        XCTAssertTrue(try Draft.saved(in: folder).isEmpty)
+        var incoming = Draft()
+        incoming.images = [Data([1])]
+        try incoming.save(in: folder)
+        try composer.receiveCapture(incoming.file(in: folder), returnApp: "md.obsidian")
+        CaptureIntent.source = (incoming.id, "md.obsidian")
+        composer.draft.prompt = "Keep this draft"
+        background()
+        XCTAssertNil(CaptureIntent.source)
+        XCTAssertEqual(try Draft.read(incoming.file(in: folder)).prompt, "Keep this draft")
+        composer.receipt = PhoneReceipt(.sent, "Sent")
+        try incoming.remove(in: folder)
+        background()
+        XCTAssertTrue(try Draft.saved(in: folder).isEmpty)
+        await composer.returnToSource { _ in
+            XCTFail("Reopened app after leaving")
+            return false
+        }
+    }
+}
