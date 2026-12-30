@@ -300,3 +300,61 @@ extension T3PasteTests {
         XCTAssertEqual(board.string(forType: .string), "text only")
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testOffscreenPromptPanelControlsAndEditing() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        for destination in [Target.clipboard, .chatGPT, .codex, .command] {
+            let owner = Controller(
+                captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+            defer { owner.closeMirror() }
+            var prepared: PromptTextView?
+            let (panel, field) = owner.buildPromptPanel(
+                capture: url, anchor: NSRect(x: 700, y: 500, width: 40, height: 40),
+                visible: screen, destination: destination, modelConfiguration: nil
+            ) { prepared = $0 }
+            XCTAssertTrue(prepared === field)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertFalse(panel.isKeyWindow)
+            XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+            XCTAssertTrue(screen.contains(panel.frame))
+            let content = try XCTUnwrap(panel.contentView)
+            let thumb = try XCTUnwrap(content.subviews.compactMap { $0 as? ThumbView }.first)
+            XCTAssertEqual(thumb.accessibilityLabel(), "Capture 1, always sent. Space to show")
+            XCTAssertTrue(thumb.frame.width > 0)
+            let buttons = content.subviews.compactMap { $0 as? NSButton }
+            XCTAssertEqual(buttons.count, destination.usesProject ? 3 : 2)
+            let send = try XCTUnwrap(buttons.first { $0 is FirstMouseButton })
+            XCTAssertEqual(send.accessibilityLabel(), destination == .clipboard ? "Copy to clipboard" : "Send prompt")
+            XCTAssertFalse(send.isEnabled)
+            XCTAssertFalse(field.isRichText)
+            XCTAssertFalse(field.isAutomaticQuoteSubstitutionEnabled)
+            XCTAssertFalse(field.isAutomaticDashSubstitutionEnabled)
+            XCTAssertTrue(field.allowsUndo)
+            let scroll = try XCTUnwrap(field.enclosingScrollView)
+            XCTAssertTrue(scroll.contentView is TopClipView)
+            XCTAssertFalse(scroll.automaticallyAdjustsContentInsets)
+            func edit(_ value: String) {
+                field.string = value
+                owner.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+            }
+            edit("   ")
+            XCTAssertFalse(send.isEnabled)
+            edit(String(repeating: "A line of text\n", count: 15))
+            XCTAssertTrue(send.isEnabled)
+            XCTAssertTrue(scroll.hasVerticalScroller)
+            edit("Review this")
+            XCTAssertFalse(scroll.hasVerticalScroller)
+            XCTAssertTrue(send.isEnabled)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertNil(board.string(forType: .string))
+        }
+    }
+}

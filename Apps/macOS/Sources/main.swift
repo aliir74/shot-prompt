@@ -2422,6 +2422,68 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         i.keyable = false
         i.ignoresMouseEvents = true
         for window in (i.childWindows ?? []) + [i] { window.alphaValue = 0 }
+        let app = currentTarget()
+        self.app = app
+        var usedPrefetch = false
+        let (p, f) = buildPromptPanel(
+            capture: url, anchor: anchor, visible: (i.screen ?? NSScreen.main!).visibleFrame,
+            destination: app, modelConfiguration: app == .command ? config : nil
+        ) { field in
+            usedPrefetch = self.loadPickerData(for: app, field: field)
+        }
+        applyContext()
+        if usedPrefetch { refreshRecents() }
+        trace("expand laid out")
+        p.orderFrontRegardless()
+        p.makeKey()
+        p.makeFirstResponder(f)
+        finishHandoff(i)
+
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: p, queue: .main
+        ) { [weak self] _ in
+            // A reply panel gives the keys back for good: a later click on a
+            // button must not take them from your app.
+            // A capture preview open on a reply panel keeps the keys coming back.
+            if self?.mirror != nil, self?.menuOpen != true { self?.panel?.keyable = false }
+            self?.dismissIfEmpty()
+        }
+        armIdle()
+    }
+
+    private func loadPickerData(for app: Target, field f: PromptTextView) -> Bool {
+        if let pre = prefetch?.data, prefetch?.app == app {
+            projects = pre.projects
+            localThreads = pre.threads
+            // Read while the icon showed, up to 20 s ago: refresh once the panel exists.
+        } else {
+            projects = app.usesProject ? allProjects() : []
+            localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+        }
+        let usedPrefetch = prefetch?.data != nil && prefetch?.app == app
+        titles = app.addsToThreads ? prefetch?.titles ?? TitleLookup() : nil
+        prefetch = nil
+        threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
+        entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
+        if app.addsToThreads {
+            let opened = f
+            linkedListingComplete = nil
+            linkedRead += 1
+            let request = linkedRead
+            let prior = lastTarget
+            refreshLinkedThreads(configuration: config) { [weak self] listing in
+                guard let self, request == self.linkedRead else { return }
+                self.linkedThreadsArrived(listing, for: opened, lastAtStart: prior)
+            }
+        }
+        return usedPrefetch
+    }
+
+    // Assemble the controls without ordering a window in or changing keyboard focus.
+    func buildPromptPanel(
+        capture url: URL, anchor: NSRect, visible: NSRect, destination app: Target,
+        modelConfiguration: Config?, preparePicker: (PromptTextView) -> Void
+    ) -> (PromptPanel, PromptTextView) {
         let width = PanelMetrics.width
         let thumb = PanelMetrics.thumb
         // Made while the icon showed, when there was time; else now.
@@ -2498,32 +2560,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
 
         trace("expand text built")
-        let app = currentTarget()
-        self.app = app
-        if let pre = prefetch?.data, prefetch?.app == app {
-            projects = pre.projects
-            localThreads = pre.threads
-            // Read while the icon showed, up to 20 s ago: refresh once the panel exists.
-        } else {
-            projects = app.usesProject ? allProjects() : []
-            localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
-        }
-        let usedPrefetch = prefetch?.data != nil && prefetch?.app == app
-        titles = app.addsToThreads ? prefetch?.titles ?? TitleLookup() : nil
-        prefetch = nil
-        threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
-        entries = pickerEntries(projects: projects, defaultRoot: defaultFolder())
-        if app.addsToThreads {
-            let opened = f
-            linkedListingComplete = nil
-            linkedRead += 1
-            let request = linkedRead
-            let prior = lastTarget
-            refreshLinkedThreads(configuration: config) { [weak self] listing in
-                guard let self, request == self.linkedRead else { return }
-                self.linkedThreadsArrived(listing, for: opened, lastAtStart: prior)
-            }
-        }
+        preparePicker(f)
         trace("expand data loaded")
         let hasPicker = app.usesProject
         let gear = NSButton(
@@ -2541,7 +2578,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         content.addSubview(line)
         divider = line
 
-        if app == .command, listsLinkedThreads(dispatchBin: config.dispatchBin) {
+        if app == .command, let config = modelConfiguration, listsLinkedThreads(dispatchBin: config.dispatchBin) {
             let bar = ModelBar(width: width, configuration: config)
             bar.present = { [weak self] menu, sender in
                 guard let self else { return }
@@ -2588,8 +2625,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             c = b
         }
 
-        let screen = i.screen ?? NSScreen.main!
-        p.setFrameOrigin(panelOrigin(iconFrame: anchor, panelHeight: p.frame.height, visible: screen.visibleFrame))
+        p.setFrameOrigin(panelOrigin(iconFrame: anchor, panelHeight: p.frame.height, visible: visible))
 
         panel = p
         field = f
@@ -2601,24 +2637,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         updateSendButton()
         setStatus(targetHint(hasPicker: hasPicker, app: app))
         layoutStatus()
-        applyContext()
-        if usedPrefetch { refreshRecents() }
-        trace("expand laid out")
-        p.orderFrontRegardless()
-        p.makeKey()
-        p.makeFirstResponder(f)
-        finishHandoff(i)
-
-        resignObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification, object: p, queue: .main
-        ) { [weak self] _ in
-            // A reply panel gives the keys back for good: a later click on a
-            // button must not take them from your app.
-            // A capture preview open on a reply panel keeps the keys coming back.
-            if self?.mirror != nil, self?.menuOpen != true { self?.panel?.keyable = false }
-            self?.dismissIfEmpty()
-        }
-        armIdle()
+        return (p, f)
     }
 
     // The timer only schedules a check. Under load a queued burst can
