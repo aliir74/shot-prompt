@@ -314,3 +314,24 @@ extension ThreadTests {
         XCTAssertNil(ThreadCatalog(databasePath: invalid.path).index())
     }
 }
+
+extension ThreadTests {
+    func testFailureReadingSelectedSettledThreadInvalidatesPartialCatalog() throws {
+        // The active list reads successfully. Only the second lookup hits a damaged row.
+        let path = try makeDB(
+            schema + [
+                thread("active", "Open", updated: "2026-02-01"),
+                thread("old", "Closed", updated: "2026-01-01", payload: #"{"settledAt":"2026-01-02"}"#),
+                "ALTER TABLE orchestration_v2_projection_threads RENAME TO raw_threads",
+                """
+                CREATE VIEW orchestration_v2_projection_threads AS
+                SELECT thread_id, project_id, title, archived_at, deleted_at, payload_json,
+                       CASE WHEN thread_id = 'old' THEN json_extract('invalid', '$.date')
+                            ELSE updated_at END AS updated_at
+                FROM raw_threads
+                """,
+            ])
+        XCTAssertEqual(readCatalogThreads(databasePath: path)?.map(\.id), ["active"])
+        XCTAssertNil(readCatalogThreads(databasePath: path, including: "old"))
+    }
+}
