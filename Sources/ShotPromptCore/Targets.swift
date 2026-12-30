@@ -59,8 +59,10 @@ public let targetKey = "target"
 // The target you picked; else the custom command when `$SHOT_PROMPT_DISPATCH`
 // is set (an install from before targets existed); else the first one
 // installed; else the clipboard, which needs nothing.
-public func currentTarget(stored: String?, dispatchFromEnvironment: Bool,
-                          isInstalled: (Target) -> Bool) -> Target {
+public func currentTarget(
+    stored: String?, dispatchFromEnvironment: Bool,
+    isInstalled: (Target) -> Bool
+) -> Target {
     if let s = stored, let t = Target(rawValue: s) { return t }
     if dispatchFromEnvironment { return .command }
     let order: [Target] = [.claudeCode, .codex, .cursorAgent, .claudeApp, .chatGPT]
@@ -109,8 +111,10 @@ public func terminalArguments(_ target: Target, prompt: String, images: [URL]) -
 // The script a terminal runs: it deletes itself, goes to the project folder,
 // and replaces itself with the CLI. `executable` is the CLI's full path when
 // it was found; else its name, which the interactive login shell's PATH finds.
-public func terminalScript(_ target: Target, executable: String?, prompt: String, images: [URL],
-                           cwd: String) -> String {
+public func terminalScript(
+    _ target: Target, executable: String?, prompt: String, images: [URL],
+    cwd: String
+) -> String {
     let cli = executable ?? target.executable ?? "false"
     let command = ([cli] + terminalArguments(target, prompt: prompt, images: images))
         .map(shellQuote).joined(separator: " ")
@@ -166,8 +170,10 @@ public func rememberFolder(_ folder: String, in list: [String], limit: Int = max
 
 // T3's projects first (when T3 is installed), then the recent folders it
 // does not have. Folders that are gone are left out.
-public func mergeProjects(t3: [Project], recent: [String],
-                          exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [Project] {
+public func mergeProjects(
+    t3: [Project], recent: [String],
+    exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+) -> [Project] {
     let known = Set(t3.map { ($0.root as NSString).standardizingPath })
     let extra = recent.map { ($0 as NSString).standardizingPath }
         .filter { !known.contains($0) && exists($0) }
@@ -179,9 +185,11 @@ public func mergeProjects(t3: [Project], recent: [String],
 // you sent to that is still there, else the home folder. With "Start on the
 // last thread or project used" Off (`lastTargetMinutes` 0) the last folder is
 // skipped too.
-public func startFolder(environment: String?, recent: [String], home: URL,
-                        lastTargetMinutes: Int = lastTargetDefaultMinutes,
-                        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> String {
+public func startFolder(
+    environment: String?, recent: [String], home: URL,
+    lastTargetMinutes: Int = lastTargetDefaultMinutes,
+    exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+) -> String {
     let recent = lastTargetMinutes > 0 ? recent : []
     return environment ?? recent.first(where: exists) ?? home.path
 }
@@ -196,7 +204,8 @@ public func isInApplicationsFolder(_ bundlePath: String, home: URL) -> Bool {
 // The note on first launch: what to do, where it goes, and where the settings are.
 public func welcomeText(target: Target, inApplications: Bool) -> String {
     let move = inApplications ? "" : "Move ShotPrompt to your Applications folder first, then open it from there.\n\n"
-    let goes = target == .clipboard
+    let goes =
+        target == .clipboard
         ? "No AI tool was found, so it goes to the clipboard: paste it into any chat."
         : "It goes to \(target.title) with your screenshot."
     return move + """

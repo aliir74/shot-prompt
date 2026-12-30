@@ -37,8 +37,9 @@ public func isCapture(_ url: URL) -> Bool {
 // Where a macOS capture was, from its rect attribute; nil for other tools.
 public func captureRect(attribute data: Data?) -> CGRect? {
     guard let data,
-          let v = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [Double],
-          v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
+        let v = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [Double],
+        v.count == 4, v[2] > 0, v[3] > 0
+    else { return nil }
     return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
 }
 
@@ -87,8 +88,10 @@ public enum WriteCheck: Equatable {
 // size is non-zero and has held for `needed` checks in a row (`steady`
 // counts them, this one included). After maxTries it is taken as it is,
 // or dropped if still empty.
-public func writeCheck(size: Int, lastSize: Int, tries: Int, maxTries: Int, complete: Bool = false,
-                       steady: Int = 1, needed: Int = 1) -> WriteCheck {
+public func writeCheck(
+    size: Int, lastSize: Int, tries: Int, maxTries: Int, complete: Bool = false,
+    steady: Int = 1, needed: Int = 1
+) -> WriteCheck {
     let settled = size == lastSize && steady >= needed
     guard size > 0 && (complete || settled) || tries > maxTries else { return .retry }
     return size > 0 ? .ready : .giveUp
@@ -174,8 +177,10 @@ public final class CaptureWatcher {
         // A whole image goes at once, unless it is not tagged as a capture
         // yet: a tool may tag it after the bytes land, so that one waits as before.
         let complete = endsImage(fileTail(url)) && isCapture(url)
-        switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete,
-                          steady: steady, needed: steadyChecks) {
+        switch writeCheck(
+            size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete,
+            steady: steady, needed: steadyChecks)
+        {
         case .ready:
             // Checked once written: a tool may tag the file after the bytes land.
             if isCapture(url) && isFresh(created: creationDate(url), now: Date()) { onCapture(url) }

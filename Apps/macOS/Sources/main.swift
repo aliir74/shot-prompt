@@ -47,14 +47,16 @@ import ShotPromptCore
 // Posted by the settings menu after each change, so an open panel follows it.
 let settingsChangedNotification = Notification.Name("ShotPromptSettingsChanged")
 
-let config = Config(environment: ProcessInfo.processInfo.environment,
-                    home: FileManager.default.homeDirectoryForCurrentUser,
-                    screenshotLocation: UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location"))
+let config = Config(
+    environment: ProcessInfo.processInfo.environment,
+    home: FileManager.default.homeDirectoryForCurrentUser,
+    screenshotLocation: UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location"))
 
 // Where Enter sends: read at every use, so a change in the menu applies at once.
 func currentTarget() -> Target {
-    currentTarget(stored: UserDefaults.standard.string(forKey: targetKey),
-                  dispatchFromEnvironment: config.dispatchFromEnvironment, isInstalled: isInstalled)
+    currentTarget(
+        stored: UserDefaults.standard.string(forKey: targetKey),
+        dispatchFromEnvironment: config.dispatchFromEnvironment, isInstalled: isInstalled)
 }
 
 func isInstalled(_ t: Target) -> Bool {
@@ -112,8 +114,9 @@ func refreshLinkedThreads(then done: @escaping (LinkedThreadListing) -> Void) {
         finish(LinkedThreadListing(ok: false, output: ""))
     }
     DispatchQueue.global().async {
-        let (ok, out) = runDispatcher(executable: config.dispatchBin, arguments: listThreadsArguments,
-                                      environment: config.environment, home: config.home, search: SearchRequest())
+        let (ok, out) = runDispatcher(
+            executable: config.dispatchBin, arguments: listThreadsArguments,
+            environment: config.environment, home: config.home, search: SearchRequest())
         let listing = LinkedThreadListing(ok: ok, output: out)
         DispatchQueue.main.async { finish(listing) }
     }
@@ -143,8 +146,9 @@ func chooseProjectFolders() -> [String] {
 }
 
 func defaultFolder() -> String {
-    startFolder(environment: config.cwdFromEnvironment, recent: recentFolders, home: config.home,
-                lastTargetMinutes: lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey)))
+    startFolder(
+        environment: config.cwdFromEnvironment, recent: recentFolders, home: config.home,
+        lastTargetMinutes: lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey)))
 }
 
 // Screenshots copied for a CLI or chat app to read after the panel is gone; kept a day.
@@ -169,16 +173,20 @@ final class PromptPanel: NSPanel {
     // Cmd+A, Cmd+V and the other edit shortcuts, which a menu bar would map.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let m = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if settleShortcut(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
-                          command: m.contains(.command), shift: m.contains(.shift),
-                          option: m.contains(.option), control: m.contains(.control)),
-           onSettleKey?() == true {
+        if settleShortcut(
+            characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
+            command: m.contains(.command), shift: m.contains(.shift),
+            option: m.contains(.option), control: m.contains(.control)),
+            onSettleKey?() == true
+        {
             return true
         }
-        if let name = editCommand(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
-                                  command: m.contains(.command), shift: m.contains(.shift),
-                                  option: m.contains(.option), control: m.contains(.control)),
-           let responder = firstResponder, responder.tryToPerform(Selector(name), with: self) {
+        if let name = editCommand(
+            characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
+            command: m.contains(.command), shift: m.contains(.shift),
+            option: m.contains(.option), control: m.contains(.control)),
+            let responder = firstResponder, responder.tryToPerform(Selector(name), with: self)
+        {
             return true
         }
         return super.performKeyEquivalent(with: event)
@@ -196,9 +204,10 @@ private final class CaptureGlowPanel: NSPanel {
 // Keep the glow outside the clickable panel so it never intercepts a click.
 private func animateCapture(_ panel: NSPanel, visible: NSRect) {
     let rest = panel.frame
-    let glow = CaptureGlowPanel(contentRect: rest.insetBy(dx: -28, dy: -28),
-                                styleMask: [.nonactivatingPanel, .borderless],
-                                backing: .buffered, defer: false)
+    let glow = CaptureGlowPanel(
+        contentRect: rest.insetBy(dx: -28, dy: -28),
+        styleMask: [.nonactivatingPanel, .borderless],
+        backing: .buffered, defer: false)
     glow.hidesOnDeactivate = false
     glow.level = panel.level
     glow.collectionBehavior = panel.collectionBehavior
@@ -237,7 +246,8 @@ private func animateCapture(_ panel: NSPanel, visible: NSRect) {
         }
         if t < 0.8 {
             let phase = t / 0.8
-            let rise = max(0, 1 - pow((phase - 0.22) / 0.22, 2)) * 29
+            let rise =
+                max(0, 1 - pow((phase - 0.22) / 0.22, 2)) * 29
                 + max(0, 1 - pow((phase - 0.61) / 0.17, 2)) * 12
                 + max(0, 1 - pow((phase - 0.89) / 0.11, 2)) * 4
             panel.setFrameOrigin(NSPoint(x: rest.minX, y: rest.minY + direction * rise.rounded()))
@@ -259,7 +269,10 @@ final class ClickView: NSView {
     override func mouseDown(with event: NSEvent) { onClick() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
     // VoiceOver's press opens the prompt too.
-    override func accessibilityPerformPress() -> Bool { onClick(); return true }
+    override func accessibilityPerformPress() -> Bool {
+        onClick()
+        return true
+    }
 }
 
 // A button that works on the first click while its panel does not have the
@@ -362,8 +375,10 @@ final class ThumbView: NSImageView {
     private func paintEdge() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.borderWidth = focused ? 2 : 0.5
-            layer?.borderColor = (focused ? NSColor.keyboardFocusIndicatorColor
-                                          : NSColor.labelColor.withAlphaComponent(0.22)).cgColor
+            layer?.borderColor =
+                (focused
+                ? NSColor.keyboardFocusIndicatorColor
+                : NSColor.labelColor.withAlphaComponent(0.22)).cgColor
             // The shadow needs a filled shape to fall from; the image covers it.
             shadowView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
             shadowView.layer?.shadowColor = NSColor.black.cgColor
@@ -436,8 +451,9 @@ final class ActivityView: NSView {
         addSubview(spinner)
         clip.wantsLayer = true
         clip.layer?.masksToBounds = true
-        clip.frame = NSRect(x: 0, y: Self.dotsHeight + Self.gap, width: bounds.width,
-                            height: CGFloat(tickerLineCount) * Self.lineHeight)
+        clip.frame = NSRect(
+            x: 0, y: Self.dotsHeight + Self.gap, width: bounds.width,
+            height: CGFloat(tickerLineCount) * Self.lineHeight)
         clip.autoresizingMask = [.width]
         addSubview(clip)
         setContentHuggingPriority(.required, for: .vertical)
@@ -454,8 +470,9 @@ final class ActivityView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric,
-               height: Self.dotsHeight + (lines.isEmpty ? 0 : Self.gap + clip.frame.height))
+        NSSize(
+            width: NSView.noIntrinsicMetric,
+            height: Self.dotsHeight + (lines.isEmpty ? 0 : Self.gap + clip.frame.height))
     }
 
     // The animation stops when the view leaves the window, so it starts on each arrival.
@@ -486,64 +503,81 @@ final class ActivityView: NSView {
         let grew = lines.isEmpty != new.isEmpty
         lines = new
         if grew { invalidateIntrinsicContentSize() }
-        let h = Self.lineHeight, width = clip.bounds.width
+        let h = Self.lineHeight
+        let width = clip.bounds.width
         let ids = Set(new.map(\.id))
         let leaving = labels.filter { !ids.contains($0.key) }.map(\.value)
         for (id, _) in labels where !ids.contains(id) { labels[id] = nil }
         var moves: [(NSTextField, NSRect)] = []
         for (i, line) in new.enumerated() {
             let target = NSRect(x: 0, y: CGFloat(i) * h, width: width, height: h)
-            let l = labels[line.id] ?? {
-                let l = NSTextField(labelWithString: "")
-                l.lineBreakMode = .byTruncatingTail
-                l.maximumNumberOfLines = 1
-                l.cell?.usesSingleLineMode = true
-                l.isSelectable = false
-                l.autoresizingMask = [.width]
-                l.frame = target.offsetBy(dx: 0, dy: h)
-                l.alphaValue = 0
-                clip.addSubview(l)
-                labels[line.id] = l
-                return l
-            }()
+            let l =
+                labels[line.id]
+                ?? {
+                    let l = NSTextField(labelWithString: "")
+                    l.lineBreakMode = .byTruncatingTail
+                    l.maximumNumberOfLines = 1
+                    l.cell?.usesSingleLineMode = true
+                    l.isSelectable = false
+                    l.autoresizingMask = [.width]
+                    l.frame = target.offsetBy(dx: 0, dy: h)
+                    l.alphaValue = 0
+                    clip.addSubview(l)
+                    labels[line.id] = l
+                    return l
+                }()
             style(l, line)
             moves.append((l, target))
         }
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = still ? 0 : 0.35
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            for (l, target) in moves {
-                l.animator().frame = target
-                l.animator().alphaValue = 1
-            }
-            for l in leaving {
-                l.animator().frame = l.frame.offsetBy(dx: 0, dy: -h)
-                l.animator().alphaValue = 0
-            }
-        }, completionHandler: { leaving.forEach { $0.removeFromSuperview() } })
+        NSAnimationContext.runAnimationGroup(
+            { ctx in
+                ctx.duration = still ? 0 : 0.35
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                for (l, target) in moves {
+                    l.animator().frame = target
+                    l.animator().alphaValue = 1
+                }
+                for l in leaving {
+                    l.animator().frame = l.frame.offsetBy(dx: 0, dy: -h)
+                    l.animator().alphaValue = 0
+                }
+            }, completionHandler: { for view in leaving { view.removeFromSuperview() } })
     }
 
     private func style(_ l: NSTextField, _ line: ToolLine) {
-        let mark: String, color: NSColor
+        let mark: String
+        let color: NSColor
         var markColor: NSColor?
         switch line.state {
-        case .running: mark = "›"; color = .labelColor
-        case .done: mark = "✓"; color = .tertiaryLabelColor
+        case .running:
+            mark = "›"
+            color = .labelColor
+        case .done:
+            mark = "✓"
+            color = .tertiaryLabelColor
         // A failed call stands out from the finished ones by its red mark.
-        case .failed: mark = "✕"; color = .tertiaryLabelColor; markColor = .systemRed
+        case .failed:
+            mark = "✕"
+            color = .tertiaryLabelColor
+            markColor = .systemRed
         }
         // A tab stop lines the labels up, whatever the mark's width.
         let para = NSMutableParagraphStyle()
         para.tabStops = [NSTextTab(textAlignment: .left, location: 14)]
         para.lineBreakMode = .byTruncatingTail
-        let text = NSMutableAttributedString(string: mark + "\t", attributes: [
-            .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: markColor ?? color,
-            .paragraphStyle: para,
-        ])
-        text.append(NSAttributedString(string: line.label, attributes: [
-            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: color, .paragraphStyle: para,
-        ]))
+        let text = NSMutableAttributedString(
+            string: mark + "\t",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: markColor ?? color,
+                .paragraphStyle: para,
+            ])
+        text.append(
+            NSAttributedString(
+                string: line.label,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11), .foregroundColor: color, .paragraphStyle: para,
+                ]))
         l.attributedStringValue = text
         l.toolTip = line.label
     }
@@ -575,8 +609,10 @@ final class PromptTextView: NSTextView {
 final class ThinScroller: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
-    override class func scrollerWidth(for controlSize: NSControl.ControlSize,
-                                      scrollerStyle: NSScroller.Style) -> CGFloat { 8 }
+    override class func scrollerWidth(
+        for controlSize: NSControl.ControlSize,
+        scrollerStyle: NSScroller.Style
+    ) -> CGFloat { 8 }
 
     override func draw(_ dirtyRect: NSRect) { drawKnob() }
 
@@ -631,8 +667,11 @@ func keycap(_ glyph: String, beside font: NSFont) -> NSAttributedString {
         NSColor.labelColor.withAlphaComponent(0.28).setStroke()
         box.lineWidth = 0.5
         box.stroke()
-        let text = NSAttributedString(string: glyph, attributes: [
-            .font: glyphFont, .foregroundColor: NSColor.labelColor.withAlphaComponent(0.8)])
+        let text = NSAttributedString(
+            string: glyph,
+            attributes: [
+                .font: glyphFont, .foregroundColor: NSColor.labelColor.withAlphaComponent(0.8),
+            ])
         let t = text.size()
         text.draw(at: NSPoint(x: (r.width - t.width) / 2, y: (r.height - t.height) / 2 + 0.5))
         return true
@@ -644,15 +683,21 @@ func keycap(_ glyph: String, beside font: NSFont) -> NSAttributedString {
 }
 
 // An SF Symbol inline in a line of text, in one colour.
-func inlineSymbol(_ name: String, color: NSColor, beside font: NSFont, size: CGFloat? = nil,
-                  weight: NSFont.Weight = .semibold) -> NSAttributedString {
-    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size ?? font.pointSize, weight: weight)
-            .applying(.init(paletteColors: [color]))) else { return NSAttributedString() }
+func inlineSymbol(
+    _ name: String, color: NSColor, beside font: NSFont, size: CGFloat? = nil,
+    weight: NSFont.Weight = .semibold
+) -> NSAttributedString {
+    guard
+        let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(
+                NSImage.SymbolConfiguration(pointSize: size ?? font.pointSize, weight: weight)
+                    .applying(.init(paletteColors: [color])))
+    else { return NSAttributedString() }
     let pic = NSTextAttachment()
     pic.image = symbol
-    pic.bounds = NSRect(x: 0, y: round((font.capHeight - symbol.size.height) / 2),
-                        width: symbol.size.width, height: symbol.size.height)
+    pic.bounds = NSRect(
+        x: 0, y: round((font.capHeight - symbol.size.height) / 2),
+        width: symbol.size.width, height: symbol.size.height)
     return NSAttributedString(attachment: pic)
 }
 
@@ -731,9 +776,13 @@ func destinationTitle(_ label: String, font: NSFont, wraps: Bool = false) -> NSA
         para.headIndent = TargetChipMetrics.padding / 2
         para.tailIndent = -TargetChipMetrics.padding / 2
     }
-    let main: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: para]
-    let quiet: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: font.pointSize),
-                                                 .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para]
+    let main: [NSAttributedString.Key: Any] = [
+        .font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: para,
+    ]
+    let quiet: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: font.pointSize),
+        .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: para,
+    ]
     let out = NSMutableAttributedString()
     out.append(inlineSymbol(symbol, color: tint, beside: font, size: font.pointSize - 1, weight: .regular))
     out.append(NSAttributedString(string: " ", attributes: main))
@@ -744,8 +793,10 @@ func destinationTitle(_ label: String, font: NSFont, wraps: Bool = false) -> NSA
         out.append(NSAttributedString(string: text, attributes: main))
     }
     out.append(NSAttributedString(string: "  ", attributes: main))
-    out.append(inlineSymbol("chevron.up.chevron.down", color: .secondaryLabelColor, beside: font,
-                            size: font.pointSize - 3, weight: .semibold))
+    out.append(
+        inlineSymbol(
+            "chevron.up.chevron.down", color: .secondaryLabelColor, beside: font,
+            size: font.pointSize - 3, weight: .semibold))
     out.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: out.length))
     return out
 }
@@ -867,7 +918,8 @@ final class PopupCell: NSTableCellView {
 
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet {
-            icon?.contentTintColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .controlAccentColor
+            icon?.contentTintColor =
+                backgroundStyle == .emphasized ? .alternateSelectedControlTextColor : .controlAccentColor
         }
     }
 }
@@ -938,7 +990,7 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         generation += 1
         ranking?.cancel()
         ranking = nil
-        requests.forEach { $0.cancel() }
+        for request in requests { request.cancel() }
         requests.removeAll()
         selection = PickerSearch()
         spinner.stopAnimation(nil)
@@ -964,7 +1016,8 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
         spinner.startAnimation(nil)
         let work = DispatchWorkItem { [weak self] in
             let local = lookup.index()?.search(term)
-            let linked = live ? [] : localSearchResults(query: term, catalog: recent.filter { $0.environment != nil }, ids: [])
+            let linked =
+                live ? [] : localSearchResults(query: term, catalog: recent.filter { $0.environment != nil }, ids: [])
             DispatchQueue.main.async {
                 guard let self, self.generation == request else { return }
                 self.matches = local ?? ThreadSearchIndex([]).search(term)
@@ -990,19 +1043,22 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
                 // the UI wait independently, and accept each completion once.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                     guard let self, self.generation == request,
-                          self.selection.finish(source, failed: true) else { return }
+                        self.selection.finish(source, failed: true)
+                    else { return }
                     self.searchPartArrived(term)
                 }
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let args = (linked ? listThreadsArguments : []) + ["--search-threads=" + term]
-                    let response = runDispatcher(executable: config.dispatchBin, arguments: args,
-                                                 environment: config.environment, home: config.home, search: lookup)
+                    let response = runDispatcher(
+                        executable: config.dispatchBin, arguments: args,
+                        environment: config.environment, home: config.home, search: lookup)
                     let output = response.ok ? response.output : ""
                     let remote = linked ? LinkedThreadListing(ok: response.ok, output: output) : nil
                     let ids = linked ? [] : try? JSONDecoder().decode([String].self, from: Data(output.utf8))
                     DispatchQueue.main.async {
                         guard let self, self.generation == request,
-                              self.selection.finish(source, failed: remote?.complete == false || ids == nil) else { return }
+                            self.selection.finish(source, failed: remote?.complete == false || ids == nil)
+                        else { return }
                         if let remote { self.remoteHits = remote.rows } else { self.messageIDs = ids ?? [] }
                         self.searchPartArrived(term)
                     }
@@ -1021,9 +1077,11 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     }
 
     override init() {
-        let width = PanelMetrics.width, height: CGFloat = 200
-        window = PromptPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        let width = PanelMetrics.width
+        let height: CGFloat = 200
+        window = PromptPanel(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
         window.level = .floating
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -1389,7 +1447,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     func start() {
         for watcher in watchers {
-            watcher.onCapture = { [weak self] url in trace("file written"); self?.show(url) }
+            watcher.onCapture = { [weak self] url in
+                trace("file written")
+                self?.show(url)
+            }
             // A folder that is missing, or that macOS keeps from this app, is skipped.
             do { try watcher.start() } catch { NSLog("ShotPrompt: cannot watch %@", watcher.directory.path) }
         }
@@ -1399,7 +1460,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  !Self.bystander(app) else { return }
+                !Self.bystander(app)
+            else { return }
             guard let self else { return }
             self.lastApp = app
             self.appHistory = Array((self.appHistory + [(app, Date())]).suffix(appHistoryLimit))
@@ -1418,7 +1480,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
             guard let self else { return }
             let point = NSEvent.mouseLocation
-            if e.type == .leftMouseDown { self.mouseDown = point; return }
+            if e.type == .leftMouseDown {
+                self.mouseDown = point
+                return
+            }
             if let down = self.mouseDown, hypot(point.x - down.x, point.y - down.y) >= 2 {
                 self.drag = (down, point, Date())
             }
@@ -1433,8 +1498,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let cg = captureThumbnail(of: url)
             DispatchQueue.main.async {
                 guard let self, self.thumbnailToken == token,
-                      self.image == url || self.extraImages.contains(url) else { return }
-                let picture = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+                    self.image == url || self.extraImages.contains(url)
+                else { return }
+                let picture =
+                    cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
                     ?? NSImage(contentsOf: url)
                 self.thumbs[url] = picture
                 if url == self.image {
@@ -1474,9 +1541,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // use. Building one invisible panel at launch moves that wait off the
     // first capture.
     private static func warmUp() {
-        let p = PromptPanel(contentRect: NSRect(x: -10000, y: -10000, width: PanelMetrics.width, height: 84),
-                            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
-                            backing: .buffered, defer: false)
+        let p = PromptPanel(
+            contentRect: NSRect(x: -10000, y: -10000, width: PanelMetrics.width, height: 84),
+            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+            backing: .buffered, defer: false)
         p.alphaValue = 0
         p.keyable = false
         let content = PanelSurface(frame: p.contentView!.bounds)
@@ -1503,8 +1571,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         clip.wantsLayer = true
         clip.layer?.mask = CAGradientLayer()
         f.layoutManager?.ensureLayout(for: f.textContainer!)
-        let gear = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)!,
-                            target: nil, action: nil)
+        let gear = NSButton(
+            image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)!,
+            target: nil, action: nil)
         gear.isBordered = false
         gear.frame = NSRect(x: 84, y: 10, width: 18, height: 18)
         content.addSubview(gear)
@@ -1526,30 +1595,39 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private static func bystander(_ app: NSRunningApplication) -> Bool {
-        isBystander(bundleID: app.bundleIdentifier,
-                    isSelf: app.processIdentifier == ProcessInfo.processInfo.processIdentifier)
+        isBystander(
+            bundleID: app.bundleIdentifier,
+            isSelf: app.processIdentifier == ProcessInfo.processInfo.processIdentifier)
     }
 
     private var hasText: Bool { !(field?.string.isEmpty ?? true) }
 
     private func show(_ url: URL) {
         trace("show start")
-        defer { trace("show end"); if tracing { DispatchQueue.main.async { trace("show runloop free") } } }
+        defer {
+            trace("show end")
+            if tracing { DispatchQueue.main.async { trace("show runloop free") } }
+        }
         captures += 1
         // A drag that made this capture dates it; macOS may save it seconds later.
         let dragged = dragRegion(of: url) != nil ? drag?.at : nil
         let moment = captureMoment(fileCreated: creationDate(url), mouseUp: dragged, now: Date())
         // The app in front when the capture was taken, not when its file came.
-        let app = appInFront(at: moment, history: appHistory)
-            ?? capturedApp(front: NSWorkspace.shared.frontmostApplication, previous: lastApp,
-                           isBystander: Self.bystander)
-        let toT3 = pastesIntoT3(enabled: UserDefaults.standard.bool(forKey: pasteIntoT3Key),
-                                capturedBundleID: app?.bundleIdentifier)
+        let app =
+            appInFront(at: moment, history: appHistory)
+            ?? capturedApp(
+                front: NSWorkspace.shared.frontmostApplication, previous: lastApp,
+                isBystander: Self.bystander)
+        let toT3 = pastesIntoT3(
+            enabled: UserDefaults.standard.bool(forKey: pasteIntoT3Key),
+            capturedBundleID: app?.bundleIdentifier)
         // A new capture while typing joins the prompt's screenshots. While a
         // send is running, the sent screenshots stay.
-        switch captureAction(hasText: hasText && !sent, editable: field?.isEditable ?? true,
-                             count: mirrorCaptureCount(mirroring: mirror != nil, extra: extraImages.count),
-                             pasteIntoT3: toT3, mirroring: mirrorTakesInput(mirroring: mirror != nil, noticeShowing: sent)) {
+        switch captureAction(
+            hasText: hasText && !sent, editable: field?.isEditable ?? true,
+            count: mirrorCaptureCount(mirroring: mirror != nil, extra: extraImages.count),
+            pasteIntoT3: toT3, mirroring: mirrorTakesInput(mirroring: mirror != nil, noticeShowing: sent))
+        {
         case .ignore:
             return
         case .addImage:
@@ -1588,9 +1666,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func dragRegion(of url: URL) -> CGRect? {
         guard let d = drag, let pixels = pixelSize(of: url), let primary = NSScreen.screens.first else { return nil }
         let screen = NSScreen.screens.first { $0.frame.contains(d.up) } ?? primary
-        return ShotPromptCore.captureRegion(down: d.down, up: d.up, upAge: Date().timeIntervalSince(d.at),
-                                            imagePixels: pixels, scale: screen.backingScaleFactor)
-            .map { topLeft($0, primaryHeight: primary.frame.height) }
+        return ShotPromptCore.captureRegion(
+            down: d.down, up: d.up, upAge: Date().timeIntervalSince(d.at),
+            imagePixels: pixels, scale: screen.backingScaleFactor
+        )
+        .map { topLeft($0, primaryHeight: primary.frame.height) }
     }
 
     // Reads the captured window off the main thread (Accessibility calls can
@@ -1599,7 +1679,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func readContext(_ app: NSRunningApplication?, image: URL) {
         contextReads += 1
         let read = contextReads
-        window = nil; serverFolder = nil; context = CaptureContext(); removedKinds = []
+        window = nil
+        serverFolder = nil
+        context = CaptureContext()
+        removedKinds = []
         let settings = ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
         autoProject = settings.autoProject
         applyContext()
@@ -1615,7 +1698,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             trace("context read done")
             DispatchQueue.main.async {
                 guard let self, read == self.contextReads else { return Self.discard(w.windowShot) }
-                trace("context applied start"); defer { trace("context applied end") }
+                trace("context applied start")
+                defer { trace("context applied end") }
                 self.window = w
                 self.serverFolder = server
                 self.refreshContext()
@@ -1633,7 +1717,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let a = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(a, 0.5)
         guard let focused = axValue(a, kAXFocusedWindowAttribute),
-              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return w }
+            CFGetTypeID(focused) == AXUIElementGetTypeID()
+        else { return w }
         let win = focused as! AXUIElement
         w.title = axValue(win, kAXTitleAttribute) as? String
         w.document = axValue(win, kAXDocumentAttribute) as? String
@@ -1652,16 +1737,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         var hit: AXUIElement?
         var pid: pid_t = 0
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-              let first = hit, AXUIElementGetPid(first, &pid) == .success, pid == app.processIdentifier
+            let first = hit, AXUIElementGetPid(first, &pid) == .success, pid == app.processIdentifier
         else { return nil }
         var nodes: [ElementInfo] = []
         var node: AXUIElement? = first
         while let e = node, nodes.count < 8 {
-            nodes.append(ElementInfo(
-                role: axValue(e, kAXRoleAttribute) as? String, subrole: axValue(e, kAXSubroleAttribute) as? String,
-                title: axValue(e, kAXTitleAttribute) as? String, label: axValue(e, kAXDescriptionAttribute) as? String,
-                value: axValue(e, kAXValueAttribute) as? String, domID: axValue(e, "AXDOMIdentifier") as? String,
-                classes: axValue(e, "AXDOMClassList") as? [String] ?? []))
+            nodes.append(
+                ElementInfo(
+                    role: axValue(e, kAXRoleAttribute) as? String, subrole: axValue(e, kAXSubroleAttribute) as? String,
+                    title: axValue(e, kAXTitleAttribute) as? String,
+                    label: axValue(e, kAXDescriptionAttribute) as? String,
+                    value: axValue(e, kAXValueAttribute) as? String, domID: axValue(e, "AXDOMIdentifier") as? String,
+                    classes: axValue(e, "AXDOMClassList") as? [String] ?? []))
             node = axValue(e, kAXParentAttribute).flatMap {
                 CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil
             }
@@ -1673,12 +1760,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // (Screen Recording), with the capture outlined when its place is known.
     // Nil when the capture already is the whole window.
     private static func windowShot(of app: NSRunningApplication, region: CGRect?, capture: URL) -> URL? {
-        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        let info =
+            CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
         let windows = info.compactMap { w -> ListedWindow? in
             guard let id = w[kCGWindowNumber as String] as? Int, let pid = w[kCGWindowOwnerPID as String] as? Int32,
-                  let bounds = (w[kCGWindowBounds as String] as? NSDictionary)
-                    .flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }) else { return nil }
+                let bounds = (w[kCGWindowBounds as String] as? NSDictionary)
+                    .flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) })
+            else { return nil }
             return ListedWindow(id: id, pid: pid, layer: w[kCGWindowLayer as String] as? Int ?? 0, bounds: bounds)
         }
         guard let win = pickWindow(windows, pid: app.processIdentifier, at: region.map(center)) else { return nil }
@@ -1689,7 +1778,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         task.arguments = ["-x", "-o", "-l", String(win.id), out.path]
         do { try runAndDrain(task) } catch { return nil }
-        guard task.terminationStatus == 0, let shot = pixelSize(of: out) else { discard(out); return nil }
+        guard task.terminationStatus == 0, let shot = pixelSize(of: out) else {
+            discard(out)
+            return nil
+        }
         if let cap = pixelSize(of: capture), !windowShotAdds(capturePixels: cap, shotPixels: shot) {
             discard(out)
             return nil
@@ -1724,7 +1816,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // The folder of the server behind a localhost page, through lsof.
     private static func serverFolder(_ w: WindowInfo) -> String? {
         guard let port = localPort(w.document) ?? localPort(w.webURL),
-              let pid = lsofField(lsof(["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp"]), "p") else { return nil }
+            let pid = lsofField(lsof(["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-Fp"]), "p")
+        else { return nil }
         return lsofField(lsof(["-a", "-p", pid, "-d", "cwd", "-Fn"]), "n")
     }
 
@@ -1740,7 +1833,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Shows the context in the open panel and lets the window pick the project.
     private func applyContext() {
         layoutChips()
-        detectedRoot = autoProject
+        detectedRoot =
+            autoProject
             ? window.flatMap { matchProject($0, serverFolder: serverFolder, projects: projects) } : nil
         // Once you are typing, a match that lands late does not move the target
         // under you; it still leads the popup's project list.
@@ -1754,8 +1848,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func retarget() {
         let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))
         let remembered = rememberedTarget(lastTarget, minutes: minutes, now: Date(), threads: threads, entries: entries)
-        target = resolveTarget(picked: picked, remembered: remembered, detectedRoot: detectedRoot,
-                               entries: entries, defaultRoot: defaultFolder())
+        target = resolveTarget(
+            picked: picked, remembered: remembered, detectedRoot: detectedRoot,
+            entries: entries, defaultRoot: defaultFolder())
         guard let b = chip else { return }
         modelBar?.update(for: target)
         let c = targetChip(target, threads: composerThreads, entries: entries, app: app ?? .command)
@@ -1777,7 +1872,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // status row. The prompt moves up to make room.
     private func layoutChips() {
         guard let content = panel?.contentView, scroll != nil else { return }
-        chipViews.forEach { $0.removeFromSuperview() }
+        for chip in chipViews { chip.removeFromSuperview() }
         chipViews = contextChips(context).map { chip in
             let b = ChipButton(title: "", target: self, action: #selector(removeChip(_:)))
             b.isBordered = false
@@ -1787,7 +1882,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // A symbol for its kind in front, so two chips never look alike.
             let title = NSMutableAttributedString()
             if let symbol = NSImage(systemSymbolName: chip.kind.symbolName, accessibilityDescription: chip.kind.noun)?
-                .withSymbolConfiguration(.init(pointSize: 9, weight: .regular)) {
+                .withSymbolConfiguration(.init(pointSize: 9, weight: .regular))
+            {
                 let pic = NSTextAttachment()
                 pic.image = symbol
                 pic.bounds = NSRect(x: 0, y: -1.5, width: symbol.size.width, height: symbol.size.height)
@@ -1803,7 +1899,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             b.lineBreakMode = .byTruncatingTail
             b.refusesFirstResponder = true
             b.identifier = NSUserInterfaceItemIdentifier(chip.kinds.map(\.rawValue).joined(separator: "+"))
-            b.toolTip = "\(chip.noun): \(chip.detail)\nSent with the prompt. Click (or Shift+Tab, then Delete) to leave it out."
+            b.toolTip =
+                "\(chip.noun): \(chip.detail)\nSent with the prompt. Click (or Shift+Tab, then Delete) to leave it out."
             if chip.kinds == [.windowShot] {
                 // Its image is sent too: a click (or Space) shows it, with Remove.
                 b.action = #selector(previewWindowShot(_:))
@@ -1831,7 +1928,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             pic.image = thumb
             pic.bounds = NSRect(x: 0, y: -2, width: 22, height: 12)
             let title = NSMutableAttributedString(attachment: pic)
-            title.append(NSAttributedString(string: " Capture \(n)", attributes: [.font: NSFont.systemFont(ofSize: 11)]))
+            title.append(
+                NSAttributedString(string: " Capture \(n)", attributes: [.font: NSFont.systemFont(ofSize: 11)]))
             b.attributedTitle = title
             b.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Remove")
             b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 7, weight: .bold)
@@ -1852,18 +1950,20 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 self.chipKeyed(b, key, event)
             }
         }
-        let layout = chipLayout(widths: chipViews.map(\.chipWidth),
-                                x: PanelMetrics.inputX(mirroring: mirror != nil), maxX: PanelMetrics.width - 12)
+        let layout = chipLayout(
+            widths: chipViews.map(\.chipWidth),
+            x: PanelMetrics.inputX(mirroring: mirror != nil), maxX: PanelMetrics.width - 12)
         let bottom = mirror == nil ? PanelMetrics.composeBottom : PanelMetrics.bottom
         for (b, f) in zip(chipViews, layout.frames) {
-            b.frame = NSRect(x: f.minX, y: bottom - 10 + destRow + layout.height - f.maxY,
-                             width: f.width, height: f.height)
+            b.frame = NSRect(
+                x: f.minX, y: bottom - 10 + destRow + layout.height - f.maxY,
+                width: f.width, height: f.height)
             content.addSubview(b)
         }
         chipsHeight = layout.height
         // Rebuilt while a send is in flight (the prompt is locked): what is
         // being sent can't be removed, whatever path rebuilt the chips.
-        if field?.isEditable == false { chipViews.forEach { $0.isEnabled = false } }
+        if field?.isEditable == false { for chip in chipViews { chip.isEnabled = false } }
         fitPrompt()
     }
 
@@ -1897,7 +1997,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func showPreview(_ url: URL, from view: NSView, onRemove: (() -> Void)?) {
         preview?.close()
         guard let img = NSImage(contentsOf: url) else { return }
-        let maxW: CGFloat = 360, maxH: CGFloat = 240
+        let maxW: CGFloat = 360
+        let maxH: CGFloat = 240
         let scale = min(maxW / max(img.size.width, 1), maxH / max(img.size.height, 1), 1)
         let size = NSSize(width: max(img.size.width * scale, 120), height: max(img.size.height * scale, 40))
         let bar: CGFloat = onRemove == nil ? 0 : 32
@@ -2075,7 +2176,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Pastes the capture into the chat open in T3: the image goes on the
     // clipboard, T3's composer takes the focus (also away from a selection in
     // the chat or in an HTML render), Shift+Enter starts a new line after any
-// text, then Cmd+V goes to T3. Driving another
+    // text, then Cmd+V goes to T3. Driving another
     // app needs the Accessibility permission. Without it, or when T3 shows no
     // chat, the icon shows as usual, so the capture is never lost.
     private func paste(_ url: URL, into app: NSRunningApplication) {
@@ -2101,8 +2202,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 // The focus reaches T3's page a moment after it is set. The
                 // clipboard is set right before Cmd+V, so each paste sends its own image.
                 DispatchQueue.main.asyncAfter(deadline: .now() + pastePollSeconds) {
-                    if breaksLineBeforePaste(text: Self.axValue(composer, kAXValueAttribute) as? String,
-                                             caret: Self.caret(in: composer)) {
+                    if breaksLineBeforePaste(
+                        text: Self.axValue(composer, kAXValueAttribute) as? String,
+                        caret: Self.caret(in: composer))
+                    {
                         Self.key(kVK_Return, flags: .maskShift, to: app)
                     }
                     let pb = NSPasteboard.general
@@ -2136,8 +2239,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             roots: roots, limit: composerSearchLimit,
             children: { axValue($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] },
             isComposer: { e in
-                isComposer(role: axValue(e, kAXRoleAttribute) as? String,
-                           classes: axValue(e, "AXDOMClassList") as? [String] ?? [])
+                isComposer(
+                    role: axValue(e, kAXRoleAttribute) as? String,
+                    classes: axValue(e, "AXDOMClassList") as? [String] ?? [])
             },
             isFocused: { axValue($0, kAXFocusedAttribute) as? Bool == true })
     }
@@ -2145,7 +2249,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Where the caret sits in the composer, or nil when T3 does not say.
     private static func caret(in composer: AXUIElement) -> Int? {
         guard let value = axValue(composer, kAXSelectedTextRangeAttribute),
-              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+            CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
         var range = CFRange()
         return AXValueGetValue(value as! AXValue, .cfRange, &range) ? range.location : nil
     }
@@ -2155,7 +2260,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // without it the shortcut only removes the icon, as before.
     private static func forward(_ event: NSEvent) {
         guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
         let flags = event.cgEvent?.flags ?? []
         key(Int(event.keyCode), flags: flags, to: app)
     }
@@ -2245,7 +2351,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // The screen with the capture's corner; when the corner is in a gap between
         // screens, the one with the mouse, where the capture ended.
         let corner = capture.map { CGPoint(x: $0.minX, y: $0.maxY - 1) }
-        let screen = corner.flatMap { c in NSScreen.screens.first { $0.frame.contains(c) } }
+        let screen =
+            corner.flatMap { c in NSScreen.screens.first { $0.frame.contains(c) } }
             ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!
         p.setFrameOrigin(iconOrigin(capture: capture, mouse: mouse, visible: screen.visibleFrame))
 
@@ -2271,24 +2378,30 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // A queued Tab can move input from the prompt to this capture's
             // search editor before the last icon event leaves the queue.
             if let retired = self.retiredIcon, w === retired,
-               !self.menuOpen, self.preview == nil,
-               event.modifierFlags.intersection([.command, .control]).isEmpty {
+                !self.menuOpen, self.preview == nil,
+                event.modifierFlags.intersection([.command, .control]).isEmpty
+            {
                 if let pop = self.popup, pop.window.isKeyWindow, let editor = pop.search.currentEditor(),
-                   pop.window.firstResponder === editor {
+                    pop.window.firstResponder === editor
+                {
                     editor.keyDown(with: event)
                     return nil
                 }
                 if self.popup == nil, let p = self.panel, p.isKeyWindow, let f = self.field,
-                   p.firstResponder === f, f.isEditable {
+                    p.firstResponder === f, f.isEditable
+                {
                     f.keyDown(with: event)
                     return nil
                 }
             }
-            let ours = !self.menuOpen && w != nil
+            let ours =
+                !self.menuOpen && w != nil
                 && (w === self.panel || w === self.icon || w === self.popup?.window)
-            switch keyAction(isOurs: ours, isEscape: event.keyCode == 53,
-                             commandOrControl: !event.modifierFlags.intersection([.command, .control]).isEmpty,
-                             onIcon: w === self.icon, popupOpen: self.popup != nil) {
+            switch keyAction(
+                isOurs: ours, isEscape: event.keyCode == 53,
+                commandOrControl: !event.modifierFlags.intersection([.command, .control]).isEmpty,
+                onIcon: w === self.icon, popupOpen: self.popup != nil)
+            {
             case .pass:
                 return event
             case .dismiss:
@@ -2312,9 +2425,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         fnMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self, !self.menuOpen else { return event }
-            switch fnAction(keyCode: event.keyCode, fnDown: event.modifierFlags.contains(.function),
-                            onIcon: self.icon != nil,
-                            typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))) {
+            switch fnAction(
+                keyCode: event.keyCode, fnDown: event.modifierFlags.contains(.function),
+                onIcon: self.icon != nil,
+                typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
+            {
             case .none: break
             case .expandAndHold:
                 self.expand()
@@ -2322,7 +2437,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             case .hold:
                 self.fnHeld = true
             case .release:
-                self.fnHeld = false; self.dictationEndedAt = Date()
+                self.fnHeld = false
+                self.dictationEndedAt = Date()
                 if !self.hasText { self.armIdle(dictationGraceSeconds) }
             }
             return event
@@ -2332,8 +2448,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             self.micLive = Self.dictationMicLive()
             guard self.micLive else { return }
             self.dictationEndedAt = Date()
-            if expandsForDictation(micLive: true, onIcon: self.icon != nil,
-                                   typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))) {
+            if expandsForDictation(
+                micLive: true, onIcon: self.icon != nil,
+                typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
+            {
                 self.expand()
             }
         }
@@ -2348,7 +2466,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 returnToPID: self.returnTo?.processIdentifier,
                 panelOpen: self.panel != nil, iconOpen: self.icon != nil,
                 iconTimeLeft: self.idleTimer?.fireDate.timeIntervalSinceNow ?? 0,
-                dictating: self.dictating) {
+                dictating: self.dictating)
+            {
             case .none: break
             case .clearReturn: self.returnTo = nil
             case .dismissIfEmpty:
@@ -2361,7 +2480,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // After the icon is drawn, so it does not wait for this.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.icon === p, self.spare == nil else { return }
-            trace("spare start"); defer { trace("spare end") }
+            trace("spare start")
+            defer { trace("spare end") }
             self.spare = Self.panelShell()
         }
     }
@@ -2400,16 +2520,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         retiredIcon = i
         i.keyable = false
         i.ignoresMouseEvents = true
-        ((i.childWindows ?? []) + [i]).forEach { $0.alphaValue = 0 }
-        let width = PanelMetrics.width, thumb = PanelMetrics.thumb
+        for window in (i.childWindows ?? []) + [i] { window.alphaValue = 0 }
+        let width = PanelMetrics.width
+        let thumb = PanelMetrics.thumb
         // Made while the icon showed, when there was time; else now.
         let (p, content) = spare ?? Self.panelShell()
         spare = nil
 
         trace("expand window built")
         let picture = thumbs[url]
-        let iv = ThumbView(frame: thumbFrame(image: picture?.size ?? pixelSize(of: url) ?? .zero,
-                                             in: NSRect(x: 14, y: PanelMetrics.minHeight - thumb - 12, width: thumb, height: thumb), alignTop: true))
+        let iv = ThumbView(
+            frame: thumbFrame(
+                image: picture?.size ?? pixelSize(of: url) ?? .zero,
+                in: NSRect(x: 14, y: PanelMetrics.minHeight - thumb - 12, width: thumb, height: thumb), alignTop: true))
         iv.image = picture
         iv.imageScaling = .scaleProportionallyUpOrDown
         iv.autoresizingMask = [.minYMargin]
@@ -2427,7 +2550,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         iv.frameCapture(radius: 6)
         trace("expand thumb built")
 
-        let x = PanelMetrics.inputX(mirroring: false), w = width - x - 12
+        let x = PanelMetrics.inputX(mirroring: false)
+        let w = width - x - 12
         let sv = NSScrollView(frame: NSRect(x: x, y: PanelMetrics.composeBottom, width: w, height: 18))
         sv.drawsBackground = false
         sv.borderType = .noBorder
@@ -2466,8 +2590,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         clip.postsBoundsChangedNotifications = true
         clip.postsFrameChangedNotifications = true
         for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
-            clipObservers.append(NotificationCenter.default.addObserver(
-                forName: name, object: clip, queue: .main) { [weak self] _ in self?.updateFade() })
+            clipObservers.append(
+                NotificationCenter.default.addObserver(
+                    forName: name, object: clip, queue: .main
+                ) { [weak self] _ in self?.updateFade() })
         }
 
         trace("expand text built")
@@ -2490,7 +2616,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             let opened = f
             linkedListingComplete = nil
             linkedRead += 1
-            let request = linkedRead, prior = lastTarget
+            let request = linkedRead
+            let prior = lastTarget
             refreshLinkedThreads { [weak self] listing in
                 guard let self, request == self.linkedRead else { return }
                 self.linkedThreadsArrived(listing, for: opened, lastAtStart: prior)
@@ -2498,8 +2625,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         trace("expand data loaded")
         let hasPicker = app.usesProject
-        let gear = NSButton(image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")!,
-                            target: self, action: #selector(openSettings(_:)))
+        let gear = NSButton(
+            image: NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")!,
+            target: self, action: #selector(openSettings(_:)))
         gear.isBordered = false
         gear.refusesFirstResponder = true
         gear.contentTintColor = .secondaryLabelColor
@@ -2518,7 +2646,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 guard let self else { return }
                 let observers = self.holdOpen(while: menu)
                 menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 3), in: sender)
-                observers.forEach { NotificationCenter.default.removeObserver($0) }
+                for observer in observers { NotificationCenter.default.removeObserver(observer) }
             }
             content.addSubview(bar)
             modelBar = bar
@@ -2526,8 +2654,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
         let label = app == .clipboard ? "Copy to clipboard" : "Send prompt"
         let symbol = app == .clipboard ? "doc.on.doc.fill" : "arrow.up.circle.fill"
-        let button = FirstMouseButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!,
-                                      target: self, action: #selector(sendClicked))
+        let button = FirstMouseButton(
+            image: NSImage(systemSymbolName: symbol, accessibilityDescription: label)!,
+            target: self, action: #selector(sendClicked))
         button.isBordered = false
         button.imageScaling = .scaleProportionallyUpOrDown
         button.symbolConfiguration = .init(pointSize: 26, weight: .medium)
@@ -2561,7 +2690,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let screen = i.screen ?? NSScreen.main!
         p.setFrameOrigin(panelOrigin(iconFrame: anchor, panelHeight: p.frame.height, visible: screen.visibleFrame))
 
-        panel = p; field = f; scroll = sv; thumbnail = iv; status = s; chip = c; self.gear = gear
+        panel = p
+        field = f
+        scroll = sv
+        thumbnail = iv
+        status = s
+        chip = c
+        self.gear = gear
         updateSendButton()
         setStatus(targetHint(hasPicker: hasPicker, app: app))
         layoutStatus()
@@ -2591,14 +2726,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func finishHandoff(_ retired: PromptPanel) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             if let self, self.retiredIcon === retired {
-                if NSApp.nextEvent(matching: .keyDown, until: .distantPast,
-                                   inMode: .default, dequeue: false)?.window === retired {
+                if NSApp.nextEvent(
+                    matching: .keyDown, until: .distantPast,
+                    inMode: .default, dequeue: false)?.window === retired
+                {
                     self.finishHandoff(retired)
                     return
                 }
                 self.retiredIcon = nil
             }
-            retired.childWindows?.forEach { $0.orderOut(nil) }
+            for child in retired.childWindows ?? [] { child.orderOut(nil) }
             retired.orderOut(nil)
         }
     }
@@ -2644,7 +2781,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Refresh the cache without touching a closed or newer composer.
     private var linkedRead = 0
     private var linkedListingComplete: Bool?
-    private func linkedThreadsArrived(_ listing: LinkedThreadListing, for opened: PromptTextView, lastAtStart: LastTarget?) {
+    private func linkedThreadsArrived(
+        _ listing: LinkedThreadListing, for opened: PromptTextView, lastAtStart: LastTarget?
+    ) {
         var refreshed = listing.refreshing(linkedThreadCache)
         if let lastTarget, lastTarget != lastAtStart, lastTarget.target.environmentID != nil {
             // The listing may predate a successful send to a search-only hit.
@@ -2665,8 +2804,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The picker's data, read again after the panel opened on what was read
     // while the icon showed. Ignored if the panel closed or became a reply.
-    private func pickerDataArrived(projects new: [Project], threads local: [OpenThread], for opened: PromptTextView,
-                                   checking selectedID: String? = nil) {
+    private func pickerDataArrived(
+        projects new: [Project], threads local: [OpenThread], for opened: PromptTextView,
+        checking selectedID: String? = nil
+    ) {
         guard field === opened, mirror == nil, let app else { return }
         guard new != projects || local != localThreads || searchPick != nil else { return }
         freezeTypedTarget()
@@ -2699,8 +2840,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if case .thread(let id, nil) = target { selectedID = id } else { selectedID = nil }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let projects = app.usesProject ? allProjects() : []
-            guard let threads = app.addsToThreads
-                ? readCatalogThreads(databasePath: config.t3Database, including: selectedID) : [] else { return }
+            guard
+                let threads = app.addsToThreads
+                    ? readCatalogThreads(databasePath: config.t3Database, including: selectedID) : []
+            else { return }
             DispatchQueue.main.async {
                 guard let self, self.recentRead == request else { return }
                 self.pickerDataArrived(projects: projects, threads: threads, for: opened, checking: selectedID)
@@ -2722,8 +2865,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         pop.rowsFor = { [weak self, weak pop] query in
             guard let self else { return [] }
-            return popupRows(threads: self.threads, entries: self.entries, detectedRoot: self.detectedRoot,
-                             current: self.target, query: query, now: Date(), app: app, results: pop?.results)
+            return popupRows(
+                threads: self.threads, entries: self.entries, detectedRoot: self.detectedRoot,
+                current: self.target, query: query, now: Date(), app: app, results: pop?.results)
         }
         pop.search.placeholderString = popupPlaceholder(app: app)
         pop.onPick = { [weak self] choice in
@@ -2829,8 +2973,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             }
             picked = choice
             searchPick = hit
-            if let i = threads.firstIndex(where: { $0.target == choice }) { threads[i] = hit }
-            else { threads.append(hit) }
+            if let i = threads.firstIndex(where: { $0.target == choice }) {
+                threads[i] = hit
+            } else {
+                threads.append(hit)
+            }
         } else {
             picked = choice
         }
@@ -2860,8 +3007,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         closePopup(refocus: false)
         let f = field
         let front = NSWorkspace.shared.frontmostApplication
-        let back = appToReturnTo(frontmostPID: front?.processIdentifier,
-                                 ownPID: ProcessInfo.processInfo.processIdentifier) == nil ? nil : front
+        let back =
+            appToReturnTo(
+                frontmostPID: front?.processIdentifier,
+                ownPID: ProcessInfo.processInfo.processIdentifier) == nil ? nil : front
         menuOpen = true
         idleTimer?.invalidate()
         let added = chooseProjectFolders()
@@ -2896,14 +3045,20 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             if !self.hasText { self.armIdle() }
         }
         menuOpen = true
-        guard let app, NSApp.isActive else { returnTo = nil; return finish() }
+        guard let app, NSApp.isActive else {
+            returnTo = nil
+            return finish()
+        }
         returnTo = app
         // A key panel loses the keys while its app is still giving up the
         // front, so the panel takes them once ShotPrompt has stepped back.
         handBackObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { _ in finish() }
-        if !app.activate() { returnTo = nil; return finish() }
+        if !app.activate() {
+            returnTo = nil
+            return finish()
+        }
         // The app may not take the front (it hung or quit): stop waiting.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish() }
     }
@@ -2932,17 +3087,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let full = chipFullTitle { b.attributedTitle = full }
         b.cell?.wraps = false
         b.cell?.lineBreakMode = .byTruncatingTail
-        let l = targetLayout(containerWidth: available,
-                             labelWidth: b.attributedTitle.size().width,
-                             hintMinX: s.frame.minX,
-                             hintWidth: cell.cellSize.width + extra)
+        let l = targetLayout(
+            containerWidth: available,
+            labelWidth: b.attributedTitle.size().width,
+            hintMinX: s.frame.minX,
+            hintWidth: cell.cellSize.width + extra)
         b.frame = l.chipFrame
         fitThreadChip(b)
         // A thread chip down to its project: "· ↩ retry" goes first (the
         // button and Enter still retry), so the thread's title comes back.
         let retry = " \u{00B7} \u{21A9} retry"
         if case .thread = target, b.cell.map({ $0.cellSize.width + 6 > b.frame.width }) == true,
-           statusText.hasSuffix(retry) {
+            statusText.hasSuffix(retry)
+        {
             setStatus(String(statusText.dropLast(retry.count)), tone: statusTone)
             return layoutStatus(trimmed: true)
         }
@@ -2951,8 +3108,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         var hintWidth = l.hintWidth
         if let t = chosenThread, let bc = b.cell {
             let keep = b.attributedTitle
-            b.attributedTitle = destinationTitle(minThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)),
-                                                 font: chipFont)
+            b.attributedTitle = destinationTitle(
+                minThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)),
+                font: chipFont)
             // Without a failure the hint keeps its whole width; a chip that
             // would crowd it out takes its own row instead (below).
             // A failure keeps its words and its button whole too: then the
@@ -2971,16 +3129,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // and the status keeps the full width for the error and its button.
         var row: CGFloat = modelBar.flatMap { $0.isHidden ? nil : $0.frame.height } ?? 0
         if let t = chosenThread, let bc = b.cell,
-           bc.cellSize.width + 6 > b.frame.width, let content = s.superview {
+            bc.cellSize.width + 6 > b.frame.width, let content = s.superview
+        {
             // Lined up with the prompt and the context chips above it.
             let x = PanelMetrics.inputX(mirroring: false)
             let w = content.bounds.width - 12 - x
             // Wrapped, with the selector's own padding on both sides.
-            b.attributedTitle = destinationTitle("\u{2192} \(t.title) \u{00B7} \(t.project)", font: chipFont, wraps: true)
+            b.attributedTitle = destinationTitle(
+                "\u{2192} \(t.title) \u{00B7} \(t.project)", font: chipFont, wraps: true)
             bc.wraps = true
             bc.lineBreakMode = .byWordWrapping
-            let h = max(ceil(bc.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 400)).height) + 4,
-                        TargetChipMetrics.height)
+            let h = max(
+                ceil(bc.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 400)).height) + 4,
+                TargetChipMetrics.height)
             b.frame = NSRect(x: x, y: PanelMetrics.footerHeight, width: w, height: h)
             row = h + 10
             hintWidth = available - 12 - s.frame.minX
@@ -3010,7 +3171,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func setDestRow(_ row: CGFloat) {
         let delta = row - destRow
         destRow = row
-        chipViews.forEach { $0.frame.origin.y += delta }
+        for chip in chipViews { chip.frame.origin.y += delta }
         divider?.frame.origin.y = PanelMetrics.footerHeight + row
         fitPrompt()
     }
@@ -3025,7 +3186,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // A shrunk thread chip keeps its project: the title is cut, not the end.
     private func fitThreadChip(_ b: NSButton) {
         guard let t = chosenThread,
-              b.attributedTitle.length > 0 else { return }
+            b.attributedTitle.length > 0
+        else { return }
         // The button's own cell says what fits, insets included.
         let label = fitThreadChipLabel(title: t.title, project: t.project, others: otherNames(of: t)) {
             b.attributedTitle = destinationTitle($0, font: chipFont)
@@ -3045,16 +3207,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // The Fn flag is also read live, in case the dictation app keeps the
     // Fn events from reaching this panel.
     private var dictating: Bool {
-        dictationHolds(active: fnHeld || micLive || NSEvent.modifierFlags.contains(.function),
-                       endedAt: dictationEndedAt, now: Date())
+        dictationHolds(
+            active: fnHeld || micLive || NSEvent.modifierFlags.contains(.function),
+            endedAt: dictationEndedAt, now: Date())
     }
 
     // Whether a dictation app (Wispr Flow) is recording from the microphone.
     // Core Audio lists each process using audio; no permission is needed.
     private static func dictationMicLive() -> Bool {
         func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-            AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-                                       mElement: kAudioObjectPropertyElementMain)
+            AudioObjectPropertyAddress(
+                mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
         }
         let system = AudioObjectID(kAudioObjectSystemObject)
         var list = address(kAudioHardwarePropertyProcessObjectList)
@@ -3067,7 +3231,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             var runningSize = UInt32(MemoryLayout<UInt32>.size)
             var runningAddress = address(kAudioProcessPropertyIsRunningInput)
             guard AudioObjectGetPropertyData(process, &runningAddress, 0, nil, &runningSize, &running) == noErr,
-                  running != 0 else { return false }
+                running != 0
+            else { return false }
             var bundle: Unmanaged<CFString>?
             var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
             var bundleAddress = address(kAudioProcessPropertyBundleID)
@@ -3079,15 +3244,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func dismissIfEmpty() {
         // The panel resigns key when the popup takes the keys.
-        guard emptyPanelCloses(hasText: hasText, menuOpen: menuOpen, popupOpen: popup != nil, sent: sent,
-                               mirroring: mirror != nil) else { return }
+        guard
+            emptyPanelCloses(
+                hasText: hasText, menuOpen: menuOpen, popupOpen: popup != nil, sent: sent,
+                mirroring: mirror != nil)
+        else { return }
         // Still dictating: look again later instead of closing.
         if dictating { return armIdle() }
         dismiss()
     }
 
     func textDidChange(_ notification: Notification) {
-        trace("text change start"); defer { trace("text change end") }
+        trace("text change start")
+        defer { trace("text change end") }
         // Typing after a failed follow-up brings the reply's own status back.
         releaseNote()
         idleTimer?.invalidate()
@@ -3100,33 +3269,38 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // Grow the prompt (and the panel, downward from its top edge) to fit the text.
     private func fitPrompt() {
         guard let p = panel, let f = field, let sv = scroll,
-              let lm = f.layoutManager, let tc = f.textContainer, let font = f.font else { return }
+            let lm = f.layoutManager, let tc = f.textContainer, let font = f.font
+        else { return }
         // Measure at full width: a legacy scroller narrows the text, and text
         // that fits without one should not keep it.
         sv.hasVerticalScroller = false
         sv.tile()
         lm.ensureLayout(for: tc)
-        let fit = ShotPromptCore.fitPrompt(usedHeight: lm.usedRect(for: tc).height,
-                                           lineHeight: lm.defaultLineHeight(for: font),
-                                           maxLines: maxPromptLines, chips: chipsHeight,
-                                           destinationRow: destRow)
+        let fit = ShotPromptCore.fitPrompt(
+            usedHeight: lm.usedRect(for: tc).height,
+            lineHeight: lm.defaultLineHeight(for: font),
+            maxLines: maxPromptLines, chips: chipsHeight,
+            destinationRow: destRow)
         // A scroller only past the cap, so it does not flash on each new line.
         sv.hasVerticalScroller = fit.scrolls
         (sv.contentView as? TopClipView)?.pinTop = !fit.scrolls
         let x = PanelMetrics.inputX(mirroring: mirror != nil)
-        sv.frame = NSRect(x: x, y: fit.promptY,
-                          width: PanelMetrics.width - x - 12, height: fit.height)
+        sv.frame = NSRect(
+            x: x, y: fit.promptY,
+            width: PanelMetrics.width - x - 12, height: fit.height)
         var height = fit.panelHeight
         if mirror != nil, let box = followUpBox {
             // The follow-up sits in a visible field, the prompt inset inside it.
             let inset = MirrorMetrics.fieldInset
-            box.frame = NSRect(x: x, y: PanelMetrics.bottom + chipsHeight, width: PanelMetrics.width - x - 12,
-                               height: fit.height + 2 * inset)
+            box.frame = NSRect(
+                x: x, y: PanelMetrics.bottom + chipsHeight, width: PanelMetrics.width - x - 12,
+                height: fit.height + 2 * inset)
             sv.frame = box.frame.insetBy(dx: 8, dy: inset)
         }
         if mirror != nil {
-            let m = fitMirror(replyContent: replyScroll?.documentView?.frame.height ?? 0, promptHeight: fit.height,
-                              chips: chipsHeight, visibleHeight: (p.screen ?? NSScreen.main!).visibleFrame.height)
+            let m = fitMirror(
+                replyContent: replyScroll?.documentView?.frame.height ?? 0, promptHeight: fit.height,
+                chips: chipsHeight, visibleHeight: (p.screen ?? NSScreen.main!).visibleFrame.height)
             height = m.panelHeight
             replyScroll?.frame = NSRect(x: 12, y: m.replyY, width: PanelMetrics.width - 24, height: m.replyHeight)
             replyScroll?.hasVerticalScroller = m.scrolls
@@ -3151,14 +3325,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private func updateFade() {
         guard let sv = scroll, let f = field,
-              let mask = sv.contentView.layer?.mask as? CAGradientLayer else { return }
-        let fd = fade(visible: sv.contentView.bounds, documentHeight: f.frame.height,
-                      scrolls: sv.hasVerticalScroller)
+            let mask = sv.contentView.layer?.mask as? CAGradientLayer
+        else { return }
+        let fd = fade(
+            visible: sv.contentView.bounds, documentHeight: f.frame.height,
+            scrolls: sv.hasVerticalScroller)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.frame = sv.contentView.layer?.bounds ?? .zero
-        mask.colors = [fd.top ? NSColor.clear : NSColor.black, NSColor.black, NSColor.black,
-                       fd.bottom ? NSColor.clear : NSColor.black].map(\.cgColor)
+        mask.colors = [
+            fd.top ? NSColor.clear : NSColor.black, NSColor.black, NSColor.black,
+            fd.bottom ? NSColor.clear : NSColor.black,
+        ].map(\.cgColor)
         mask.locations = [0, NSNumber(value: fd.edge), NSNumber(value: 1 - fd.edge), 1]
         CATransaction.commit()
     }
@@ -3186,10 +3364,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             guard confirmThread(chosen?.target == target ? chosen : nil) == .current else { return }
         }
         // A follow-up in a reply panel carries what you typed and the captures added since.
-        let payload = followupPayload(typed: typed, context: context,
-                                      images: [url] + [context.windowShot].compactMap { $0 },
-                                      extra: extraImages, mirroring: mirror != nil)
-        let prompt = payload.prompt, images = payload.images
+        let payload = followupPayload(
+            typed: typed, context: context,
+            images: [url] + [context.windowShot].compactMap { $0 },
+            extra: extraImages, mirroring: mirror != nil)
+        let prompt = payload.prompt
+        let images = payload.images
         followUpSending = mirror != nil
         statusNoted = false
         actedSinceNote = false
@@ -3200,16 +3380,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let started = Date()
         // A thread on another Mac: its reply is in that Mac's database, not this one's.
         let otherMac = sentTo.environmentID
-        let mirrors = otherMac == nil
-            && mirrorsReply(setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
-                            shift: shift, app: app)
+        let mirrors =
+            otherMac == nil
+            && mirrorsReply(
+                setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
+                shift: shift, app: app)
         let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: defaultFolder())
         f.isEditable = false
         updateSendButton()
         let modelChoice = modelBar?.choice
         modelBar?.enabled = false
         chip?.isEnabled = false
-        chipViews.forEach { $0.isEnabled = false }
+        for chip in chipViews { chip.isEnabled = false }
         showFailureAction(nil)
         setStatus(thread == nil ? "Launching…" : "Sending…")
         layoutStatus()
@@ -3217,12 +3399,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders), forKey: recentFoldersKey)
         }
         DispatchQueue.global().async {
-            let (ok, out) = Self.deliver(app, prompt: prompt, images: images, cwd: cwd, thread: thread,
-                                         threadEnvironment: otherMac, modelChoice: modelChoice)
+            let (ok, out) = Self.deliver(
+                app, prompt: prompt, images: images, cwd: cwd, thread: thread,
+                threadEnvironment: otherMac, modelChoice: modelChoice)
             trace("deliver done ok=\(ok)")
             DispatchQueue.main.async {
-                let outcome = sendOutcome(ok: ok, output: out, target: sentTo, threads: self.threads,
-                                          t3Installed: NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil)
+                let outcome = sendOutcome(
+                    ok: ok, output: out, target: sentTo, threads: self.threads,
+                    t3Installed: NSWorkspace.shared.urlForApplication(withBundleIdentifier: t3BundleID) != nil)
                 switch outcome {
                 case .close, .notice:
                     if app.usesProject { self.lastTarget = LastTarget(target: sentTo, at: Date()) }
@@ -3237,7 +3421,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 if let m = mirrorStart(ok: ok, output: out, target: sentTo, mirrors: mirrors) {
                     var toThread = false
                     if case .thread = sentTo { toThread = true }
-                    self.startMirror(m, typed: typed, prompt: prompt, started: started, toThread: toThread, sentTo: sentTo)
+                    self.startMirror(
+                        m, typed: typed, prompt: prompt, started: started, toThread: toThread, sentTo: sentTo)
                     return
                 }
                 switch outcome {
@@ -3251,14 +3436,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     var whole: String?
                     // The thread's name measured in the status line, not counted.
                     if let t = self.threads.first(where: { $0.target == sentTo }),
-                       let s = self.status, let content = s.superview {
+                        let s = self.status, let content = s.superview
+                    {
                         let font = s.font ?? NSFont.systemFont(ofSize: 11)
                         let room = self.noticeRoom(s, in: content)
                         let name = threadName(t, threads: self.threads) {
-                            NSAttributedString(string: "✓ Added to " + $0, attributes: [.font: font]).size().width <= room
+                            NSAttributedString(string: "✓ Added to " + $0, attributes: [.font: font]).size().width
+                                <= room
                         }
                         text = "✓ Added to " + name
-                        whole = "Added to \(t.title) \u{00B7} \(t.project)" + (t.environment.map { " on \($0.label)" } ?? "")
+                        whole =
+                            "Added to \(t.title) \u{00B7} \(t.project)"
+                            + (t.environment.map { " on \($0.label)" } ?? "")
                     }
                     self.showNotice(text, toolTip: whole)
                 case .failure(let failure):
@@ -3269,7 +3458,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     self.updateSendButton()
                     self.modelBar?.enabled = true
                     self.chip?.isEnabled = true
-                    self.chipViews.forEach { $0.isEnabled = true }
+                    for chip in self.chipViews { chip.isEnabled = true }
                     self.status?.toolTip = out
                     self.setStatus(failure.message, tone: .error)
                     self.showFailureAction(failure, output: out)
@@ -3284,8 +3473,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // The send went to T3 and its reply shows here: the panel stays and
     // keeps the keys, and the prompt box takes a follow-up.
-    private func startMirror(_ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool,
-                             sentTo: SendTarget) {
+    private func startMirror(
+        _ m: MirrorStart, typed: String, prompt: String, started: Date, toThread: Bool,
+        sentTo: SendTarget
+    ) {
         guard let p = panel, let f = field, let content = p.contentView else { return }
         if var m0 = mirror {
             // A follow-up: the turn on screen joins the earlier ones, and its
@@ -3311,7 +3502,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             f.isEditable = true
             f.placeholder = "Type a follow-up"
             f.needsDisplay = true
-            chipViews.forEach { $0.isEnabled = true }
+            for chip in chipViews { chip.isEnabled = true }
             extraImages = []
             layoutChips()
             showFailureAction(nil)
@@ -3325,9 +3516,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             return
         }
         // First: from now on the resign-key observer makes the panel give the keys up for good.
-        mirror = MirrorState(threadID: m.threadID, url: m.url, toThread: toThread,
-                             since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
-                             shown: Date(), typed: typed, turns: [])
+        mirror = MirrorState(
+            threadID: m.threadID, url: m.url, toThread: toThread,
+            since: mirrorSince(sendStarted: started), prompt: prompt, started: started,
+            shown: Date(), typed: typed, turns: [])
         mirrorGen += 1
         mirrorView = nil
         idleTimer?.invalidate()
@@ -3354,14 +3546,17 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // One header row: a small thumbnail, the prompt as sent, then ✕.
         // The compose thumbnail keeps to its box's top edge, so its top is the header's.
         let top = thumbnail?.frame.maxY ?? content.bounds.height - 10
-        thumbnail?.frame = thumbFrame(image: thumbnail?.image?.size ?? .zero,
-                                      in: NSRect(x: 12, y: top - MirrorMetrics.thumbHeight,
-                                                 width: MirrorMetrics.thumbWidth, height: MirrorMetrics.thumbHeight),
-                                      alignTop: false)
+        thumbnail?.frame = thumbFrame(
+            image: thumbnail?.image?.size ?? .zero,
+            in: NSRect(
+                x: 12, y: top - MirrorMetrics.thumbHeight,
+                width: MirrorMetrics.thumbWidth, height: MirrorMetrics.thumbHeight),
+            alignTop: false)
         thumbnail?.frameCapture(radius: 4)
         let x = 12 + MirrorMetrics.thumbWidth + 10
-        let close = FirstMouseButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")!,
-                                     target: self, action: #selector(closeMirror))
+        let close = FirstMouseButton(
+            image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close")!,
+            target: self, action: #selector(closeMirror))
         close.isBordered = false
         close.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
         close.contentTintColor = .tertiaryLabelColor
@@ -3382,20 +3577,32 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 NSAttributedString(string: text, attributes: [.font: subFont]).size().width <= labelWidth - 12
             }
             let others = otherNames(of: t)
-            subtitle = fits(fullSubtitle) ? fullSubtitle
-                : "in " + fitThreadChipLabel(title: t.title, project: t.project, others: others,
-                                             maxTitleChars: t.title.count, fits: { fits("in " + $0.dropFirst(2)) }).dropFirst(2)
+            subtitle =
+                fits(fullSubtitle)
+                ? fullSubtitle
+                : "in "
+                    + fitThreadChipLabel(
+                        title: t.title, project: t.project, others: others,
+                        maxTitleChars: t.title.count, fits: { fits("in " + $0.dropFirst(2)) }
+                    ).dropFirst(2)
         }
         let oneLine = typed.replacingOccurrences(of: "\n", with: " ")
         let para = NSMutableParagraphStyle()
         para.lineBreakMode = .byTruncatingTail
         // The question as large as the answer under it, and bolder.
-        let header = NSMutableAttributedString(string: oneLine + "\n", attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: para])
-        header.append(NSAttributedString(string: subtitle, attributes: [
-            .font: subFont, .foregroundColor: NSColor.secondaryLabelColor,
-            .paragraphStyle: para]))
+        let header = NSMutableAttributedString(
+            string: oneLine + "\n",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
+                .paragraphStyle: para,
+            ])
+        header.append(
+            NSAttributedString(
+                string: subtitle,
+                attributes: [
+                    .font: subFont, .foregroundColor: NSColor.secondaryLabelColor,
+                    .paragraphStyle: para,
+                ]))
         label.attributedStringValue = header
         label.maximumNumberOfLines = 2
         label.usesSingleLineMode = false
@@ -3404,15 +3611,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         label.isSelectable = false
         label.toolTip = typed + "\n" + fullSubtitle
         label.alignment = .left
-        label.frame = NSRect(x: x, y: top - MirrorMetrics.thumbHeight - 2, width: labelWidth,
-                             height: MirrorMetrics.thumbHeight + 2)
+        label.frame = NSRect(
+            x: x, y: top - MirrorMetrics.thumbHeight - 2, width: labelWidth,
+            height: MirrorMetrics.thumbHeight + 2)
         label.autoresizingMask = [.minYMargin]
         content.addSubview(label)
-        sentLabel = label; closeButton = close
+        sentLabel = label
+        closeButton = close
 
         // The reply, between the header and the follow-up box. fitPrompt places it.
-        let rs = NSScrollView(frame: NSRect(x: 12, y: PanelMetrics.bottom, width: PanelMetrics.width - 24,
-                                            height: MirrorMetrics.minReply))
+        let rs = NSScrollView(
+            frame: NSRect(
+                x: 12, y: PanelMetrics.bottom, width: PanelMetrics.width - 24,
+                height: MirrorMetrics.minReply))
         rs.drawsBackground = false
         rs.borderType = .noBorder
         rs.automaticallyAdjustsContentInsets = false
@@ -3458,7 +3669,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         settle.frame.origin = NSPoint(x: PanelMetrics.width - 12 - settle.frame.width, y: 10)
         settle.isHidden = true
         content.addSubview(settle)
-        replyScroll = rs; replyStack = stack; copyButton = copy; openButton = open; settleButton = settle
+        replyScroll = rs
+        replyStack = stack
+        copyButton = copy
+        openButton = open
+        settleButton = settle
 
         let box = NSView()
         box.wantsLayer = true
@@ -3477,13 +3692,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         f.font = .systemFont(ofSize: 13)
         f.isEditable = true
         f.needsDisplay = true
-        chipViews.forEach { $0.isEnabled = true }
+        for chip in chipViews { chip.isEnabled = true }
         showFailureAction(nil)
         if let s = status {
             setStatus(replyView(nil, waited: 0, toThread: toThread).status)
             s.toolTip = nil
-            s.frame.origin = NSPoint(x: PanelMetrics.inputX(mirroring: true),
-                                     y: copy.frame.midY - s.frame.height / 2)
+            s.frame.origin = NSPoint(
+                x: PanelMetrics.inputX(mirroring: true),
+                y: copy.frame.midY - s.frame.height / 2)
             s.frame.size.width = max(content.bounds.width - s.frame.minX - 12, 0)
         }
         keepKeys()
@@ -3520,10 +3736,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         setStatus(settlingStatus)
         status?.toolTip = nil
         fitMirrorStatus()
-        let gen = mirrorGen, thread = m.threadID
+        let gen = mirrorGen
+        let thread = m.threadID
         DispatchQueue.global().async { [weak self] in
-            let (ok, out) = runDispatcher(executable: config.dispatchBin, arguments: settleArguments(thread: thread),
-                                          environment: config.environment, home: config.home)
+            let (ok, out) = runDispatcher(
+                executable: config.dispatchBin, arguments: settleArguments(thread: thread),
+                environment: config.environment, home: config.home)
             DispatchQueue.main.async { [weak self] in
                 // The panel closed, or a follow-up began, while the settle ran.
                 guard let self, gen == self.mirrorGen, self.mirror != nil else { return }
@@ -3557,15 +3775,20 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // read returned, until Core says to stop or the turn or panel ends.
     private func pollMirror() {
         guard let m = mirror else { return }
-        let gen = mirrorGen, thread = m.threadID, since = m.since, prompt = m.prompt, after = m.after
+        let gen = mirrorGen
+        let thread = m.threadID
+        let since = m.since
+        let prompt = m.prompt
+        let after = m.after
         let db = config.t3Database
         mirrorQueue.async { [weak self] in
             let snapshot = loadReply(databasePath: db, threadID: thread, since: since, prompt: prompt, after: after)
             DispatchQueue.main.async {
                 guard let self, gen == self.mirrorGen, var m = self.mirror else { return }
                 let now = Date()
-                let poll = mirrorPoll(snapshot, last: self.mirrorView, steadySince: m.steadySince,
-                                      waited: now.timeIntervalSince(m.shown), toThread: m.toThread, now: now)
+                let poll = mirrorPoll(
+                    snapshot, last: self.mirrorView, steadySince: m.steadySince,
+                    waited: now.timeIntervalSince(m.shown), toThread: m.toThread, now: now)
                 if let a = snapshot?.anchor { m.anchor = a }
                 m.steadySince = poll.steadySince
                 self.mirror = m
@@ -3583,7 +3806,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func showReply(_ view: ReplyView) {
-        trace("reply start"); defer { trace("reply end") }
+        trace("reply start")
+        defer { trace("reply end") }
         guard let rs = replyScroll, let doc = rs.documentView else { return }
         let stick = followsBottom(visibleMaxY: rs.contentView.bounds.maxY, documentHeight: doc.frame.height)
         if let stack = replyStack { showActivity(view, in: stack) }
@@ -3629,16 +3853,21 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     private func showActivity(_ view: ReplyView, in stack: NSStackView) {
-        guard view.busy else { dropActivity(); return }
-        let a = activity ?? {
-            let a = ActivityView()
-            stack.addArrangedSubview(a)
-            a.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            // Its real width first: a later resize would cut short the lines' first slide.
-            stack.layoutSubtreeIfNeeded()
-            activity = a
-            return a
-        }()
+        guard view.busy else {
+            dropActivity()
+            return
+        }
+        let a =
+            activity
+            ?? {
+                let a = ActivityView()
+                stack.addArrangedSubview(a)
+                a.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                // Its real width first: a later resize would cut short the lines' first slide.
+                stack.layoutSubtreeIfNeeded()
+                activity = a
+                return a
+            }()
         a.update(view.tools)
     }
 
@@ -3679,8 +3908,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         // While "Open T3" offers the way back, "Open in T3" steps aside: one control.
         openButton?.isHidden = !lastShowsOpen || failureAction == .openT3
         let buttons = [settleButton, copyButton, openButton].compactMap { $0 }
-        let laid = replyButtonsX(widths: buttons.map(\.frame.width), shown: buttons.map { !$0.isHidden },
-                                 right: content.bounds.width - 12)
+        let laid = replyButtonsX(
+            widths: buttons.map(\.frame.width), shown: buttons.map { !$0.isHidden },
+            right: content.bounds.width - 12)
         for (b, x) in zip(buttons, laid.xs) { if let x { b.frame.origin.x = x } }
         s.frame.size.width = max(laid.statusRight - s.frame.minX, 0)
         // A failed follow-up's action sits right after its message.
@@ -3732,16 +3962,19 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     // A box with a copy button at its top right, for a code block or a quote.
-    private func copyBox(_ label: NSTextField, copy text: String, leading: CGFloat, fill: NSColor?,
-                         bar: Bool) -> NSView {
+    private func copyBox(
+        _ label: NSTextField, copy text: String, leading: CGFloat, fill: NSColor?,
+        bar: Bool
+    ) -> NSView {
         let box = NSView()
         box.wantsLayer = true
         if let fill {
             box.effectiveAppearance.performAsCurrentDrawingAppearance { box.layer?.backgroundColor = fill.cgColor }
             box.layer?.cornerRadius = 6
         }
-        let b = CopyButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")!,
-                           target: self, action: #selector(copyBlock(_:)))
+        let b = CopyButton(
+            image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy")!,
+            target: self, action: #selector(copyBlock(_:)))
         b.text = text
         b.isBordered = false
         b.contentTintColor = .secondaryLabelColor
@@ -3796,34 +4029,47 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // least two digits, so items 1 to 99 of one list share a column.
             let markerFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
             let digits = marker.filter(\.isNumber).count
-            let sample = digits == 0 ? marker
+            let sample =
+                digits == 0
+                ? marker
                 : String(repeating: "0", count: max(2, digits)) + marker.filter { !$0.isNumber }
             let gap = max(16, ceil((sample as NSString).size(withAttributes: [.font: markerFont]).width) + 6)
             let para = NSMutableParagraphStyle()
             para.firstLineHeadIndent = indent
             para.headIndent = indent + gap
             para.tabStops = [NSTextTab(textAlignment: .left, location: indent + gap)]
-            let line = NSMutableAttributedString(string: marker + "\t", attributes: [
-                .font: markerFont, .foregroundColor: NSColor.labelColor,
-            ])
+            let line = NSMutableAttributedString(
+                string: marker + "\t",
+                attributes: [
+                    .font: markerFont, .foregroundColor: NSColor.labelColor,
+                ])
             line.append(inlineText(text, font: body))
             line.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: line.length))
             return wrappingLabel(line, indent: 0)
         case .code(_, let text):
-            let label = wrappingLabel(NSAttributedString(string: text, attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.labelColor,
-            ]), indent: 8 + 4 + 18 + 4)
-            return copyBox(label, copy: copyText(block) ?? text, leading: 8,
-                           fill: NSColor.labelColor.withAlphaComponent(0.08), bar: false)
+            let label = wrappingLabel(
+                NSAttributedString(
+                    string: text,
+                    attributes: [
+                        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                        .foregroundColor: NSColor.labelColor,
+                    ]), indent: 8 + 4 + 18 + 4)
+            return copyBox(
+                label, copy: copyText(block) ?? text, leading: 8,
+                fill: NSColor.labelColor.withAlphaComponent(0.08), bar: false)
         case .quote(let text):
-            let label = wrappingLabel(inlineText(text, font: body, color: .secondaryLabelColor), indent: 3 + 8 + 4 + 18 + 4)
+            let label = wrappingLabel(
+                inlineText(text, font: body, color: .secondaryLabelColor), indent: 3 + 8 + 4 + 18 + 4)
             return copyBox(label, copy: copyText(block) ?? text, leading: 11, fill: nil, bar: true)
         case .prompt(let text):
             let rule = NSBox()
             rule.boxType = .separator
-            let label = wrappingLabel(NSAttributedString(string: "You: " + text, attributes: [
-                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
-            ]), indent: 0)
+            let label = wrappingLabel(
+                NSAttributedString(
+                    string: "You: " + text,
+                    attributes: [
+                        .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
+                    ]), indent: 0)
             let v = NSStackView(views: [rule, label])
             v.orientation = .vertical
             v.alignment = .leading
@@ -3837,9 +4083,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             b.alignment = .left
             b.lineBreakMode = .byTruncatingTail
             b.cell?.truncatesLastVisibleLine = true
-            b.attributedTitle = NSAttributedString(string: (open ? "▾ " : "▸ ") + summary, attributes: [
-                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor,
-            ])
+            b.attributedTitle = NSAttributedString(
+                string: (open ? "▾ " : "▸ ") + summary,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor,
+                ])
             b.toolTip = open ? "Hide this reply" : "Show this reply"
             b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             return b
@@ -3971,17 +4219,21 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         divider?.isHidden = true
         // After a reply, the notice takes the whole footer: the reply's
         // buttons step aside so nothing sits over the thread's name.
-        [settleButton, copyButton, openButton].forEach { $0?.isHidden = true }
+        for button in [settleButton, copyButton, openButton] { button?.isHidden = true }
         noticeShown = true
         if destRow > 0 { setDestRow(0) }
         if let s = status, let content = s.superview {
             s.frame.origin.x = noticeX
             s.frame.size.width = noticeRoom(s, in: content) + 4
             // Readable body text; only the check mark is green.
-            let notice = NSMutableAttributedString(string: text, attributes: [
-                .foregroundColor: NSColor.labelColor, .font: s.font ?? NSFont.systemFont(ofSize: 11)])
+            let notice = NSMutableAttributedString(
+                string: text,
+                attributes: [
+                    .foregroundColor: NSColor.labelColor, .font: s.font ?? NSFont.systemFont(ofSize: 11),
+                ])
             if text.hasPrefix("✓") {
-                notice.addAttribute(.foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: 1))
+                notice.addAttribute(
+                    .foregroundColor, value: NSColor.systemGreen, range: NSRange(location: 0, length: 1))
             }
             s.attributedStringValue = notice
             statusText = text
@@ -3990,15 +4242,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // A name that still doesn't fit one line wraps to a second, over
             // the chips (what they named is already sent), never tail-cut.
             if notice.size().width > noticeRoom(s, in: content) {
-                chipViews.forEach { $0.isHidden = true }
+                for chip in chipViews { chip.isHidden = true }
                 s.cell?.wraps = true
                 s.cell?.lineBreakMode = .byWordWrapping
                 s.maximumNumberOfLines = 2
                 s.frame.size.height = 30
                 s.frame.origin.y = 8  // a gap under the prompt when no chips sit there
             }
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                 userInfo: [.announcement: toolTip ?? text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            NSAccessibility.post(
+                element: NSApp as Any, notification: .announcementRequested,
+                userInfo: [.announcement: toolTip ?? text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
         if let p = panel {
             p.keyable = false
@@ -4014,14 +4267,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // Sends to the target, off the main thread. A terminal or chat app gets
     // copies of the images, since the window shot is deleted when the panel goes.
-    private static func deliver(_ target: Target, prompt: String, images: [URL], cwd: String,
-                                thread: String?, threadEnvironment: String? = nil, modelChoice: [String: String]? = nil)
-        -> (ok: Bool, output: String) {
+    private static func deliver(
+        _ target: Target, prompt: String, images: [URL], cwd: String,
+        thread: String?, threadEnvironment: String? = nil, modelChoice: [String: String]? = nil
+    )
+        -> (ok: Bool, output: String)
+    {
         switch target {
         case .command:
-            return dispatch(executable: config.dispatchBin, prompt: prompt, images: images, cwd: cwd,
-                            environment: config.environment, home: config.home, thread: thread,
-                            threadEnvironment: threadEnvironment, modelChoice: modelChoice)
+            return dispatch(
+                executable: config.dispatchBin, prompt: prompt, images: images, cwd: cwd,
+                environment: config.environment, home: config.home, thread: thread,
+                threadEnvironment: threadEnvironment, modelChoice: modelChoice)
         case .clipboard:
             let copied = DispatchQueue.main.sync { copyToClipboard(images: images, prompt: prompt) }
             return copied ? (true, "") : (false, "cannot read the screenshot")
@@ -4046,8 +4303,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             return (true, "")
         }
         let script = folder.appendingPathComponent("ShotPrompt.command")
-        let text = terminalScript(target, executable: target.executable.flatMap(cliPath), prompt: prompt,
-                                  images: staged, cwd: cwd)
+        let text = terminalScript(
+            target, executable: target.executable.flatMap(cliPath), prompt: prompt,
+            images: staged, cwd: cwd)
         do {
             try text.write(to: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
@@ -4059,12 +4317,27 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func dismiss() {
         trace("dismiss")
         mirrorGen += 1
-        mirror = nil; mirrorView = nil; shownBlocks = []; openTurns = []; activity = nil; lastShowsOpen = false; noticeShown = false
-        followUpSending = false; statusNoted = false; actedSinceNote = false
-        panel?.onMouseDown = nil; panel?.onSettleKey = nil
+        mirror = nil
+        mirrorView = nil
+        shownBlocks = []
+        openTurns = []
+        activity = nil
+        lastShowsOpen = false
+        noticeShown = false
+        followUpSending = false
+        statusNoted = false
+        actedSinceNote = false
+        panel?.onMouseDown = nil
+        panel?.onSettleKey = nil
         settling = false
-        replyScroll = nil; replyStack = nil; copyButton = nil; openButton = nil; settleButton = nil; followUpBox = nil
-        sentLabel = nil; closeButton = nil
+        replyScroll = nil
+        replyStack = nil
+        copyButton = nil
+        openButton = nil
+        settleButton = nil
+        followUpBox = nil
+        sentLabel = nil
+        closeButton = nil
         closePopup(refocus: false)
         noticeTimer?.invalidate()
         noticeTimer = nil
@@ -4076,10 +4349,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         fnMonitor = nil
         micTimer?.invalidate()
         micTimer = nil
-        fnHeld = false; micLive = false; dictationEndedAt = nil
+        fnHeld = false
+        micLive = false
+        dictationEndedAt = nil
         if let o = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
         if let o = resignObserver { NotificationCenter.default.removeObserver(o) }
-        activationObserver = nil; resignObserver = nil
+        activationObserver = nil
+        resignObserver = nil
         clipObservers.forEach(NotificationCenter.default.removeObserver)
         clipObservers = []
         menuObservers.forEach(NotificationCenter.default.removeObserver)
@@ -4093,18 +4369,44 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         icon = nil
         preview?.close()
         preview = nil
-        failButton = nil; failureAction = nil; failureOutput = nil; failureText = nil
+        failButton = nil
+        failureAction = nil
+        failureOutput = nil
+        failureText = nil
         panel?.orderOut(nil)
-        panel = nil; field = nil; scroll = nil; thumbnail = nil; status = nil; gear = nil; chip = nil; modelBar = nil; image = nil
-        chipViews = []; chipsHeight = 0; panelTarget = 0; projects = []; destRow = 0
+        panel = nil
+        field = nil
+        scroll = nil
+        thumbnail = nil
+        status = nil
+        gear = nil
+        chip = nil
+        modelBar = nil
+        image = nil
+        chipViews = []
+        chipsHeight = 0
+        panelTarget = 0
+        projects = []
+        destRow = 0
         prefetch = nil
         titles = nil
         thumbnailToken = nil
         thumbs.removeAll()
-        searchPick = nil; threads = []; localThreads = []; entries = []; picked = nil; detectedRoot = nil; target = .newThread(root: defaultFolder()); app = nil
+        searchPick = nil
+        threads = []
+        localThreads = []
+        entries = []
+        picked = nil
+        detectedRoot = nil
+        target = .newThread(root: defaultFolder())
+        app = nil
         Self.discard(window?.windowShot)
         contextReads += 1
-        window = nil; serverFolder = nil; context = CaptureContext(); removedKinds = []; extraImages = []
+        window = nil
+        serverFolder = nil
+        context = CaptureContext()
+        removedKinds = []
+        extraImages = []
     }
 }
 
@@ -4123,8 +4425,11 @@ func writeSetting(_ key: String, on: Bool, needsAX: Bool = false, needsScreen: B
 
 func toggleOpenAtLogin() {
     do {
-        if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-        else { try SMAppService.mainApp.register() }
+        if SMAppService.mainApp.status == .enabled {
+            try SMAppService.mainApp.unregister()
+        } else {
+            try SMAppService.mainApp.register()
+        }
     } catch {
         NSLog("ShotPrompt: open at login: %@", error.localizedDescription)
     }
@@ -4180,26 +4485,33 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         query.toolTip = "They often hold an email address, a token or a search."
         menu.addItem(query)
         menu.addItem(toggle("UI element under the capture", ContextSettingKey.element, s.element, needsAX: true))
-        let shot = toggle("Whole window, capture outlined", ContextSettingKey.windowShot, s.windowShot,
-                          needsScreen: true)
+        let shot = toggle(
+            "Whole window, capture outlined", ContextSettingKey.windowShot, s.windowShot,
+            needsScreen: true)
         shot.toolTip = "A second image: everything you cropped out of the window. Needs Screen Recording."
         menu.addItem(shot)
         let excluded = NSMenuItem(title: "Never from these apps", action: nil, keyEquivalent: "")
         excluded.submenu = appsMenu(s.excludedApps)
         menu.addItem(excluded)
         menu.addItem(.separator())
-        let pick = toggle("Pick the project from the captured window", ContextSettingKey.autoProject,
-                          s.autoProject, needsAX: true)
+        let pick = toggle(
+            "Pick the project from the captured window", ContextSettingKey.autoProject,
+            s.autoProject, needsAX: true)
         pick.toolTip = "Reads the window on this Mac only; nothing extra goes into the prompt."
         menu.addItem(pick)
-        menu.addItem(toggle("Paste captures taken in T3 into its chat", pasteIntoT3Key,
-                            UserDefaults.standard.bool(forKey: pasteIntoT3Key), needsAX: true))
-        let mirrorItem = toggle("Show T3 replies", mirrorRepliesKey,
-                                mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))
-        mirrorItem.toolTip = "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
+        menu.addItem(
+            toggle(
+                "Paste captures taken in T3 into its chat", pasteIntoT3Key,
+                UserDefaults.standard.bool(forKey: pasteIntoT3Key), needsAX: true))
+        let mirrorItem = toggle(
+            "Show T3 replies", mirrorRepliesKey,
+            mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)))
+        mirrorItem.toolTip =
+            "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
         menu.addItem(mirrorItem)
-        let typeItem = toggle("Type on the icon to open the prompt", typeToOpenKey,
-                              typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
+        let typeItem = toggle(
+            "Type on the icon to open the prompt", typeToOpenKey,
+            typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
         typeItem.toolTip = "Off: the icon leaves the keyboard with your app; click it to ask."
         menu.addItem(typeItem)
         menu.addItem(.separator())
@@ -4210,14 +4522,16 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         }
         if (s.needsAccessibility || UserDefaults.standard.bool(forKey: pasteIntoT3Key)) && !AXIsProcessTrusted() {
             menu.addItem(.separator())
-            let ax = NSMenuItem(title: "Allow Accessibility for titles, addresses and projects…",
-                                action: #selector(openAccessibility), keyEquivalent: "")
+            let ax = NSMenuItem(
+                title: "Allow Accessibility for titles, addresses and projects…",
+                action: #selector(openAccessibility), keyEquivalent: "")
             ax.target = self
             menu.addItem(ax)
         }
         if s.windowShot && !CGPreflightScreenCaptureAccess() {
-            let sr = NSMenuItem(title: "Allow Screen Recording for the window shot…",
-                                action: #selector(openScreenRecording), keyEquivalent: "")
+            let sr = NSMenuItem(
+                title: "Allow Screen Recording for the window shot…",
+                action: #selector(openScreenRecording), keyEquivalent: "")
             sr.target = self
             menu.addItem(sr)
         }
@@ -4236,8 +4550,9 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
             let installed = isInstalled(t)
             // A CLI not found here may still be on your shell's PATH (nvm, asdf), so it stays pickable.
             let pickable = installed || t.executable != nil
-            let m = NSMenuItem(title: installed ? t.title : "\(t.title) (not found)",
-                               action: pickable ? #selector(pickTarget(_:)) : nil, keyEquivalent: "")
+            let m = NSMenuItem(
+                title: installed ? t.title : "\(t.title) (not found)",
+                action: pickable ? #selector(pickTarget(_:)) : nil, keyEquivalent: "")
             m.target = self
             m.state = t == current ? .on : .off
             m.representedObject = t.rawValue
@@ -4261,8 +4576,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     @objc private func flipLogin() { toggleOpenAtLogin() }
 
     @objc func openScreenRecording() {
-        NSWorkspace.shared.open(URL(string:
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+        NSWorkspace.shared.open(
+            URL(
+                string:
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
     }
 
     private func header(_ title: String) -> NSMenuItem {
@@ -4271,8 +4588,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         return h
     }
 
-    private func toggle(_ title: String, _ key: String, _ on: Bool, needsAX: Bool = false,
-                        needsScreen: Bool = false) -> NSMenuItem {
+    private func toggle(
+        _ title: String, _ key: String, _ on: Bool, needsAX: Bool = false,
+        needsScreen: Bool = false
+    ) -> NSMenuItem {
         let m = NSMenuItem(title: title, action: #selector(flip(_:)), keyEquivalent: "")
         m.target = self
         m.state = on ? .on : .off
@@ -4296,7 +4615,8 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
 
     @objc private func flip(_ m: NSMenuItem) {
         guard let info = m.representedObject as? [Any], let key = info[0] as? String,
-              let needsAX = info[1] as? Bool, let needsScreen = info[2] as? Bool else { return }
+            let needsAX = info[1] as? Bool, let needsScreen = info[2] as? Bool
+        else { return }
         writeSetting(key, on: m.state != .on, needsAX: needsAX, needsScreen: needsScreen)
     }
 
@@ -4337,8 +4657,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     }
 
     @objc func openAccessibility() {
-        NSWorkspace.shared.open(URL(string:
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        NSWorkspace.shared.open(
+            URL(
+                string:
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 }
 
@@ -4375,7 +4697,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         ContextSettings(value: { UserDefaults.standard.object(forKey: $0) })
     }
 
-    private func refresh() { refreshers.forEach { $0() } }
+    private func refresh() { for refresh in refreshers { refresh() } }
 
     private func label(_ text: String) -> NSTextField {
         let l = NSTextField(labelWithString: text)
@@ -4383,8 +4705,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         return l
     }
 
-    private func check(_ title: String, _ key: String, needsAX: Bool = false, needsScreen: Bool = false,
-                       tip: String? = nil, isOn: @escaping () -> Bool) -> NSButton {
+    private func check(
+        _ title: String, _ key: String, needsAX: Bool = false, needsScreen: Bool = false,
+        tip: String? = nil, isOn: @escaping () -> Bool
+    ) -> NSButton {
         let b = NSButton(checkboxWithTitle: title, target: self, action: #selector(flipped(_:)))
         b.toolTip = tip
         keys[ObjectIdentifier(b)] = (key, needsAX, needsScreen)
@@ -4429,27 +4753,36 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
         row("Send to:", [sendTo])
 
-        let url = check("Page address or file", ContextSettingKey.url, needsAX: true) { [unowned self] in self.settings().url }
-        let query = check("Keep ?query and #fragment", ContextSettingKey.urlQuery,
-                          tip: "They often hold an email address, a token or a search.") { [unowned self] in
+        let url = check("Page address or file", ContextSettingKey.url, needsAX: true) { [unowned self] in
+            self.settings().url
+        }
+        let query = check(
+            "Keep ?query and #fragment", ContextSettingKey.urlQuery,
+            tip: "They often hold an email address, a token or a search."
+        ) { [unowned self] in
             self.settings().urlQuery
         }
         refreshers.append { [weak query, unowned self] in query?.isEnabled = self.settings().url }
         // Under the address it belongs to.
         let indented = NSStackView(views: [query])
         indented.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 0, right: 0)
-        row("Send with each capture:", [
-            check("App name", ContextSettingKey.app) { [unowned self] in self.settings().app },
-            check("Window title", ContextSettingKey.title, needsAX: true) { [unowned self] in self.settings().title },
-            url, indented,
-            check("UI element under the capture", ContextSettingKey.element, needsAX: true) { [unowned self] in
-                self.settings().element
-            },
-            check("Whole window, capture outlined", ContextSettingKey.windowShot, needsScreen: true,
-                  tip: "A second image: everything you cropped out of the window. Needs Screen Recording.") { [unowned self] in
-                self.settings().windowShot
-            },
-        ])
+        row(
+            "Send with each capture:",
+            [
+                check("App name", ContextSettingKey.app) { [unowned self] in self.settings().app },
+                check("Window title", ContextSettingKey.title, needsAX: true) { [unowned self] in self.settings().title
+                },
+                url, indented,
+                check("UI element under the capture", ContextSettingKey.element, needsAX: true) { [unowned self] in
+                    self.settings().element
+                },
+                check(
+                    "Whole window, capture outlined", ContextSettingKey.windowShot, needsScreen: true,
+                    tip: "A second image: everything you cropped out of the window. Needs Screen Recording."
+                ) { [unowned self] in
+                    self.settings().windowShot
+                },
+            ])
 
         // The apps that send nothing: the menu's list, in a pull-down.
         let apps = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -4463,23 +4796,40 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
         row("Never send from:", [apps])
 
-        row("Project:", [check("Pick it from the captured window", ContextSettingKey.autoProject, needsAX: true,
-                               tip: "Reads the window on this Mac only; nothing extra goes into the prompt.") { [unowned self] in
-            self.settings().autoProject
-        }])
-        row("T3 Code:", [
-            check("Show replies", mirrorRepliesKey,
-                  tip: "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send.") {
-                mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey))
-            },
-            check("Paste captures taken in T3 into its chat", pasteIntoT3Key, needsAX: true) {
-                UserDefaults.standard.bool(forKey: pasteIntoT3Key)
-            },
-        ])
-        row("Capture icon:", [check("Type on it to open the prompt", typeToOpenKey,
-                                    tip: "Off: the icon leaves the keyboard with your app; click it to ask.") {
-            typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
-        }])
+        row(
+            "Project:",
+            [
+                check(
+                    "Pick it from the captured window", ContextSettingKey.autoProject, needsAX: true,
+                    tip: "Reads the window on this Mac only; nothing extra goes into the prompt."
+                ) { [unowned self] in
+                    self.settings().autoProject
+                }
+            ])
+        row(
+            "T3 Code:",
+            [
+                check(
+                    "Show replies", mirrorRepliesKey,
+                    tip:
+                        "After a send to T3 Code the panel stays open and shows the reply. Shift+Enter does the opposite for one send."
+                ) {
+                    mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey))
+                },
+                check("Paste captures taken in T3 into its chat", pasteIntoT3Key, needsAX: true) {
+                    UserDefaults.standard.bool(forKey: pasteIntoT3Key)
+                },
+            ])
+        row(
+            "Capture icon:",
+            [
+                check(
+                    "Type on it to open the prompt", typeToOpenKey,
+                    tip: "Off: the icon leaves the keyboard with your app; click it to ask."
+                ) {
+                    typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
+                }
+            ])
 
         let reuse = NSPopUpButton(frame: .zero, pullsDown: false)
         reuse.target = self
@@ -4501,15 +4851,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }
 
         // The grants a setting is waiting for, while they are missing.
-        let ax = NSButton(title: "Allow Accessibility…", target: settingsMenu, action: #selector(SettingsMenu.openAccessibility))
-        let screen = NSButton(title: "Allow Screen Recording…", target: settingsMenu,
-                              action: #selector(SettingsMenu.openScreenRecording))
+        let ax = NSButton(
+            title: "Allow Accessibility…", target: settingsMenu, action: #selector(SettingsMenu.openAccessibility))
+        let screen = NSButton(
+            title: "Allow Screen Recording…", target: settingsMenu,
+            action: #selector(SettingsMenu.openScreenRecording))
         let grants = column([ax, screen])
         let grantsRow = grid.addRow(with: [label("Permissions:"), grants])
         grantsRow.yPlacement = .top
         refreshers.append { [weak ax, weak screen, weak grantsRow, unowned self] in
             let s = self.settings()
-            ax?.isHidden = !((s.needsAccessibility || UserDefaults.standard.bool(forKey: pasteIntoT3Key)) && !AXIsProcessTrusted())
+            ax?.isHidden =
+                !((s.needsAccessibility || UserDefaults.standard.bool(forKey: pasteIntoT3Key)) && !AXIsProcessTrusted())
             screen?.isHidden = !(s.windowShot && !CGPreflightScreenCaptureAccess())
             grantsRow?.isHidden = ax?.isHidden != false && screen?.isHidden != false
         }
@@ -4527,8 +4880,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
             grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
         ])
-        let w = SettingsPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 400),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let w = SettingsPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 400),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "ShotPrompt Settings"
         w.isReleasedWhenClosed = false
         w.contentView = content
@@ -4542,7 +4896,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             NotificationCenter.default.addObserver(forName: settingsChangedNotification, object: nil, queue: .main) {
                 [weak self] _ in self?.refresh()
             },
-            NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) {
+            NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main)
+            {
                 [weak self] _ in self?.refresh()
             },
         ]
@@ -4582,16 +4937,25 @@ enum ChatPaster {
                 // The panel is gone by now, so nothing you typed may be lost: it all goes on the clipboard.
                 guard trusted, let app else {
                     _ = copyToClipboard(images: images, prompt: prompt)
-                    NSLog("ShotPrompt: could not paste into %@ (%@); the screenshots and prompt are on the clipboard",
-                          appURL.lastPathComponent, error?.localizedDescription ?? "no Accessibility")
+                    NSLog(
+                        "ShotPrompt: could not paste into %@ (%@); the screenshots and prompt are on the clipboard",
+                        appURL.lastPathComponent, error?.localizedDescription ?? "no Accessibility")
                     return
                 }
                 var steps: [() -> Void] = [{ key(kVK_ANSI_N, to: app) }]
                 for url in images {
                     guard let png = pngData(of: url) else { continue }
-                    steps.append { pb.clearContents(); pb.setData(png, forType: .png); key(kVK_ANSI_V, to: app) }
+                    steps.append {
+                        pb.clearContents()
+                        pb.setData(png, forType: .png)
+                        key(kVK_ANSI_V, to: app)
+                    }
                 }
-                steps.append { pb.clearContents(); pb.setString(prompt, forType: .string); key(kVK_ANSI_V, to: app) }
+                steps.append {
+                    pb.clearContents()
+                    pb.setString(prompt, forType: .string)
+                    key(kVK_ANSI_V, to: app)
+                }
                 run(steps, waitingFor: app, deadline: Date().addingTimeInterval(5))
             }
         }
@@ -4626,7 +4990,8 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 // One copy at a time: a login item and the LaunchAgent could both start one.
 if NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-    .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+    .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier })
+{
     NSLog("ShotPrompt is already running")
     exit(0)
 }
@@ -4674,32 +5039,39 @@ let settingsWindow = SettingsWindow()
 // The phone receiver (ios/README.md): on only when receiverPort and
 // receiverToken are set. Read once at launch; restart the agent after a change.
 var receiver: ReceiverServer?
-if let settings = receiverSettings(port: UserDefaults.standard.integer(forKey: receiverPortKey),
-                                   token: UserDefaults.standard.string(forKey: receiverTokenKey)) {
+if let settings = receiverSettings(
+    port: UserDefaults.standard.integer(forKey: receiverPortKey),
+    token: UserDefaults.standard.string(forKey: receiverTokenKey))
+{
     let phone = makePhoneReceiver(config)
     let context = ReceiverContext(
         token: settings.token, defaultRoot: config.threadCwd,
         projects: { allProjects() },
         saveImage: imageSaver(dir: FileManager.default.temporaryDirectory.appendingPathComponent("ShotPrompt-phone")),
         dispatch: { prompt, image, cwd in
-            dispatch(executable: config.dispatchBin, prompt: prompt, images: [image], cwd: cwd,
-                     environment: config.environment, home: config.home)
+            dispatch(
+                executable: config.dispatchBin, prompt: prompt, images: [image], cwd: cwd,
+                environment: config.environment, home: config.home)
         },
         peers: (UserDefaults.standard.stringArray(forKey: receiverPeersKey) ?? [])
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) }.filter { !$0.isEmpty },
         probe: { probeReceiver($0, token: settings.token) },
         onLateDispatch: { ok, output in
-            NSLog("ShotPrompt receiver: late dispatch %@: %@", ok ? "finished" : "failed",
-                  output.split(whereSeparator: \.isNewline).joined(separator: " | "))
+            NSLog(
+                "ShotPrompt receiver: late dispatch %@: %@", ok ? "finished" : "failed",
+                output.split(whereSeparator: \.isNewline).joined(separator: " | "))
         })
     do {
-        receiver = try ReceiverServer(port: settings.port, onReply: { request, response in
-            NSLog("ShotPrompt receiver: %@", replyLogLine(request, response))
-        }) { request in
-            // Logged on arrival too, so a dispatch that hangs still leaves a trace.
-            if request.path == "/shot" { NSLog("ShotPrompt receiver: %@ %@ arrived", request.method, request.path) }
-            return handle(request, context, phone: phone)
-        }
+        receiver = try ReceiverServer(
+            port: settings.port,
+            onReply: { request, response in
+                NSLog("ShotPrompt receiver: %@", replyLogLine(request, response))
+            },
+            handler: { request in
+                // Logged on arrival too, so a dispatch that hangs still leaves a trace.
+                if request.path == "/shot" { NSLog("ShotPrompt receiver: %@ %@ arrived", request.method, request.path) }
+                return handle(request, context, phone: phone)
+            })
         receiver?.start { error in
             NSLog("ShotPrompt receiver on 127.0.0.1:%d: %@", Int(settings.port), error ?? "listening")
         }

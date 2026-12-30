@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import ShotPromptCore
 
 final class MarkdownTests: XCTestCase {
@@ -10,29 +11,43 @@ final class MarkdownTests: XCTestCase {
     }
 
     func testHeadings() {
-        XCTAssertEqual(markdownBlocks("# Title\n## Sub\n####### seven\n#nospace"),
-                       [.heading(level: 1, text: "Title"), .heading(level: 2, text: "Sub"),
-                        .paragraph("####### seven\n#nospace")])
+        XCTAssertEqual(
+            markdownBlocks("# Title\n## Sub\n####### seven\n#nospace"),
+            [
+                .heading(level: 1, text: "Title"), .heading(level: 2, text: "Sub"),
+                .paragraph("####### seven\n#nospace"),
+            ])
     }
 
     func testLists() {
-        XCTAssertEqual(markdownBlocks("- a\n* b\n  - c\n1. one\n2) two"),
-                       [.listItem(marker: "•", depth: 0, text: "a"), .listItem(marker: "•", depth: 0, text: "b"),
-                        .listItem(marker: "•", depth: 1, text: "c"), .listItem(marker: "1.", depth: 0, text: "one"),
-                        .listItem(marker: "2.", depth: 0, text: "two")])
-        XCTAssertEqual(markdownBlocks("- a\n  more\n\nafter"),
-                       [.listItem(marker: "•", depth: 0, text: "a more"), .paragraph("after")])
-        XCTAssertEqual(markdownBlocks("Intro:\n- a"), [.paragraph("Intro:"), .listItem(marker: "•", depth: 0, text: "a")])
+        XCTAssertEqual(
+            markdownBlocks("- a\n* b\n  - c\n1. one\n2) two"),
+            [
+                .listItem(marker: "•", depth: 0, text: "a"), .listItem(marker: "•", depth: 0, text: "b"),
+                .listItem(marker: "•", depth: 1, text: "c"), .listItem(marker: "1.", depth: 0, text: "one"),
+                .listItem(marker: "2.", depth: 0, text: "two"),
+            ])
+        XCTAssertEqual(
+            markdownBlocks("- a\n  more\n\nafter"),
+            [.listItem(marker: "•", depth: 0, text: "a more"), .paragraph("after")])
+        XCTAssertEqual(
+            markdownBlocks("Intro:\n- a"), [.paragraph("Intro:"), .listItem(marker: "•", depth: 0, text: "a")])
         XCTAssertEqual(markdownBlocks("-not a list\n**bold** line"), [.paragraph("-not a list\n**bold** line")])
         XCTAssertEqual(markdownBlocks("3 apples\n4x"), [.paragraph("3 apples\n4x")], "digits need . or ) and a space")
         XCTAssertEqual(markdownBlocks("+ c"), [.listItem(marker: "•", depth: 0, text: "c")])
         // Inside a paragraph only a list that starts at 1 begins a list (CommonMark); bullets always do.
         XCTAssertEqual(markdownBlocks("It shipped in\n2026. Then more"), [.paragraph("It shipped in\n2026. Then more")])
-        XCTAssertEqual(markdownBlocks("Steps:\n1. a\n2. b"),
-                       [.paragraph("Steps:"), .listItem(marker: "1.", depth: 0, text: "a"), .listItem(marker: "2.", depth: 0, text: "b")])
-        XCTAssertEqual(markdownBlocks("Steps:\n- a"), [.paragraph("Steps:"), .listItem(marker: "•", depth: 0, text: "a")])
-        XCTAssertEqual(markdownBlocks("1. a\n2026. b"),
-                       [.listItem(marker: "1.", depth: 0, text: "a"), .listItem(marker: "2026.", depth: 0, text: "b")])
+        XCTAssertEqual(
+            markdownBlocks("Steps:\n1. a\n2. b"),
+            [
+                .paragraph("Steps:"), .listItem(marker: "1.", depth: 0, text: "a"),
+                .listItem(marker: "2.", depth: 0, text: "b"),
+            ])
+        XCTAssertEqual(
+            markdownBlocks("Steps:\n- a"), [.paragraph("Steps:"), .listItem(marker: "•", depth: 0, text: "a")])
+        XCTAssertEqual(
+            markdownBlocks("1. a\n2026. b"),
+            [.listItem(marker: "1.", depth: 0, text: "a"), .listItem(marker: "2026.", depth: 0, text: "b")])
     }
 
     func testQuotes() {
@@ -40,17 +55,20 @@ final class MarkdownTests: XCTestCase {
     }
 
     func testCode() {
-        XCTAssertEqual(markdownBlocks("```swift\nlet a = 1\n\n# not a heading\n```\nafter"),
-                       [.code(language: "swift", text: "let a = 1\n\n# not a heading"), .paragraph("after")])
-        XCTAssertEqual(markdownBlocks("text\n```\ncode line"), [.paragraph("text"), .code(language: "", text: "code line")],
-                       "a block never closed runs to the end (a reply still arriving)")
+        XCTAssertEqual(
+            markdownBlocks("```swift\nlet a = 1\n\n# not a heading\n```\nafter"),
+            [.code(language: "swift", text: "let a = 1\n\n# not a heading"), .paragraph("after")])
+        XCTAssertEqual(
+            markdownBlocks("text\n```\ncode line"), [.paragraph("text"), .code(language: "", text: "code line")],
+            "a block never closed runs to the end (a reply still arriving)")
         XCTAssertEqual(markdownBlocks("```"), [.code(language: "", text: "")])
         XCTAssertEqual(markdownBlocks("  ```sh extra\nls\n  ```"), [.code(language: "sh", text: "ls")])
         // Backticks later on the opening line make it inline code in a paragraph.
         XCTAssertEqual(markdownBlocks("```ls``` lists\nnext"), [.paragraph("```ls``` lists\nnext")])
         // Only a line of backticks (and spaces) closes a block.
-        XCTAssertEqual(markdownBlocks("```md\n```swift\nx\n```` \nafter"),
-                       [.code(language: "md", text: "```swift\nx"), .paragraph("after")])
+        XCTAssertEqual(
+            markdownBlocks("```md\n```swift\nx\n```` \nafter"),
+            [.code(language: "md", text: "```swift\nx"), .paragraph("after")])
     }
 
     func testOtherSyntaxStaysText() {
@@ -104,34 +122,45 @@ final class MarkdownTests: XCTestCase {
 
     func testMirrorBlocks() {
         XCTAssertEqual(mirrorBlocks([MirrorTurn(prompt: "ask", markdown: "A")]), [.paragraph("A")])
-        XCTAssertEqual(mirrorBlocks([MirrorTurn(prompt: "ask", markdown: "A\n\nA2"), MirrorTurn(prompt: "shorter", markdown: "B")]),
-                       [.fold(turn: 0, summary: "A", open: false), .prompt("shorter"), .paragraph("B")],
-                       "the first prompt is in the panel's header, and an earlier reply folds")
+        XCTAssertEqual(
+            mirrorBlocks([MirrorTurn(prompt: "ask", markdown: "A\n\nA2"), MirrorTurn(prompt: "shorter", markdown: "B")]
+            ),
+            [.fold(turn: 0, summary: "A", open: false), .prompt("shorter"), .paragraph("B")],
+            "the first prompt is in the panel's header, and an earlier reply folds")
         XCTAssertEqual(mirrorBlocks([]), [])
     }
 
     func testMirrorBlocksOpenFold() {
-        let turns = [MirrorTurn(prompt: "a", markdown: "A\n\nA2"), MirrorTurn(prompt: "b", markdown: "B"),
-                     MirrorTurn(prompt: "c", markdown: "C")]
-        XCTAssertEqual(mirrorBlocks(turns, open: [1]),
-                       [.fold(turn: 0, summary: "A", open: false),
-                        .prompt("b"), .fold(turn: 1, summary: "B", open: true), .paragraph("B"),
-                        .prompt("c"), .paragraph("C")])
+        let turns = [
+            MirrorTurn(prompt: "a", markdown: "A\n\nA2"), MirrorTurn(prompt: "b", markdown: "B"),
+            MirrorTurn(prompt: "c", markdown: "C"),
+        ]
+        XCTAssertEqual(
+            mirrorBlocks(turns, open: [1]),
+            [
+                .fold(turn: 0, summary: "A", open: false),
+                .prompt("b"), .fold(turn: 1, summary: "B", open: true), .paragraph("B"),
+                .prompt("c"), .paragraph("C"),
+            ])
         XCTAssertEqual(mirrorBlocks(turns, open: [2]).last, .paragraph("C"), "the last reply never folds")
-        XCTAssertEqual(mirrorBlocks([MirrorTurn(prompt: "a", markdown: ""), MirrorTurn(prompt: "b", markdown: "B")]),
-                       [.prompt("b"), .paragraph("B")], "an empty reply has no line to fold")
+        XCTAssertEqual(
+            mirrorBlocks([MirrorTurn(prompt: "a", markdown: ""), MirrorTurn(prompt: "b", markdown: "B")]),
+            [.prompt("b"), .paragraph("B")], "an empty reply has no line to fold")
     }
 
     func testFoldSummary() {
-        XCTAssertEqual(foldSummary(markdownBlocks("**Gap found:** the flow\ncloses.\n\nMore")), "Gap found: the flow closes.")
+        XCTAssertEqual(
+            foldSummary(markdownBlocks("**Gap found:** the flow\ncloses.\n\nMore")), "Gap found: the flow closes.")
         XCTAssertEqual(foldSummary(markdownBlocks("```sh\nls\npwd\n```")), "ls pwd")
         XCTAssertEqual(foldSummary(markdownBlocks("- [link](https://x.y) item")), "link (https://x.y) item")
         XCTAssertEqual(foldSummary([]), "")
     }
 
     func testFirstChange() {
-        let a = MarkdownBlock.paragraph("a"), b = MarkdownBlock.paragraph("b")
-        let c = MarkdownBlock.paragraph("c"), x = MarkdownBlock.paragraph("x")
+        let a = MarkdownBlock.paragraph("a")
+        let b = MarkdownBlock.paragraph("b")
+        let c = MarkdownBlock.paragraph("c")
+        let x = MarkdownBlock.paragraph("x")
         XCTAssertEqual(firstChange([a, b], [a, b, c]), 2)
         XCTAssertEqual(firstChange([a, b], [a, x]), 1)
         XCTAssertEqual(firstChange([a], [a]), 1)

@@ -1,5 +1,5 @@
-import SwiftUI
 import PhotosUI
+import SwiftUI
 import Vision
 
 private enum Sheet: String, Identifiable {
@@ -89,17 +89,27 @@ struct ComposerView: View {
             if let current = composer.receiver {
                 Menu {
                     if composer.environments.count > 1 {
-                        Picker("Environment", selection: Binding(get: { current.url }, set: { url in
-                            if let next = composer.environments.first(where: { $0.url == url }) { composer.choose(next) }
-                        })) {
+                        Picker(
+                            "Environment",
+                            selection: Binding(
+                                get: { current.url },
+                                set: { url in
+                                    if let next = composer.environments.first(where: { $0.url == url }) {
+                                        composer.choose(next)
+                                    }
+                                })
+                        ) {
                             ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
                         }.disabled(locked || composer.receipt != nil)
                     }
                     Button("Settings", systemImage: "gearshape") { sheet = .connection }
                 } label: {
                     HStack(spacing: 7) {
-                        if composer.loading { ProgressView().controlSize(.small) }
-                        else { Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7) }
+                        if composer.loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7)
+                        }
                         Text(current.name).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                     }.frame(minHeight: 44).contentShape(Rectangle())
@@ -138,11 +148,15 @@ struct ComposerView: View {
 
     private var gallery: some View {
         ZStack(alignment: .trailing) {
-            RadialGradient(colors: [.orange.opacity(0.12), .clear], center: .center,
-                           startRadius: 0, endRadius: 200).allowsHitTesting(false)
+            RadialGradient(
+                colors: [.orange.opacity(0.12), .clear], center: .center,
+                startRadius: 0, endRadius: 200
+            ).allowsHitTesting(false)
             TabView(selection: $page) {
                 ForEach(Array(images.enumerated()), id: \.offset) { index, data in
-                    Button { sheet = .preview } label: {
+                    Button {
+                        sheet = .preview
+                    } label: {
                         PhotoPreview(data: data).padding(.horizontal, 48).padding(.vertical, 8)
                     }
                     .buttonStyle(.plain).tag(index)
@@ -209,7 +223,12 @@ struct ComposerView: View {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                 .font(.callout).textSelection(.enabled)
             if composer.draft.target == nil && composer.receiver != nil {
-                Button("Reload destinations") { Task { composer.error = nil; await composer.refresh() } }
+                Button("Reload destinations") {
+                    Task {
+                        composer.error = nil
+                        await composer.refresh()
+                    }
+                }
             }
         }
         if let notice = composer.notice {
@@ -230,9 +249,12 @@ struct ComposerView: View {
             actions
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
-        .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.115)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 32))
+        .background(
+            LinearGradient(
+                colors: [Color(white: 0.16), Color(white: 0.115)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 32)
+        )
         .overlay(RoundedRectangle(cornerRadius: 32).strokeBorder(.white.opacity(0.1)))
     }
 
@@ -253,7 +275,9 @@ struct ComposerView: View {
                     }
                 } else if composer.loading {
                     ProgressView("Finding destinations…")
-                } else { Text("Choose destination") }
+                } else {
+                    Text("Choose destination")
+                }
                 Spacer()
                 Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
             }.frame(minHeight: 44).contentShape(Rectangle())
@@ -278,8 +302,9 @@ struct ComposerView: View {
             if images.count < PhoneShot.maxImages {
                 addPhotos(symbol: "photo").circleControl().disabled(locked)
             }
-            if composer.importing { ProgressView() }
-            else if !typing {
+            if composer.importing {
+                ProgressView()
+            } else if !typing {
                 Text("\(images.count) / \(PhoneShot.maxImages)").monospacedDigit()
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -293,8 +318,12 @@ struct ComposerView: View {
             } else if !composer.draft.isEmpty && !locked {
                 Button("Save for later", systemImage: "bookmark") {
                     if composer.store() {
-                        if let close { close() }
-                        else { composer.reset(); composer.notice = "Draft saved on this iPhone." }
+                        if let close {
+                            close()
+                        } else {
+                            composer.reset()
+                            composer.notice = "Draft saved on this iPhone."
+                        }
                     }
                 }.circleControl()
             }
@@ -303,20 +332,29 @@ struct ComposerView: View {
                 Task { await composer.send() }
             } label: {
                 Group {
-                    if composer.busy { ProgressView().tint(.black) }
-                    else { Image(systemName: composer.draft.submittedTo == nil ? "arrow.up" : "arrow.clockwise") }
+                    if composer.busy {
+                        ProgressView().tint(.black)
+                    } else {
+                        Image(systemName: composer.draft.submittedTo == nil ? "arrow.up" : "arrow.clockwise")
+                    }
                 }.font(.title3.bold()).foregroundStyle(.black)
                     .frame(width: 48, height: 48).background(lime, in: Circle())
             }
-            .accessibilityLabel(composer.busy ? "Sending" : composer.draft.submittedTo != nil
-                                ? "Check or retry" : composer.draft.target?.thread == nil ? "Start thread" : "Add to thread")
+            .accessibilityLabel(
+                composer.busy
+                    ? "Sending"
+                    : composer.draft.submittedTo != nil
+                        ? "Check or retry" : composer.draft.target?.thread == nil ? "Start thread" : "Add to thread"
+            )
             .buttonStyle(.plain).disabled(!composer.canSend).opacity(composer.canSend || composer.busy ? 1 : 0.4)
         }
     }
 
     private func addPhotos(symbol: String) -> some View {
-        PhotosPicker(selection: $photos, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
-                     selectionBehavior: .ordered, matching: .any(of: [.images, .videos])) {
+        PhotosPicker(
+            selection: $photos, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
+            selectionBehavior: .ordered, matching: .any(of: [.images, .videos])
+        ) {
             Label("Add photos or recordings", systemImage: symbol)
         }
     }
@@ -326,11 +364,15 @@ struct ComposerView: View {
         let draftID = composer.draft.id
         composer.importing = true
         Task {
-            defer { photos = []; composer.importing = false }
+            defer {
+                photos = []
+                composer.importing = false
+            }
             do {
                 for (index, item) in items.enumerated() {
                     if !item.supportedContentTypes.contains(.livePhoto),
-                       item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                        item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) })
+                    {
                         let slots = Recording.slots(used: images.count, reserving: items.count - index - 1)
                         guard let recording = try await item.loadTransferable(type: Recording.self)
                         else { throw Problem("Could not load recording.") }
@@ -340,7 +382,9 @@ struct ComposerView: View {
                         composer.notice = "Only still frames will be sent. No video or audio."
                         continue
                     }
-                    guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
+                    guard let data = try await item.loadTransferable(type: Data.self) else {
+                        throw Problem("Could not load photo.")
+                    }
                     guard draftID == composer.draft.id else { return }
                     try composer.draft.addImage(data)
                 }
@@ -357,7 +401,8 @@ struct ComposerView: View {
                 let text = try await Task.detached {
                     let request = VNRecognizeTextRequest()
                     try VNImageRequestHandler(data: data).perform([request])
-                    return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n") ?? ""
+                    return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                        ?? ""
                 }.value
                 guard draftID == composer.draft.id else { return }
                 if text.isEmpty { throw Problem("No text found in this image.") }
@@ -370,7 +415,10 @@ struct ComposerView: View {
         if let catalog = composer.models {
             HStack {
                 Menu {
-                    Button("Project default") { composer.models?.chooseModel(nil); composer.draft.model = nil }
+                    Button("Project default") {
+                        composer.models?.chooseModel(nil)
+                        composer.draft.model = nil
+                    }
                     ForEach(catalog.models.indices, id: \.self) { i in
                         let model = catalog.models[i]
                         Button("\(model.provider) · \(model.name)") {
@@ -378,7 +426,9 @@ struct ComposerView: View {
                             composer.draft.model = composer.models?.selection
                         }
                     }
-                } label: { Label(catalog.current?.name ?? "Project default", systemImage: "cpu").lineLimit(1) }
+                } label: {
+                    Label(catalog.current?.name ?? "Project default", systemImage: "cpu").lineLimit(1)
+                }
                 Spacer()
                 if let current = catalog.current, !current.efforts.isEmpty {
                     Menu {
@@ -392,12 +442,20 @@ struct ComposerView: View {
                                 composer.draft.model = composer.models?.selection
                             }
                         }
-                    } label: { Label(catalog.effortLabel, systemImage: "gauge.with.dots.needle.50percent") }
+                    } label: {
+                        Label(catalog.effortLabel, systemImage: "gauge.with.dots.needle.50percent")
+                    }
                 }
             }.font(.subheadline)
         } else if let modelError = composer.modelError {
             Button(modelError + " Retry") { Task { await composer.loadModels() } }.font(.footnote)
-        } else { HStack { Text("Project default").foregroundStyle(.secondary); Spacer(); ProgressView() } }
+        } else {
+            HStack {
+                Text("Project default").foregroundStyle(.secondary)
+                Spacer()
+                ProgressView()
+            }
+        }
     }
 
     private func sent(_ receipt: PhoneReceipt) -> some View {
@@ -450,8 +508,8 @@ private struct CircleControl: ButtonStyle {
     }
 }
 
-private extension View {
-    func circleControl() -> some View {
+extension View {
+    fileprivate func circleControl() -> some View {
         labelStyle(.iconOnly).buttonStyle(CircleControl())
     }
 }
@@ -469,7 +527,9 @@ private struct PhotoPreview: View {
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(.white.opacity(0.15)))
                     .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
-            } else { ProgressView() }
+            } else {
+                ProgressView()
+            }
         }.task(id: data) {
             thumbnail = nil
             let size: CGFloat = expanded ? 2048 : 1024

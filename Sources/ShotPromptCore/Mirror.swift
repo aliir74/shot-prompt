@@ -34,7 +34,8 @@ public let threadLinkHosts: Set<String> = ["127.0.0.1", "localhost"]
 public func threadLink(dispatchOutput: String) -> ThreadLink? {
     for line in dispatchOutput.split(separator: "\n").reversed() {
         guard let url = URL(string: line.trimmingCharacters(in: .whitespaces)),
-              ["http", "https"].contains(url.scheme ?? ""), threadLinkHosts.contains(url.host ?? "") else { continue }
+            ["http", "https"].contains(url.scheme ?? ""), threadLinkHosts.contains(url.host ?? "")
+        else { continue }
         let parts = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
         if parts.count == 2 { return ThreadLink(id: parts[1], url: url) }
     }
@@ -196,8 +197,10 @@ private func textRows(_ db: OpaquePointer?, _ sql: String, _ values: [String]) -
 // when the database cannot be read or the send's message is not there yet.
 // `after` is the earlier turn's message: this send's message is a later one,
 // even when both have the same text inside the clock skew.
-public func loadReply(databasePath: String, threadID: String, since: String, prompt: String,
-                      after: ReplyAnchor? = nil) -> ReplySnapshot? {
+public func loadReply(
+    databasePath: String, threadID: String, since: String, prompt: String,
+    after: ReplyAnchor? = nil
+) -> ReplySnapshot? {
     var db: OpaquePointer?
     defer { sqlite3_close(db) }
     let uri = "file:\(databasePath)?mode=ro"
@@ -211,9 +214,12 @@ public func loadReply(databasePath: String, threadID: String, since: String, pro
     guard !run.isEmpty else { return ReplySnapshot(runStatus: nil, items: [], anchor: found) }
     // The status first, so the items are never older than the status shown with them.
     guard let status = textRows(db, runStatusSQL, [run]),
-          let items = textRows(db, itemsSQL, [run, threadID, anchor[2]]) else { return nil }
-    return ReplySnapshot(runStatus: status.first?.first,
-                         items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2], ordinal: Int($0[3]) ?? 0) }, anchor: found)
+        let items = textRows(db, itemsSQL, [run, threadID, anchor[2]])
+    else { return nil }
+    return ReplySnapshot(
+        runStatus: status.first?.first,
+        items: items.map { ReplyItem(type: $0[0], status: $0[1], text: $0[2], ordinal: Int($0[3]) ?? 0) }, anchor: found
+    )
 }
 
 // Item types that are a tool call. reasoning, checkpoint, notification,
@@ -278,8 +284,10 @@ public let toolLabelChars = 120
 // title with every path cut to the file's name.
 public func toolLabel(type: String, text: String) -> String {
     let words = { (s: String) in s.split(whereSeparator: \.isWhitespace).map(String.init) }
-    let name = { (path: String) in (path.hasPrefix("/") || path.hasPrefix("~/")) && path.count > 1
-        ? (path.split(separator: "/").last.map(String.init) ?? path) : path }
+    let name = { (path: String) in
+        (path.hasPrefix("/") || path.hasPrefix("~/")) && path.count > 1
+            ? (path.split(separator: "/").last.map(String.init) ?? path) : path
+    }
     let line: String
     switch type {
     case "command_execution":
@@ -300,7 +308,9 @@ public func toolLabel(type: String, text: String) -> String {
 public func toolLines(_ items: [ReplyItem]) -> [ToolLine] {
     let start = items.lastIndex(where: isText).map { $0 + 1 } ?? 0
     return items[start...].filter { toolItemTypes.contains($0.type) }.suffix(tickerLineCount).map { item in
-        let state: ToolState = item.status == "completed" ? .done
+        let state: ToolState =
+            item.status == "completed"
+            ? .done
             : settledItemStatuses.contains(item.status) ? .failed : .running
         return ToolLine(id: item.ordinal, label: toolLabel(type: item.type, text: item.text), state: state)
     }
@@ -321,20 +331,27 @@ private func isText(_ item: ReplyItem) -> Bool {
 // follow-up is one), which T3 may queue behind a busy turn.
 public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread: Bool) -> ReplyView {
     let late = waited >= mirrorMissingSeconds
-    let pending = toThread
+    let pending =
+        toThread
         ? ReplyView(phase: .queued, markdown: "", status: "queued in T3…", polling: true, offersOpen: late)
         : ReplyView(phase: .sending, markdown: "", status: "waiting for T3…", polling: true, offersOpen: false)
     guard let snap = snapshot else {
-        return toThread || !late ? pending
-            : ReplyView(phase: .sending, markdown: "", status: "T3 has not shown this message yet", polling: true, offersOpen: true)
+        return toThread || !late
+            ? pending
+            : ReplyView(
+                phase: .sending, markdown: "", status: "T3 has not shown this message yet", polling: true,
+                offersOpen: true)
     }
     let markdown = snap.items.filter(isText).map(\.text).joined(separator: "\n\n")
     let status = snap.runStatus
     let settled = status.map(settledRunStatuses.contains) ?? false
     // A request left open under a settled run is stale: the run's status wins.
-    let asking = !settled && snap.items.contains { requestItemTypes.contains($0.type) && !settledItemStatuses.contains($0.status) }
+    let asking =
+        !settled
+        && snap.items.contains { requestItemTypes.contains($0.type) && !settledItemStatuses.contains($0.status) }
     if asking || status == "waiting" {
-        return ReplyView(phase: .waiting, markdown: markdown, status: "T3 is waiting for you", polling: true, offersOpen: true)
+        return ReplyView(
+            phase: .waiting, markdown: markdown, status: "T3 is waiting for you", polling: true, offersOpen: true)
     }
     guard let run = status else { return pending }
     let tools = snap.items.filter { toolItemTypes.contains($0.type) }.count
@@ -342,20 +359,25 @@ public func replyView(_ snapshot: ReplySnapshot?, waited: TimeInterval, toThread
     case "queued":
         return ReplyView(phase: .queued, markdown: markdown, status: "queued in T3…", polling: true, offersOpen: false)
     case "completed":
-        return ReplyView(phase: .done, markdown: markdown, status: tools == 0 ? "done" : "done · \(toolCount(tools))",
-                         polling: false, offersOpen: markdown.isEmpty)
+        return ReplyView(
+            phase: .done, markdown: markdown, status: tools == 0 ? "done" : "done · \(toolCount(tools))",
+            polling: false, offersOpen: markdown.isEmpty)
     case "failed":
         let message = snap.items.last { $0.type == "error" && !$0.text.isEmpty }?.text
-        return ReplyView(phase: .stopped, markdown: markdown,
-                         status: message.map { "T3 failed: " + cutTitle($0, to: replyErrorChars) } ?? "T3 failed",
-                         polling: false, offersOpen: true)
+        return ReplyView(
+            phase: .stopped, markdown: markdown,
+            status: message.map { "T3 failed: " + cutTitle($0, to: replyErrorChars) } ?? "T3 failed",
+            polling: false, offersOpen: true)
     case _ where settled:
         return ReplyView(phase: .stopped, markdown: markdown, status: "stopped in T3", polling: false, offersOpen: true)
     default:
         // Tools since the last text block.
-        let recent = snap.items[(snap.items.lastIndex(where: isText).map { $0 + 1 } ?? 0)...].filter { toolItemTypes.contains($0.type) }.count
-        return ReplyView(phase: .working, markdown: markdown, status: recent == 0 ? "thinking…" : "running \(toolCount(recent))…",
-                         polling: true, offersOpen: false, tools: toolLines(snap.items))
+        let recent = snap.items[(snap.items.lastIndex(where: isText).map { $0 + 1 } ?? 0)...].filter {
+            toolItemTypes.contains($0.type)
+        }.count
+        return ReplyView(
+            phase: .working, markdown: markdown, status: recent == 0 ? "thinking…" : "running \(toolCount(recent))…",
+            polling: true, offersOpen: false, tools: toolLines(snap.items))
     }
 }
 
@@ -371,8 +393,10 @@ public struct MirrorPoll: Equatable {
     public let again: Bool
 }
 
-public func mirrorPoll(_ snapshot: ReplySnapshot?, last: ReplyView?, steadySince: Date?, waited: TimeInterval,
-                       toThread: Bool, now: Date) -> MirrorPoll {
+public func mirrorPoll(
+    _ snapshot: ReplySnapshot?, last: ReplyView?, steadySince: Date?, waited: TimeInterval,
+    toThread: Bool, now: Date
+) -> MirrorPoll {
     // A read that failed after the reply showed keeps it on screen (a blank
     // reply would lose the scroll) and reads again, without counting as settled.
     if snapshot == nil, let last, ![.sending, .queued].contains(last.phase) {
@@ -380,15 +404,18 @@ public func mirrorPoll(_ snapshot: ReplySnapshot?, last: ReplyView?, steadySince
     }
     let view = replyView(snapshot, waited: waited, toThread: toThread)
     let steady = view.polling ? nil : view == last ? (steadySince ?? now) : now
-    return MirrorPoll(view: view, steadySince: steady,
-                      again: steady.map { now.timeIntervalSince($0) < mirrorSettleSeconds } ?? true)
+    return MirrorPoll(
+        view: view, steadySince: steady,
+        again: steady.map { now.timeIntervalSince($0) < mirrorSettleSeconds } ?? true)
 }
 
 // What a send from the panel carries. The first message gets the capture
 // context and every screenshot; a follow-up in a reply panel only what you
 // typed and the captures taken since.
-public func followupPayload(typed: String, context: CaptureContext, images: [URL], extra: [URL],
-                            mirroring: Bool) -> (prompt: String, images: [URL]) {
+public func followupPayload(
+    typed: String, context: CaptureContext, images: [URL], extra: [URL],
+    mirroring: Bool
+) -> (prompt: String, images: [URL]) {
     mirroring ? (typed, extra) : (promptWithContext(typed, context, captures: 1 + extra.count), images + extra)
 }
 
@@ -415,8 +442,9 @@ public struct ReplyChrome: Equatable {
 
 public func replyChrome(view: ReplyView, hasURL: Bool, sending: Bool = false) -> ReplyChrome {
     let tone: StatusTone = view.phase == .waiting ? .attention : view.phase == .stopped ? .error : .normal
-    return ReplyChrome(showsOpen: hasURL && (view.offersOpen || view.phase == .done), showsCopy: !view.markdown.isEmpty,
-                       showsSettle: view.phase == .done && !sending, tone: tone)
+    return ReplyChrome(
+        showsOpen: hasURL && (view.offersOpen || view.phase == .done), showsCopy: !view.markdown.isEmpty,
+        showsSettle: view.phase == .done && !sending, tone: tone)
 }
 
 // The status shown while a settle runs, and what a failed one says.

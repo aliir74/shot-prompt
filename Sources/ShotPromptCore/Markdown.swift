@@ -48,8 +48,9 @@ private func listItem(_ line: String) -> MarkdownBlock? {
     let numbered = !digits.isEmpty && after.first.map(".)".contains) == true
     let body = numbered ? after.dropFirst() : after
     guard bullet || numbered, body.first == " " else { return nil }
-    return .listItem(marker: bullet ? "•" : digits + ".", depth: spaces / 2,
-                     text: body.trimmingCharacters(in: .whitespaces))
+    return .listItem(
+        marker: bullet ? "•" : digits + ".", depth: spaces / 2,
+        text: body.trimmingCharacters(in: .whitespaces))
 }
 
 // Inside a paragraph, a numbered line starts a list only from 1 (CommonMark),
@@ -87,7 +88,12 @@ public func markdownBlocks(_ text: String) -> [MarkdownBlock] {
         } else if line.hasPrefix(">") {
             let body = line.dropFirst()
             let quoted = String(body.hasPrefix(" ") ? body.dropFirst() : body)
-            if case .quote(let q)? = open { open = .quote(q + "\n" + quoted) } else { close(); open = .quote(quoted) }
+            if case .quote(let q)? = open {
+                open = .quote(q + "\n" + quoted)
+            } else {
+                close()
+                open = .quote(quoted)
+            }
         } else if let item = listItem(line), startsList(item, after: open) {
             close()
             open = item
@@ -118,8 +124,9 @@ public struct InlineSpan: Equatable {
 // A link reads as `text (address)`, since the panel's text is not clickable.
 public func inlineSpans(_ text: String) -> [InlineSpan] {
     var parsed = AttributedString(text)
-    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
-                                                          failurePolicy: .returnPartiallyParsedIfPossible)
+    let options = AttributedString.MarkdownParsingOptions(
+        interpretedSyntax: .inlineOnlyPreservingWhitespace,
+        failurePolicy: .returnPartiallyParsedIfPossible)
     if let p = try? AttributedString(markdown: text, options: options) { parsed = p }
     let runs = Array(parsed.runs)
     var spans: [InlineSpan] = []
@@ -127,8 +134,10 @@ public func inlineSpans(_ text: String) -> [InlineSpan] {
     for (i, run) in runs.enumerated() {
         let intent = run.inlinePresentationIntent ?? []
         let piece = String(parsed[run.range].characters)
-        spans.append(InlineSpan(text: piece, bold: intent.contains(.stronglyEmphasized),
-                                italic: intent.contains(.emphasized), code: intent.contains(.code)))
+        spans.append(
+            InlineSpan(
+                text: piece, bold: intent.contains(.stronglyEmphasized),
+                italic: intent.contains(.emphasized), code: intent.contains(.code)))
         guard let link = run.link else { continue }
         linkText += piece
         let lastOfLink = i == runs.count - 1 || runs[i + 1].link != link
@@ -142,7 +151,8 @@ public func inlineSpans(_ text: String) -> [InlineSpan] {
     var merged: [InlineSpan] = []
     for span in spans where !span.text.isEmpty {
         if let last = merged.last, (last.bold, last.italic, last.code) == (span.bold, span.italic, span.code) {
-            merged[merged.count - 1] = InlineSpan(text: last.text + span.text, bold: span.bold, italic: span.italic, code: span.code)
+            merged[merged.count - 1] = InlineSpan(
+                text: last.text + span.text, bold: span.bold, italic: span.italic, code: span.code)
         } else {
             merged.append(span)
         }

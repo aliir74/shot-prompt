@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import ShotPromptCore
 
 // Threads on the other Macs linked to T3, from `t3-dispatch --list-threads`.
@@ -48,18 +49,23 @@ final class LinkedThreadsTests: XCTestCase {
 
     func testDetailAndChipNameTheOtherMac() {
         let now = Date(timeIntervalSince1970: 1000)
-        let t = OpenThread(id: "x", title: "Fix", project: "app", updatedAt: now.addingTimeInterval(-120),
-                           environment: office)
+        let t = OpenThread(
+            id: "x", title: "Fix", project: "app", updatedAt: now.addingTimeInterval(-120),
+            environment: office)
         XCTAssertEqual(threadDetail(t, now: now), "Office Mac · app · 2m")
-        XCTAssertEqual(threadDetail(OpenThread(id: "y", title: "F", project: "app", environment: office), now: now),
-                       "Office Mac · app")
-        XCTAssertEqual(targetChip(t.target, threads: [t], entries: []).toolTip,
-                       "Adds to: Fix · app on Office Mac (Tab to change)")
+        XCTAssertEqual(
+            threadDetail(OpenThread(id: "y", title: "F", project: "app", environment: office), now: now),
+            "Office Mac · app")
+        XCTAssertEqual(
+            targetChip(t.target, threads: [t], entries: []).toolTip,
+            "Adds to: Fix · app on Office Mac (Tab to change)")
     }
 
     func testThreadEnvironment() {
-        let threads = [OpenThread(id: "x", title: "X", project: "q", environment: office),
-                       OpenThread(id: "l", title: "L", project: "p")]
+        let threads = [
+            OpenThread(id: "x", title: "X", project: "q", environment: office),
+            OpenThread(id: "l", title: "L", project: "p"),
+        ]
         XCTAssertEqual(threadEnvironment(threads[0].target, threads: threads), office)
         XCTAssertNil(threadEnvironment(.thread(id: "l"), threads: threads))
         XCTAssertNil(threadEnvironment(.thread(id: "gone"), threads: threads))
@@ -69,8 +75,9 @@ final class LinkedThreadsTests: XCTestCase {
     func testThreadArguments() {
         XCTAssertEqual(threadArguments(thread: nil, environment: "env-office"), [])
         XCTAssertEqual(threadArguments(thread: "t1", environment: nil), ["--thread", "t1"])
-        XCTAssertEqual(threadArguments(thread: "t1", environment: "env-office"),
-                       ["--thread", "t1", "--environment", "env-office"])
+        XCTAssertEqual(
+            threadArguments(thread: "t1", environment: "env-office"),
+            ["--thread", "t1", "--environment", "env-office"])
         XCTAssertEqual(listThreadsArguments, ["--list-threads"])
     }
 
@@ -84,10 +91,12 @@ final class LinkedThreadsTests: XCTestCase {
         let path = try makeTempDir(self).appendingPathComponent("t3-dispatch").path
         try "#!/bin/sh\nprintf '%s\\n' \"$@\"\n".write(toFile: path, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
-        let r = dispatch(executable: path, prompt: "hi", images: [], cwd: "/tmp", environment: [:],
-                         home: URL(fileURLWithPath: "/tmp"), thread: "t1", threadEnvironment: "env-office")
+        let r = dispatch(
+            executable: path, prompt: "hi", images: [], cwd: "/tmp", environment: [:],
+            home: URL(fileURLWithPath: "/tmp"), thread: "t1", threadEnvironment: "env-office")
         XCTAssertTrue(r.ok)
-        XCTAssertEqual(r.output.split(separator: "\n"),
-                       ["--thread", "t1", "--environment", "env-office", "--cwd", "/tmp", "hi"])
+        XCTAssertEqual(
+            r.output.split(separator: "\n"),
+            ["--thread", "t1", "--environment", "env-office", "--cwd", "/tmp", "hi"])
     }
 }

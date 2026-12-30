@@ -13,12 +13,14 @@ func paperPlane(_ ctx: CGContext, size: CGFloat) {
     ctx.translateBy(x: 0, y: size)
     ctx.scaleBy(x: size / 100, y: -size / 100)
     func color(_ rgb: Int, alpha: CGFloat = 1) -> CGColor {
-        CGColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
-                blue: CGFloat(rgb & 255) / 255, alpha: alpha)
+        CGColor(
+            srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+            blue: CGFloat(rgb & 255) / 255, alpha: alpha)
     }
     func gradient(_ top: Int, _ bottom: Int) {
-        let ramp = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                              colors: [color(top), color(bottom)] as CFArray, locations: nil)!
+        let ramp = CGGradient(
+            colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+            colors: [color(top), color(bottom)] as CFArray, locations: nil)!
         ctx.drawLinearGradient(ramp, start: .zero, end: CGPoint(x: 28, y: 100), options: [.drawsAfterEndLocation])
     }
     func fold(_ rgb: Int, _ points: [CGPoint]) {
@@ -58,9 +60,10 @@ func paperPlane(_ ctx: CGContext, size: CGFloat) {
 }
 
 func draw(_ px: Int) -> Data {
-    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
-                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                               bytesPerRow: 0, bitsPerPixel: 0)!
+    let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
+        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 0)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let s = CGFloat(px)
@@ -74,14 +77,18 @@ func draw(_ px: Int) -> Data {
     let inset = s * 0.1
     let box = NSRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
     let shape = NSBezierPath(roundedRect: box, xRadius: inset * 1.8, yRadius: inset * 1.8)
-    NSGradient(colors: [NSColor(red: 0.42, green: 0.40, blue: 0.95, alpha: 1),
-                        NSColor(red: 0.27, green: 0.25, blue: 0.75, alpha: 1)])!.draw(in: shape, angle: -90)
+    NSGradient(colors: [
+        NSColor(red: 0.42, green: 0.40, blue: 0.95, alpha: 1),
+        NSColor(red: 0.27, green: 0.25, blue: 0.75, alpha: 1),
+    ])!.draw(in: shape, angle: -90)
     let config = NSImage.SymbolConfiguration(pointSize: box.width * 0.5, weight: .medium)
         .applying(.init(paletteColors: [.white]))
     if let sym = NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: nil)?
-        .withSymbolConfiguration(config) {
-        let r = NSRect(x: box.midX - sym.size.width / 2, y: box.midY - sym.size.height / 2,
-                       width: sym.size.width, height: sym.size.height)
+        .withSymbolConfiguration(config)
+    {
+        let r = NSRect(
+            x: box.midX - sym.size.width / 2, y: box.midY - sym.size.height / 2,
+            width: sym.size.width, height: sym.size.height)
         sym.draw(in: r)
     }
     NSGraphicsContext.restoreGraphicsState()

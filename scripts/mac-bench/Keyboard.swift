@@ -1,4 +1,3 @@
-
 import SQLite3
 
 // Included only in the offscreen test copy. Deliver AppKit key events to
@@ -13,10 +12,11 @@ private func recordKeyMonitor(_ handler: @escaping (NSEvent) -> NSEvent?) -> Any
 extension Controller {
     func checkHandoff() throws {
         func key(_ window: NSWindow, _ c: Character) -> NSEvent {
-            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                             context: nil, characters: String(c), charactersIgnoringModifiers: String(c),
-                             isARepeat: false, keyCode: c == "\t" ? 48 : c == " " ? 49 : 0)!
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: String(c), charactersIgnoringModifiers: String(c),
+                isARepeat: false, keyCode: c == "\t" ? 48 : c == " " ? 49 : 0)!
         }
         for text in ["Ch", "Check total 12", String(repeating: "Check café 1234 ", count: 64)] {
             decodeThenShow(home.appendingPathComponent("fixture.png"))
@@ -30,8 +30,9 @@ extension Controller {
                 if i == 1 && keys.count > 100 {
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.35))
                 }
-                let event = NSApp.nextEvent(matching: .keyDown, until: .distantPast,
-                                            inMode: .default, dequeue: true)!
+                let event = NSApp.nextEvent(
+                    matching: .keyDown, until: .distantPast,
+                    inMode: .default, dequeue: true)!
                 precondition(monitor!(event) == nil)
             }
             precondition(field?.string == text)
@@ -107,17 +108,20 @@ extension Controller {
         let sql = "UPDATE orchestration_v2_projection_threads SET title='Updated totals' WHERE thread_id='demo-0'"
         precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         defer {
-            let restore = "UPDATE orchestration_v2_projection_threads SET title='Review dashboard filters 0000', payload_json='{}', deleted_at=NULL WHERE thread_id='demo-0'"
+            let restore =
+                "UPDATE orchestration_v2_projection_threads SET title='Review dashboard filters 0000', payload_json='{}', deleted_at=NULL WHERE thread_id='demo-0'"
             precondition(sqlite3_exec(db, restore, nil, nil, nil) == SQLITE_OK)
             sqlite3_close(db)
         }
         send(shift: false)
         precondition(statusText.contains("Thread changed") && f.isEditable)
         openPopup()
-        pump { self.popup?.rows.contains { row in
-            if case .item(let item) = row { return item.target == destination && item.title == "Updated totals" }
-            return false
-        } == true }
+        pump {
+            self.popup?.rows.contains { row in
+                if case .item(let item) = row { return item.target == destination && item.title == "Updated totals" }
+                return false
+            } == true
+        }
         closePopup(refocus: true)
         send(shift: false)
         precondition(statusText.contains("Thread changed") && f.isEditable && f.string == "Check totals")
@@ -129,7 +133,8 @@ extension Controller {
         precondition(chip?.toolTip?.contains("Updated totals") == true)
         // A read begun before this choice, followed by a late peer list,
         // cannot make a settled thread disappear for even the first frame.
-        let settle = #"UPDATE orchestration_v2_projection_threads SET payload_json='{"settledAt":"2026-12-20"}' WHERE thread_id='demo-0'"#
+        let settle =
+            #"UPDATE orchestration_v2_projection_threads SET payload_json='{"settledAt":"2026-12-20"}' WHERE thread_id='demo-0'"#
         precondition(sqlite3_exec(db, settle, nil, nil, nil) == SQLITE_OK)
         let oldRead = loadThreads(databasePath: config.t3Database)
         precondition(!oldRead.contains { $0.target == destination })
@@ -147,15 +152,20 @@ extension Controller {
         status?.toolTip = "Synthetic failure"
         showFailureAction(failure, output: "Synthetic failure")
         precondition(failButton != nil)
-        precondition(sqlite3_exec(db, "UPDATE orchestration_v2_projection_threads SET deleted_at='gone' WHERE thread_id='demo-0'", nil, nil, nil) == SQLITE_OK)
+        precondition(
+            sqlite3_exec(
+                db, "UPDATE orchestration_v2_projection_threads SET deleted_at='gone' WHERE thread_id='demo-0'", nil,
+                nil, nil) == SQLITE_OK)
         send(shift: false)
         precondition(failButton == nil && status?.toolTip == nil && failureAction == nil)
         precondition(statusText.contains("Thread changed") && f.isEditable)
         openPopup()
-        pump { self.popup?.rows.contains { row in
-            if case .item(let item) = row { return item.target == destination }
-            return false
-        } == false }
+        pump {
+            self.popup?.rows.contains { row in
+                if case .item(let item) = row { return item.target == destination }
+                return false
+            } == false
+        }
         linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: f, lastAtStart: nil)
         precondition(popup?.selected == nil && !threads.contains { $0.target == destination })
         precondition(popup!.control(popup!.search, textView: f, doCommandBy: NSSelectorFromString("insertNewline:")))

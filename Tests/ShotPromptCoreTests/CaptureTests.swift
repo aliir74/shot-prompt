@@ -1,5 +1,6 @@
 import ImageIO
 import XCTest
+
 @testable import ShotPromptCore
 
 final class CaptureTests: XCTestCase {
@@ -54,8 +55,9 @@ final class CaptureTests: XCTestCase {
         func plist(_ v: Any) throws -> Data {
             try PropertyListSerialization.data(fromPropertyList: v, format: .binary, options: 0)
         }
-        XCTAssertEqual(captureRect(attribute: try plist([2775.0, 45.0, 660.0, 1342.0])),
-                       CGRect(x: 2775, y: 45, width: 660, height: 1342))
+        XCTAssertEqual(
+            captureRect(attribute: try plist([2775.0, 45.0, 660.0, 1342.0])),
+            CGRect(x: 2775, y: 45, width: 660, height: 1342))
         XCTAssertNil(captureRect(attribute: nil))
         XCTAssertNil(captureRect(attribute: Data([1, 2, 3])), "not a property list")
         XCTAssertNil(captureRect(attribute: try plist([1.0, 2.0, 3.0])), "three numbers")
@@ -102,7 +104,8 @@ final class CaptureTests: XCTestCase {
     }
 
     func testUniqueFolders() {
-        let a = URL(fileURLWithPath: "/a"), b = URL(fileURLWithPath: "/b")
+        let a = URL(fileURLWithPath: "/a")
+        let b = URL(fileURLWithPath: "/b")
         XCTAssertEqual(uniqueFolders([a, b, URL(fileURLWithPath: "/a/"), URL(fileURLWithPath: "/b/../a")]), [a, b])
     }
 
@@ -114,24 +117,30 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(writeCheck(size: 0, lastSize: 0, tries: 2, maxTries: 20), .retry, "empty is never stable")
         XCTAssertEqual(writeCheck(size: 30, lastSize: 20, tries: 21, maxTries: 20), .ready, "out of tries, take it")
         XCTAssertEqual(writeCheck(size: 0, lastSize: 0, tries: 21, maxTries: 20), .giveUp, "out of tries, still empty")
-        XCTAssertEqual(writeCheck(size: 5, lastSize: 0, tries: 20, maxTries: 20), .retry, "tries equal to max still retries")
+        XCTAssertEqual(
+            writeCheck(size: 5, lastSize: 0, tries: 20, maxTries: 20), .retry, "tries equal to max still retries")
     }
 
     func testWriteCheckCompleteFile() {
-        XCTAssertEqual(writeCheck(size: 10, lastSize: -1, tries: 0, maxTries: 60, complete: true), .ready,
-                       "a whole image goes at the first look")
-        XCTAssertEqual(writeCheck(size: 0, lastSize: -1, tries: 0, maxTries: 60, complete: true), .retry,
-                       "an empty file is never whole")
+        XCTAssertEqual(
+            writeCheck(size: 10, lastSize: -1, tries: 0, maxTries: 60, complete: true), .ready,
+            "a whole image goes at the first look")
+        XCTAssertEqual(
+            writeCheck(size: 0, lastSize: -1, tries: 0, maxTries: 60, complete: true), .retry,
+            "an empty file is never whole")
     }
 
     func testWriteCheckNeedsSteadySize() {
-        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 1, maxTries: 60, steady: 1, needed: 3), .retry,
-                       "one equal size is 50 ms, too short a pause to trust")
+        XCTAssertEqual(
+            writeCheck(size: 20, lastSize: 20, tries: 1, maxTries: 60, steady: 1, needed: 3), .retry,
+            "one equal size is 50 ms, too short a pause to trust")
         XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 2, maxTries: 60, steady: 2, needed: 3), .retry)
-        XCTAssertEqual(writeCheck(size: 20, lastSize: 20, tries: 3, maxTries: 60, steady: 3, needed: 3), .ready,
-                       "held for 150 ms")
-        XCTAssertEqual(writeCheck(size: 30, lastSize: 20, tries: 4, maxTries: 60, steady: 0, needed: 3), .retry,
-                       "it grew again: start over")
+        XCTAssertEqual(
+            writeCheck(size: 20, lastSize: 20, tries: 3, maxTries: 60, steady: 3, needed: 3), .ready,
+            "held for 150 ms")
+        XCTAssertEqual(
+            writeCheck(size: 30, lastSize: 20, tries: 4, maxTries: 60, steady: 0, needed: 3), .retry,
+            "it grew again: start over")
     }
 
     func testEndsImage() {
@@ -145,8 +154,9 @@ final class CaptureTests: XCTestCase {
     func testFileTailOfWholeAndPartPNG() throws {
         let dir = try makeTempDir(self)
         let url = dir.appendingPathComponent("a.png")
-        let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let ctx = CGContext(
+            data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
         CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
         XCTAssertTrue(CGImageDestinationFinalize(dest))
@@ -171,7 +181,7 @@ final class CaptureWatcherTests: XCTestCase {
         let w = CaptureWatcher(directory: URL(fileURLWithPath: "/x"))
         XCTAssertEqual(w.pollInterval, 0.05)
         XCTAssertEqual(w.maxTries, 60)
-        w.onCapture(URL(fileURLWithPath: "/x/y")) // the default handler does nothing
+        w.onCapture(URL(fileURLWithPath: "/x/y"))  // the default handler does nothing
     }
 
     func testStartFailsOnMissingFolder() {
@@ -197,10 +207,12 @@ final class CaptureWatcherTests: XCTestCase {
         let native = dir.appendingPathComponent("Screenshot 1.png")
         FileManager.default.createFile(atPath: native.path, contents: Data([1, 2]))
         _ = Data([1]).withUnsafeBytes { setxattr(native.path, screenCaptureAttribute, $0.baseAddress, 1, 0, 0) }
-        FileManager.default.createFile(atPath: dir.appendingPathComponent("SCR-new.png").path, contents: Data([1, 2, 3]))
+        FileManager.default.createFile(
+            atPath: dir.appendingPathComponent("SCR-new.png").path, contents: Data([1, 2, 3]))
         spin(until: { seen.count == 2 }, timeout: 5)
-        XCTAssertEqual(Set(seen.map(\.lastPathComponent)), ["SCR-new.png", "Screenshot 1.png"],
-                       "an untagged image is not a capture")
+        XCTAssertEqual(
+            Set(seen.map(\.lastPathComponent)), ["SCR-new.png", "Screenshot 1.png"],
+            "an untagged image is not a capture")
         XCTAssertEqual(w.known, ["SCR-old.png", "SCR-new.png", "Screenshot 1.png", "photo.png"])
     }
 
@@ -219,8 +231,9 @@ final class CaptureWatcherTests: XCTestCase {
     func testWholeCaptureGoesAtFirstLook() throws {
         let dir = try makeTempDir(self)
         let f = dir.appendingPathComponent("SCR-whole.png")
-        let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let ctx = CGContext(
+            data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let dest = CGImageDestinationCreateWithURL(f as CFURL, "public.png" as CFString, 1, nil)!
         CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
         XCTAssertTrue(CGImageDestinationFinalize(dest))
@@ -258,7 +271,7 @@ final class CaptureWatcherTests: XCTestCase {
         let w = CaptureWatcher(directory: dir)
         try w.start()
         w.stop()
-        w.stop() // a second stop is harmless
+        w.stop()  // a second stop is harmless
         var called = false
         w.onCapture = { _ in called = true }
         FileManager.default.createFile(atPath: dir.appendingPathComponent("SCR-late.png").path, contents: Data([1]))

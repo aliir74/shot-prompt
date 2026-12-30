@@ -13,9 +13,16 @@ struct ConnectionSheet: View {
             Form {
                 if let current = composer.defaultReceiver, composer.environments.count > 1 {
                     Section("New prompts") {
-                        Picker("Default environment", selection: Binding(get: { current.url }, set: { url in
-                            if let next = composer.environments.first(where: { $0.url == url }) { composer.setDefault(next) }
-                        })) {
+                        Picker(
+                            "Default environment",
+                            selection: Binding(
+                                get: { current.url },
+                                set: { url in
+                                    if let next = composer.environments.first(where: { $0.url == url }) {
+                                        composer.setDefault(next)
+                                    }
+                                })
+                        ) {
                             ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
                         }
                     }
@@ -29,7 +36,9 @@ struct ConnectionSheet: View {
                 } header: {
                     Text("Mac receiver")
                 } footer: {
-                    Text("Use the HTTPS address and token from ShotPrompt on your Mac. Keep Tailscale connected on both devices.")
+                    Text(
+                        "Use the HTTPS address and token from ShotPrompt on your Mac. Keep Tailscale connected on both devices."
+                    )
                 }
                 if let problem { Text(problem).foregroundStyle(.red) }
                 Button {
@@ -46,8 +55,7 @@ struct ConnectionSheet: View {
                         } catch { problem = error.localizedDescription }
                     }
                 } label: {
-                    if checking { ProgressView("Checking connection…") }
-                    else { Text("Test and connect").bold() }
+                    if checking { ProgressView("Checking connection…") } else { Text("Test and connect").bold() }
                 }
                 .disabled(address.isEmpty || token.isEmpty || checking)
                 if composer.connection != nil {
@@ -59,7 +67,9 @@ struct ConnectionSheet: View {
                         } catch { problem = error.localizedDescription }
                     }
                 }
-                Link("Mac setup guide", destination: URL(string: "https://github.com/aliir74/shot-prompt/tree/main/ios")!)
+                Link(
+                    "Mac setup guide", destination: URL(string: "https://github.com/aliir74/shot-prompt/tree/main/ios")!
+                )
             }
             .disabled(checking)
             .navigationTitle("Settings")
@@ -123,7 +133,10 @@ struct TargetSheet: View {
             .task(id: query) {
                 problem = nil
                 results = []
-                guard !query.isEmpty, let receiver = composer.receiver else { fetching = false; return }
+                guard !query.isEmpty, let receiver = composer.receiver else {
+                    fetching = false
+                    return
+                }
                 fetching = true
                 defer { if !Task.isCancelled { fetching = false } }
                 do {
@@ -168,16 +181,20 @@ struct SavedSheet: View {
                 if composer.files.isEmpty { ContentUnavailableView("No saved prompts", systemImage: "tray") }
                 ForEach(composer.files, id: \.self) { url in
                     Button {
-                        do { try composer.load(url); dismiss() }
-                        catch { problem = error.localizedDescription }
+                        do {
+                            try composer.load(url)
+                            dismiss()
+                        } catch { problem = error.localizedDescription }
                     } label: {
                         SavedRow(file: url)
                     }
                     .buttonStyle(.plain)
                     .swipeActions {
                         Button("Delete", role: .destructive) {
-                            do { try FileManager.default.removeItem(at: url); composer.loadFiles() }
-                            catch { problem = error.localizedDescription }
+                            do {
+                                try FileManager.default.removeItem(at: url)
+                                composer.loadFiles()
+                            } catch { problem = error.localizedDescription }
                         }
                     }
                 }
@@ -201,9 +218,11 @@ private struct SavedRow: View {
             let summary = await Task.detached(priority: .utility) { [file] in
                 guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
                 let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
-                let detail = [draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
-                              file.modified.formatted(date: .abbreviated, time: .shortened)]
-                    .compactMap { $0 }.joined(separator: " · ")
+                let detail = [
+                    draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
+                    file.modified.formatted(date: .abbreviated, time: .shortened),
+                ]
+                .compactMap { $0 }.joined(separator: " · ")
                 return (title, detail)
             }.value
             if !Task.isCancelled { (title, detail) = summary }

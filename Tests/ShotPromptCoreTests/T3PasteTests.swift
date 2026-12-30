@@ -1,6 +1,7 @@
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+
 @testable import ShotPromptCore
 
 final class T3PasteTests: XCTestCase {
@@ -24,8 +25,9 @@ final class T3PasteTests: XCTestCase {
     func testCapturedApp() {
         let shottr = { (app: String) in app == "shottr" }
         XCTAssertEqual(capturedApp(front: "t3", previous: "slack", isBystander: shottr), "t3")
-        XCTAssertEqual(capturedApp(front: "shottr", previous: "t3", isBystander: shottr), "t3",
-                       "Shottr in front for the capture")
+        XCTAssertEqual(
+            capturedApp(front: "shottr", previous: "t3", isBystander: shottr), "t3",
+            "Shottr in front for the capture")
         XCTAssertNil(capturedApp(front: "shottr", previous: nil, isBystander: shottr))
         XCTAssertEqual(capturedApp(front: nil, previous: "t3", isBystander: shottr), "t3")
     }
@@ -59,7 +61,13 @@ final class T3PasteTests: XCTestCase {
         XCTAssertFalse(isComposer(role: "AXTextArea", classes: ["ProseMirror"]), "another editor")
         XCTAssertFalse(isComposer(role: nil, classes: ["composer-tiptap"]))
         var read = false
-        XCTAssertFalse(isComposer(role: "AXGroup", classes: { read = true; return ["composer-tiptap"] }()))
+        XCTAssertFalse(
+            isComposer(
+                role: "AXGroup",
+                classes: {
+                    read = true
+                    return ["composer-tiptap"]
+                }()))
         XCTAssertFalse(read, "classes are not read for a node that is not a text area")
     }
 
@@ -72,8 +80,9 @@ final class T3PasteTests: XCTestCase {
     ]
 
     func find(_ roots: [String], in tree: [String: [String]], limit: Int = 100) -> String? {
-        findComposer(roots: roots, limit: limit, children: { tree[$0] ?? [] },
-                     isComposer: { $0.hasPrefix("c-") }, isFocused: { $0.hasSuffix("*") })
+        findComposer(
+            roots: roots, limit: limit, children: { tree[$0] ?? [] },
+            isComposer: { $0.hasPrefix("c-") }, isFocused: { $0.hasSuffix("*") })
     }
 
     func testFindComposer() {
@@ -87,9 +96,10 @@ final class T3PasteTests: XCTestCase {
     }
 
     func writeImage(_ type: UTType, to url: URL) {
-        let ctx = CGContext(data: nil, width: 4, height: 3, bitsPerComponent: 8, bytesPerRow: 0,
-                            space: CGColorSpaceCreateDeviceRGB(),
-                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let ctx = CGContext(
+            data: nil, width: 4, height: 3, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 3))
         let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
@@ -134,21 +144,27 @@ final class T3PasteTests: XCTestCase {
     func testCaptureMoment() {
         let now = Date()
         let made = now.addingTimeInterval(-1)
-        XCTAssertEqual(captureMoment(fileCreated: made, mouseUp: made.addingTimeInterval(-5), now: now),
-                       made.addingTimeInterval(-5), "the drag, saved later behind the floating thumbnail")
-        XCTAssertEqual(captureMoment(fileCreated: made, mouseUp: nil, now: now), made, "no drag: when the file was made")
+        XCTAssertEqual(
+            captureMoment(fileCreated: made, mouseUp: made.addingTimeInterval(-5), now: now),
+            made.addingTimeInterval(-5), "the drag, saved later behind the floating thumbnail")
+        XCTAssertEqual(
+            captureMoment(fileCreated: made, mouseUp: nil, now: now), made, "no drag: when the file was made")
         XCTAssertEqual(captureMoment(fileCreated: nil, mouseUp: nil, now: now), now)
-        XCTAssertEqual(captureMoment(fileCreated: made, mouseUp: made.addingTimeInterval(1), now: now), made,
-                       "a drag after the file is another one")
-        XCTAssertEqual(captureMoment(fileCreated: made, mouseUp: made.addingTimeInterval(-captureRegionMaxAge),
-                                     now: now), made, "too long before")
+        XCTAssertEqual(
+            captureMoment(fileCreated: made, mouseUp: made.addingTimeInterval(1), now: now), made,
+            "a drag after the file is another one")
+        XCTAssertEqual(
+            captureMoment(
+                fileCreated: made, mouseUp: made.addingTimeInterval(-captureRegionMaxAge),
+                now: now), made, "too long before")
     }
 
     func testAppInFront() {
         let t = Date()
         let history: [(app: String, since: Date)] = [("browser", .distantPast), ("t3", t)]
-        XCTAssertEqual(appInFront(at: t.addingTimeInterval(-3), history: history), "browser",
-                       "you switched to T3 after the capture")
+        XCTAssertEqual(
+            appInFront(at: t.addingTimeInterval(-3), history: history), "browser",
+            "you switched to T3 after the capture")
         XCTAssertEqual(appInFront(at: t, history: history), "t3")
         XCTAssertNil(appInFront(at: t, history: [(app: String, since: Date)]()))
         XCTAssertEqual(appHistoryLimit, 20)

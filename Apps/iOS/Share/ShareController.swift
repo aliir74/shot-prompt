@@ -1,6 +1,6 @@
+import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
-import PDFKit
 
 final class ShareController: UIViewController {
     private let composer = Composer()
@@ -8,9 +8,11 @@ final class ShareController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         composer.importing = true
-        let content = ComposerView(composer: composer, close: { [weak self] in
-            self?.extensionContext?.completeRequest(returningItems: nil)
-        })
+        let content = ComposerView(
+            composer: composer,
+            close: { [weak self] in
+                self?.extensionContext?.completeRequest(returningItems: nil)
+            })
         let host = UIHostingController(rootView: content)
         host.overrideUserInterfaceStyle = .dark
         addChild(host)
@@ -23,18 +25,20 @@ final class ShareController: UIViewController {
             defer { composer.importing = false }
             for (index, item) in providers.enumerated() {
                 let remaining = providers.dropFirst(index + 1).filter {
-                    $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) ||
-                    $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+                    $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+                        || $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
                 }
-                do { try await read(item, reserving: remaining.count) }
-                catch { composer.error = error.localizedDescription }
+                do { try await read(item, reserving: remaining.count) } catch {
+                    composer.error = error.localizedDescription
+                }
             }
         }
     }
 
     private func read(_ item: NSItemProvider, reserving: Int) async throws {
         if item.hasItemConformingToTypeIdentifier(UTType.movie.identifier),
-           !item.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier) {
+            !item.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier)
+        {
             let recording: Recording = try await withCheckedThrowingContinuation { continuation in
                 item.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, error in
                     guard let url else {
@@ -58,10 +62,12 @@ final class ShareController: UIViewController {
             }
             try add(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                  !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            !item.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        {
             let data = try await SharePayload.load(item, .url)
             guard let link = URL(dataRepresentation: data, relativeTo: nil),
-                  let text = sharedWebLink(link) else { throw Problem("Only web links can be shared.") }
+                let text = sharedWebLink(link)
+            else { throw Problem("Only web links can be shared.") }
             try add(text)
         } else if item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
             let data = try await SharePayload.load(item, .plainText)

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import ShotPromptCore
 
 final class DispatchTests: XCTestCase {
@@ -12,14 +13,17 @@ final class DispatchTests: XCTestCase {
     let home = URL(fileURLWithPath: "/Users/someone")
 
     func testPartialLinkedListRetainsDestinationsUntilAConfirmedEmptyReply() throws {
-        let last = OpenThread(id: "a", title: "Existing", project: "Demo",
-                              environment: LinkedEnvironment(id: "home", label: "Home"))
-        let bin = try script("""
+        let last = OpenThread(
+            id: "a", title: "Existing", project: "Demo",
+            environment: LinkedEnvironment(id: "home", label: "Home"))
+        let bin = try script(
+            """
             echo 't3-dispatch: Home: unavailable' >&2
             echo '[{"environmentId":"work","environment":"Work","id":"a","title":"New","project":"Demo","updatedAt":""}]'
             """)
         for args in [listThreadsArguments, listThreadsArguments + ["--search-threads=demo"]] {
-            let r = runDispatcher(executable: bin, arguments: args, environment: [:], home: home, search: SearchRequest())
+            let r = runDispatcher(
+                executable: bin, arguments: args, environment: [:], home: home, search: SearchRequest())
             XCTAssertTrue(r.ok)
             let reply = LinkedThreadListing(ok: r.ok, output: r.output)
             XCTAssertFalse(reply.complete)
@@ -46,16 +50,20 @@ final class DispatchTests: XCTestCase {
     }
 
     func testArgumentsEnvironmentAndSuccess() throws {
-        let bin = try script("""
+        let bin = try script(
+            """
             for a in "$@"; do echo "arg:$a"; done
             echo "path:$PATH"
             echo "keep:$KEEP"
             """)
-        let r = dispatch(executable: bin, prompt: "what is this?",
-                         images: [URL(fileURLWithPath: "/tmp/SCR-1.png"), URL(fileURLWithPath: "/tmp/w.png")],
-                         cwd: "/work/proj", environment: ["KEEP": "yes", "PATH": "/nope"], home: home)
+        let r = dispatch(
+            executable: bin, prompt: "what is this?",
+            images: [URL(fileURLWithPath: "/tmp/SCR-1.png"), URL(fileURLWithPath: "/tmp/w.png")],
+            cwd: "/work/proj", environment: ["KEEP": "yes", "PATH": "/nope"], home: home)
         XCTAssertTrue(r.ok)
-        XCTAssertEqual(r.output, """
+        XCTAssertEqual(
+            r.output,
+            """
             arg:--cwd
             arg:/work/proj
             arg:--image
@@ -70,15 +78,17 @@ final class DispatchTests: XCTestCase {
 
     func testPromptCannotBecomeAFlag() throws {
         let bin = try script("for a in \"$@\"; do echo \"$a\"; done")
-        let result = dispatch(executable: bin, prompt: "--list-threads", images: [], cwd: "/",
-                              environment: [:], home: home)
+        let result = dispatch(
+            executable: bin, prompt: "--list-threads", images: [], cwd: "/",
+            environment: [:], home: home)
         XCTAssertEqual(result.output, "--cwd\n/\n--\n--list-threads")
     }
 
     func testThreadGoesFirst() throws {
         let bin = try script("for a in \"$@\"; do echo \"$a\"; done\n")
-        let r = dispatch(executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
-                         cwd: "/c", environment: [:], home: home, thread: "t-1", modelChoice: ["model":"ignored"])
+        let r = dispatch(
+            executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
+            cwd: "/c", environment: [:], home: home, thread: "t-1", modelChoice: ["model": "ignored"])
         XCTAssertTrue(r.ok)
         XCTAssertEqual(r.output, "--thread\nt-1\n--cwd\n/c\n--image\n/i.png\np")
     }
@@ -93,8 +103,9 @@ final class DispatchTests: XCTestCase {
 
     func testFailureMergesStderr() throws {
         let bin = try script("echo out; echo 'boom' >&2; exit 2\n")
-        let r = dispatch(executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
-                         cwd: "/", environment: [:], home: home)
+        let r = dispatch(
+            executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
+            cwd: "/", environment: [:], home: home)
         XCTAssertFalse(r.ok)
         XCTAssertEqual(r.output, "out\nboom")
     }
@@ -117,15 +128,17 @@ final class DispatchTests: XCTestCase {
     func testLargeOutputDoesNotHang() throws {
         // More than a pipe buffer (64 KB): reading must not wait for exit.
         let bin = try script("head -c 200000 /dev/zero | tr '\\\\0' x\n")
-        let r = dispatch(executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
-                         cwd: "/", environment: [:], home: home)
+        let r = dispatch(
+            executable: bin, prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
+            cwd: "/", environment: [:], home: home)
         XCTAssertTrue(r.ok)
         XCTAssertEqual(r.output.count, 200000)
     }
 
     func testMissingExecutable() {
-        let r = dispatch(executable: "/nonexistent/\(UUID())", prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
-                         cwd: "/", environment: [:], home: home)
+        let r = dispatch(
+            executable: "/nonexistent/\(UUID())", prompt: "p", images: [URL(fileURLWithPath: "/i.png")],
+            cwd: "/", environment: [:], home: home)
         XCTAssertFalse(r.ok)
         XCTAssertFalse(r.output.isEmpty)
     }

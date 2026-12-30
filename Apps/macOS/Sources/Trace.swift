@@ -7,7 +7,8 @@ let tracing = ProcessInfo.processInfo.environment["SHOT_PROMPT_TRACE"] != nil
 
 func trace(_ stage: @autoclosure () -> String) {
     guard tracing else { return }
-    FileHandle.standardError.write(String(format: "trace %.1f %@\n", CACurrentMediaTime() * 1000, stage()).data(using: .utf8)!)
+    FileHandle.standardError.write(
+        String(format: "trace %.1f %@\n", CACurrentMediaTime() * 1000, stage()).data(using: .utf8)!)
 }
 
 // With tracing on, a timer every 8 ms reports each gap over 20 ms between

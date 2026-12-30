@@ -1,5 +1,5 @@
-import SwiftUI
 import AppIntents
+import SwiftUI
 import UniformTypeIdentifiers
 
 @main
@@ -28,7 +28,10 @@ struct ShotPromptApp: App {
                     // Loading the next capture clears the previous receipt, sometimes
                     // before the scene is active. Leave the new target intact.
                     guard state == .sent else { return }
-                    guard phase == .active else { composer.cancelReturn(); return }
+                    guard phase == .active else {
+                        composer.cancelReturn()
+                        return
+                    }
                     Task { @MainActor in
                         await composer.returnToSource { url in
                             guard UIApplication.shared.applicationState == .active else { return false }
@@ -44,15 +47,17 @@ struct ShotPromptApp: App {
 
     private func consumeCapture() {
         guard !composer.busy, !composer.importing, let id = Draft.defaults.string(forKey: "capture"),
-              UUID(uuidString: id) != nil else { return }
+            UUID(uuidString: id) != nil
+        else { return }
         let source = CaptureIntent.source
         do {
-            try composer.receiveCapture(Draft.folder.appendingPathComponent(id),
-                                        returnApp: source?.id.uuidString == id ? source?.bundleID : nil)
+            try composer.receiveCapture(
+                Draft.folder.appendingPathComponent(id),
+                returnApp: source?.id.uuidString == id ? source?.bundleID : nil)
         } catch {
             guard (error as? CocoaError)?.code == .fileReadNoSuchFile else {
                 composer.error = error.localizedDescription
-                return // Retain both the capture and its source for retry.
+                return  // Retain both the capture and its source for retry.
             }
         }
         Draft.defaults.removeObject(forKey: "capture")
@@ -60,23 +65,27 @@ struct ShotPromptApp: App {
     }
 }
 
-private extension Notification.Name {
-    static let captureReady = Notification.Name("ShotPromptCaptureReady")
+extension Notification.Name {
+    fileprivate static let captureReady = Notification.Name("ShotPromptCaptureReady")
 }
 
 struct CaptureIntent: ForegroundContinuableIntent {
     static var title: LocalizedStringResource = "Compose in ShotPrompt"
-    static var description = IntentDescription("Confirm a screenshot or recording in ShotPrompt to choose a T3 thread and review your prompt.")
+    static var description = IntentDescription(
+        "Confirm a screenshot or recording in ShotPrompt to choose a T3 thread and review your prompt.")
     // Xcode 16's iOS 18 SDK predates dynamic foreground modes.
     #if compiler(>=6.2)
-    @available(iOS 26, *)
-    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
+        @available(iOS 26, *)
+        static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
     #endif
 
     @Parameter(title: "Screenshot or recording", supportedContentTypes: [.image, .movie])
     var screenshot: IntentFile
 
-    @Parameter(title: "Return App Bundle ID", description: "Use Get Current App’s Bundle Identifier. Install ShotPrompt Return for apps without a direct link.")
+    @Parameter(
+        title: "Return App Bundle ID",
+        description:
+            "Use Get Current App’s Bundle Identifier. Install ShotPrompt Return for apps without a direct link.")
     var returnApp: String?
 
     // Foreground intent and scene share a process. Never persist the source
@@ -85,17 +94,18 @@ struct CaptureIntent: ForegroundContinuableIntent {
 
     @MainActor func perform() async throws -> some IntentResult {
         let movie = Recording.isMovie(type: screenshot.type, filename: screenshot.filename)
-        let question: IntentDialog = movie
+        let question: IntentDialog =
+            movie
             ? "Open ShotPrompt and attach four still frames from this recording?"
             : "Open ShotPrompt and attach this screenshot to a prompt?"
         #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            try await continueInForeground(question, alwaysConfirm: true)
-        } else {
-            try await requestToContinueInForeground(question)
-        }
+            if #available(iOS 26, *) {
+                try await continueInForeground(question, alwaysConfirm: true)
+            } else {
+                try await requestToContinueInForeground(question)
+            }
         #else
-        try await requestToContinueInForeground(question)
+            try await requestToContinueInForeground(question)
         #endif
         var draft = Draft()
         // Set this before frame extraction can suspend. Leaving the app

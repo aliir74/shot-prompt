@@ -16,8 +16,7 @@ public struct PickerSearch {
         // The dispatcher's unfiltered list can report an unreachable Mac
         // even when its query returns a successful empty array.
         if live {
-            if let listingComplete { incomplete = !listingComplete }
-            else { waiting.insert(.listing) }
+            if let listingComplete { incomplete = !listingComplete } else { waiting.insert(.listing) }
         }
     }
 

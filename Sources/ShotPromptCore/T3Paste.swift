@@ -63,8 +63,10 @@ public func isComposer(role: String?, classes: @autoclosure () -> [String]) -> B
 // Walks a tree breadth first, visiting at most `limit` nodes, and returns the
 // focused composer, else the first one: a side chat has a composer of its own,
 // and the one you were typing in is the chat you mean.
-public func findComposer<Node>(roots: [Node], limit: Int, children: (Node) -> [Node],
-                               isComposer: (Node) -> Bool, isFocused: (Node) -> Bool) -> Node? {
+public func findComposer<Node>(
+    roots: [Node], limit: Int, children: (Node) -> [Node],
+    isComposer: (Node) -> Bool, isFocused: (Node) -> Bool
+) -> Node? {
     var queue = ArraySlice(roots)
     var first: Node?
     var visited = 0
@@ -96,7 +98,8 @@ public func breaksLineBeforePaste(text: String?, caret: Int?) -> Bool {
 // photo-heavy captures) is re-encoded. Nil when the file is not an image.
 public func pngData(of url: URL) -> Data? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { return nil }
     if CGImageSourceGetType(source) as String? == UTType.png.identifier {
         return try? Data(contentsOf: url)
     }

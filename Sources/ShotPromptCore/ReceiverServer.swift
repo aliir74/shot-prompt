@@ -11,9 +11,11 @@ public final class ReceiverServer {
     // Gets every reply with its request (nil when the request never parsed), for the log.
     let onReply: ((HTTPRequest?, HTTPResponse) -> Void)?
 
-    public init(port: UInt16, maxBody: Int = maxReceiverBody,
-                onReply: ((HTTPRequest?, HTTPResponse) -> Void)? = nil,
-                handler: @escaping (HTTPRequest) -> HTTPResponse) throws {
+    public init(
+        port: UInt16, maxBody: Int = maxReceiverBody,
+        onReply: ((HTTPRequest?, HTTPResponse) -> Void)? = nil,
+        handler: @escaping (HTTPRequest) -> HTTPResponse
+    ) throws {
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!)
         listener = try NWListener(using: params)
@@ -85,9 +87,11 @@ public func readStep(buffer: Data, data: Data?, closed: Bool, maxBody: Int) -> R
 // Never the request body or headers: they hold the image and the token.
 public func replyLogLine(_ request: HTTPRequest?, _ response: HTTPResponse, cap: Int = 600) -> String {
     let route = request.map { "\($0.method) \($0.path)" } ?? "unparsed request"
-    let json = response.contentType == "application/json"
+    let json =
+        response.contentType == "application/json"
         ? (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any] : nil
-    var message = json == nil && response.contentType != "application/json"
+    var message =
+        json == nil && response.contentType != "application/json"
         ? String(decoding: response.body, as: UTF8.self) : json?["message"] as? String ?? ""
     // The thread a shot opened, so "the link opened the wrong thread" can be checked.
     if let link = json?["appLink"] as? String { message += " " + link }

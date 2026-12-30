@@ -1,5 +1,5 @@
-import UIKit
 import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
 enum SharePayload {
@@ -8,9 +8,11 @@ enum SharePayload {
     static func load(_ item: NSItemProvider, _ type: UTType) async throws -> Data {
         // A single screenshot can advertise multiple representations. A
         // generic image may be empty or archived even with a usable PNG.
-        let formats = type == .image ? item.registeredTypeIdentifiers.filter {
-            $0 != type.identifier && UTType($0)?.conforms(to: .image) == true
-        } : []
+        let formats =
+            type == .image
+            ? item.registeredTypeIdentifiers.filter {
+                $0 != type.identifier && UTType($0)?.conforms(to: .image) == true
+            } : []
         for identifier in formats + [type.identifier] {
             let bytes: Data? = await withCheckedContinuation { continuation in
                 item.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in
@@ -63,7 +65,8 @@ enum SharePayload {
         }
         if type == .image {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  CGImageSourceGetCount(source) > 0 else { throw Problem("Could not read this image.") }
+                CGImageSourceGetCount(source) > 0
+            else { throw Problem("Could not read this image.") }
         }
         return data
     }

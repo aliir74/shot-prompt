@@ -1,5 +1,6 @@
 import Network
 import XCTest
+
 @testable import ShotPromptCore
 
 final class ReceiverServerTests: XCTestCase {
@@ -21,12 +22,17 @@ final class ReceiverServerTests: XCTestCase {
     }
 
     // Starts a server and waits until it listens.
-    func startServer(port: UInt16, maxBody: Int = maxReceiverBody,
-                     onReply: ((HTTPRequest?, HTTPResponse) -> Void)? = nil,
-                     handler: @escaping (HTTPRequest) -> HTTPResponse) throws -> ReceiverServer {
+    func startServer(
+        port: UInt16, maxBody: Int = maxReceiverBody,
+        onReply: ((HTTPRequest?, HTTPResponse) -> Void)? = nil,
+        handler: @escaping (HTTPRequest) -> HTTPResponse
+    ) throws -> ReceiverServer {
         let server = try ReceiverServer(port: port, maxBody: maxBody, onReply: onReply, handler: handler)
         let ready = expectation(description: "ready")
-        server.start { error in XCTAssertNil(error); ready.fulfill() }
+        server.start { error in
+            XCTAssertNil(error)
+            ready.fulfill()
+        }
         wait(for: [ready], timeout: 5)
         addTeardownBlock { server.stop() }
         return server
@@ -49,8 +55,9 @@ final class ReceiverServerTests: XCTestCase {
         if closeAfterSend { parts.append((Data(), .finalMessage)) }
         for (i, part) in parts.enumerated() {
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.3 * Double(i)) {
-                conn.send(content: part.0.isEmpty ? nil : part.0, contentContext: part.1, isComplete: true,
-                          completion: .contentProcessed { _ in })
+                conn.send(
+                    content: part.0.isEmpty ? nil : part.0, contentContext: part.1, isComplete: true,
+                    completion: .contentProcessed { _ in })
             }
         }
         receive()
@@ -61,9 +68,14 @@ final class ReceiverServerTests: XCTestCase {
 
     func testServesRequestsSplitAcrossReads() throws {
         let port = freePort()
-        _ = try startServer(port: port) { req in HTTPResponse(status: 200, text: "got \(req.method) \(req.body.count)") }
-        let reply = exchange(port: port, [Data("POST /shot HTTP/1.1\r\nContent-Length: 4\r\n\r\nab".utf8),
-                                          Data("cd".utf8)])
+        _ = try startServer(port: port) { req in HTTPResponse(status: 200, text: "got \(req.method) \(req.body.count)")
+        }
+        let reply = exchange(
+            port: port,
+            [
+                Data("POST /shot HTTP/1.1\r\nContent-Length: 4\r\n\r\nab".utf8),
+                Data("cd".utf8),
+            ])
         XCTAssertTrue(reply.hasPrefix("HTTP/1.1 200 OK"), reply)
         XCTAssertTrue(reply.hasSuffix("got POST 4"), reply)
     }
@@ -72,24 +84,30 @@ final class ReceiverServerTests: XCTestCase {
         let port = freePort()
         _ = try startServer(port: port, maxBody: 10) { _ in HTTPResponse(status: 200, text: "") }
         XCTAssertTrue(exchange(port: port, [Data("nonsense\r\n\r\n".utf8)]).hasPrefix("HTTP/1.1 400"))
-        XCTAssertTrue(exchange(port: port, [Data("POST / HTTP/1.1\r\nContent-Length: 99\r\n\r\n".utf8)])
-            .hasPrefix("HTTP/1.1 413"))
+        XCTAssertTrue(
+            exchange(port: port, [Data("POST / HTTP/1.1\r\nContent-Length: 99\r\n\r\n".utf8)])
+                .hasPrefix("HTTP/1.1 413"))
     }
 
     func testClientHangsUpMidRequest() throws {
         let port = freePort()
         _ = try startServer(port: port) { _ in HTTPResponse(status: 200, text: "") }
-        XCTAssertTrue(exchange(port: port, [Data("GET / HTTP/1.1\r\n".utf8)], closeAfterSend: true)
-            .contains("incomplete request"))
+        XCTAssertTrue(
+            exchange(port: port, [Data("GET / HTTP/1.1\r\n".utf8)], closeAfterSend: true)
+                .contains("incomplete request"))
     }
 
     func testReadStep() {
-        XCTAssertEqual(readStep(buffer: Data("GET / HT".utf8), data: nil, closed: false, maxBody: 10),
-                       .readMore(Data("GET / HT".utf8)))
-        XCTAssertEqual(readStep(buffer: Data(), data: Data("GET / HT".utf8), closed: true, maxBody: 10),
-                       .respond(HTTPResponse(status: 400, message: "incomplete request")))
-        XCTAssertEqual(readStep(buffer: Data("GET / HTTP/1.1\r\n".utf8), data: Data("\r\n".utf8), closed: false,
-                                maxBody: 10), .handle(HTTPRequest(method: "GET", path: "/")))
+        XCTAssertEqual(
+            readStep(buffer: Data("GET / HT".utf8), data: nil, closed: false, maxBody: 10),
+            .readMore(Data("GET / HT".utf8)))
+        XCTAssertEqual(
+            readStep(buffer: Data(), data: Data("GET / HT".utf8), closed: true, maxBody: 10),
+            .respond(HTTPResponse(status: 400, message: "incomplete request")))
+        XCTAssertEqual(
+            readStep(
+                buffer: Data("GET / HTTP/1.1\r\n".utf8), data: Data("\r\n".utf8), closed: false,
+                maxBody: 10), .handle(HTTPRequest(method: "GET", path: "/")))
     }
 
     func testPortInUseFails() throws {
@@ -97,7 +115,10 @@ final class ReceiverServerTests: XCTestCase {
         _ = try startServer(port: port) { _ in HTTPResponse(status: 200, text: "") }
         let second = try ReceiverServer(port: port) { _ in HTTPResponse(status: 200, text: "") }
         let failed = expectation(description: "failed")
-        second.start { error in XCTAssertNotNil(error); failed.fulfill() }
+        second.start { error in
+            XCTAssertNotNil(error)
+            failed.fulfill()
+        }
         wait(for: [failed], timeout: 5)
         second.stop()
     }
@@ -106,12 +127,18 @@ final class ReceiverServerTests: XCTestCase {
         let port = freePort()
         var lines: [String] = []
         let lock = NSLock()
-        _ = try startServer(port: port, maxBody: 10, onReply: { req, res in
-            lock.lock(); lines.append(replyLogLine(req, res)); lock.unlock()
-        }) { _ in HTTPResponse(status: 502, message: "dispatch failed: boom") }
+        _ = try startServer(
+            port: port, maxBody: 10,
+            onReply: { req, res in
+                lock.lock()
+                lines.append(replyLogLine(req, res))
+                lock.unlock()
+            },
+            handler: { _ in HTTPResponse(status: 502, message: "dispatch failed: boom") })
         _ = exchange(port: port, [Data("POST /shot HTTP/1.1\r\nContent-Length: 2\r\n\r\nab".utf8)])
         _ = exchange(port: port, [Data("POST / HTTP/1.1\r\nContent-Length: 99\r\n\r\n".utf8)])
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         XCTAssertEqual(lines, ["POST /shot -> 502 dispatch failed: boom", "unparsed request -> 413 image too large"])
     }
 
@@ -120,10 +147,13 @@ final class ReceiverServerTests: XCTestCase {
         XCTAssertEqual(replyLogLine(req, HTTPResponse(status: 200, json: Data("[\"a\"]".utf8))), "GET /projects -> 200")
         XCTAssertEqual(replyLogLine(req, HTTPResponse(status: 200, json: Data("{}".utf8))), "GET /projects -> 200")
         XCTAssertEqual(replyLogLine(nil, HTTPResponse(status: 400, text: "a\nb")), "unparsed request -> 400 a | b")
-        XCTAssertEqual(replyLogLine(req, HTTPResponse(status: 502, message: "abcdef"), cap: 3), "GET /projects -> 502 abc…")
-        XCTAssertEqual(replyLogLine(HTTPRequest(method: "POST", path: "/shot"),
-                                    HTTPResponse(status: 200, message: "Started.", extra: ["appLink": "t3code://threads/e/t"])),
-                       "POST /shot -> 200 Started. t3code://threads/e/t")
+        XCTAssertEqual(
+            replyLogLine(req, HTTPResponse(status: 502, message: "abcdef"), cap: 3), "GET /projects -> 502 abc…")
+        XCTAssertEqual(
+            replyLogLine(
+                HTTPRequest(method: "POST", path: "/shot"),
+                HTTPResponse(status: 200, message: "Started.", extra: ["appLink": "t3code://threads/e/t"])),
+            "POST /shot -> 200 Started. t3code://threads/e/t")
     }
 
     // GET /route asks each peer's /projects with the shared token.

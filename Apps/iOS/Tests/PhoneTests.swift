@@ -1,6 +1,6 @@
-import XCTest
 import UIKit
 import UniformTypeIdentifiers
+import XCTest
 
 final class PhoneTests: XCTestCase {
     func testRecordingType() {
@@ -21,8 +21,10 @@ final class PhoneTests: XCTestCase {
                 let image = try XCTUnwrap(UIImage(data: frame)?.cgImage)
                 XCTAssertGreaterThan(image.height, image.width)
                 XCTAssertLessThanOrEqual(image.height, 1920)
-                let gray = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
-                    bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+                let gray = try XCTUnwrap(
+                    CGContext(
+                        data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                        bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
                 gray.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
                 let value = Int(try XCTUnwrap(gray.data).load(as: UInt8.self))
                 XCTAssertGreaterThan(value, previous)
@@ -71,8 +73,9 @@ final class PhoneTests: XCTestCase {
 
     @MainActor func testEndingEditingDefersFocusChangeUntilAfterViewUpdate() async {
         var typing = true
-        let editor = PromptEditor(text: .constant("draft"),
-                                  typing: .init(get: { typing }, set: { typing = $0 }))
+        let editor = PromptEditor(
+            text: .constant("draft"),
+            typing: .init(get: { typing }, set: { typing = $0 }))
         let coordinator = editor.makeCoordinator()
         let view = PromptEditor.makeEditor()
         coordinator.textViewDidEndEditing(view)
@@ -108,7 +111,8 @@ final class PhoneTests: XCTestCase {
         let png = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 60)).pngData { _ in }
         try png.write(to: url)
         let file = NSItemProvider()
-        file.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) { reply in
+        file.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) {
+            reply in
             reply(url, false, nil)
             return nil
         }
@@ -151,7 +155,8 @@ final class PhoneTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         try Data(count: PhoneShot.maxBytes + 1).write(to: url)
         let file = NSItemProvider()
-        file.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { reply in
+        file.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) {
+            reply in
             reply(url, false, nil)
             return nil
         }
@@ -165,9 +170,11 @@ final class PhoneTests: XCTestCase {
 
     func testDuplicateEndpoints() throws {
         let home = try Receiver(address: "Home-Mac.example.ts.net:443", token: "test")
-        let peers = home.environments(["https://home-mac.example.ts.net/",
-                                       "https://work-mac.example.ts.net:8444",
-                                       "https://WORK-MAC.example.ts.net:8444"])
+        let peers = home.environments([
+            "https://home-mac.example.ts.net/",
+            "https://work-mac.example.ts.net:8444",
+            "https://WORK-MAC.example.ts.net:8444",
+        ])
         XCTAssertEqual(peers.map(\.name), ["Home Mac", "Work Mac"])
         XCTAssertEqual(home.preferred(in: peers, saved: "https://home-mac.example.ts.net"), home)
     }
@@ -201,9 +208,11 @@ final class PhoneTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         var home = try Receiver(address: "home-mac.example.ts.net:8444", token: "test")
-        home.peers = ["https://work-mac.example.ts.net:8444", "https://home-mac.example.ts.net:8444/",
-                      "https://other.different.ts.net:8444", "http://wrong.example.ts.net",
-                      "https://bad.example.ts.net/path", "https://office-mac.example.ts.net:8444"]
+        home.peers = [
+            "https://work-mac.example.ts.net:8444", "https://home-mac.example.ts.net:8444/",
+            "https://other.different.ts.net:8444", "http://wrong.example.ts.net",
+            "https://bad.example.ts.net/path", "https://office-mac.example.ts.net:8444",
+        ]
         let composer = Composer(defaults: defaults)
         composer.connect(home)
         await composer.discover()
@@ -234,8 +243,10 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(share.receiver, home)
     }
 
-    @MainActor private func assertReturn(_ composer: Composer, _ expected: [String] = [],
-                                         file: StaticString = #filePath, line: UInt = #line) async {
+    @MainActor private func assertReturn(
+        _ composer: Composer, _ expected: [String] = [],
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
         var opened: [String] = []
         await composer.returnToSource { url in
             opened.append(url.absoluteString)
@@ -256,9 +267,10 @@ final class PhoneTests: XCTestCase {
             composer.receipt = PhoneReceipt(state, "Not sent")
             await assertReturn(composer)
         }
-        composer.draft.id = UUID() // A rejection rotates the submission ID.
+        composer.draft.id = UUID()  // A rejection rotates the submission ID.
         composer.receipt = PhoneReceipt(.sent, "Sent")
-        await assertReturn(composer, ["shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader"])
+        await assertReturn(
+            composer, ["shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader"])
         await assertReturn(composer)
     }
 
@@ -269,17 +281,19 @@ final class PhoneTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         try incoming.save(to: url)
         let composer = Composer(defaults: .standard)
-        for (source, expected) in [("com.hammerandchisel.discord", "discord://"),
-                                   ("COM.HAMMERANDCHISEL.DISCORD", "discord://"),
-                                   ("com.apple.mobileslideshow", "photos-redirect://"),
-                                   ("md.obsidian", "obsidian://"),
-                                   ("com.tinyspeck.chatlyio", "slack://"),
-                                   ("ph.telegra.Telegraph", "tg://"),
-                                   ("net.whatsapp.WhatsApp", "whatsapp://"),
-                                   ("com.spotify.client", "spotify://"),
-                                   ("com.google.ios.youtube", "youtube://"),
-                                   ("com.burbn.instagram", "instagram://"),
-                                   ("com.google.Gmail", "googlegmail://")] {
+        for (source, expected) in [
+            ("com.hammerandchisel.discord", "discord://"),
+            ("COM.HAMMERANDCHISEL.DISCORD", "discord://"),
+            ("com.apple.mobileslideshow", "photos-redirect://"),
+            ("md.obsidian", "obsidian://"),
+            ("com.tinyspeck.chatlyio", "slack://"),
+            ("ph.telegra.Telegraph", "tg://"),
+            ("net.whatsapp.WhatsApp", "whatsapp://"),
+            ("com.spotify.client", "spotify://"),
+            ("com.google.ios.youtube", "youtube://"),
+            ("com.burbn.instagram", "instagram://"),
+            ("com.google.Gmail", "googlegmail://"),
+        ] {
             try composer.receiveCapture(url, returnApp: source)
             XCTAssertNil(composer.receipt)
             await assertReturn(composer)
@@ -307,7 +321,8 @@ final class PhoneTests: XCTestCase {
                 if cancel { composer.cancelReturn() }
                 return false
             }
-            let fallback = "shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.hammerandchisel.discord"
+            let fallback =
+                "shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.hammerandchisel.discord"
             XCTAssertEqual(attempts, cancel ? ["discord://"] : ["discord://", fallback])
             await assertReturn(composer)
         }
@@ -319,8 +334,10 @@ final class PhoneTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(incoming.id.uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         try incoming.save(to: url)
-        for source in [nil, "", "Reader", "com.example.reader&input=other", "com.apple.springboard",
-                       "com.apple.SpringBoard", Bundle.main.bundleIdentifier, Bundle.main.bundleIdentifier?.uppercased()] {
+        for source in [
+            nil, "", "Reader", "com.example.reader&input=other", "com.apple.springboard",
+            "com.apple.SpringBoard", Bundle.main.bundleIdentifier, Bundle.main.bundleIdentifier?.uppercased(),
+        ] {
             let composer = Composer(defaults: .standard)
             try composer.receiveCapture(url, returnApp: source)
             composer.receipt = PhoneReceipt(.sent, "Sent")
@@ -361,7 +378,8 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(try Draft.read(merged).prompt, "Keep typing")
         XCTAssertEqual(try Draft.read(merged).images, incoming.images)
         composer.receipt = PhoneReceipt(.sent, "Sent")
-        await assertReturn(composer, ["shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader"])
+        await assertReturn(
+            composer, ["shortcuts://run-shortcut?name=ShotPrompt%20Return&input=text&text=com.example.reader"])
     }
 
     @MainActor func testLateCaptureStaysSavedForFullOrSubmittedDraft() throws {

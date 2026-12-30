@@ -12,9 +12,11 @@ struct Rejection: LocalizedError {
 }
 
 private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping (URLRequest?) -> Void) {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
         completionHandler(nil)
     }
 }
@@ -30,14 +32,15 @@ struct Receiver: Codable, Equatable {
         let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: raw.contains("://") ? raw : "https://" + raw),
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil, ["", "/"].contains(url.path),
-              !secret.isEmpty, !secret.contains(where: \.isWhitespace) else {
+            let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+            url.query == nil, url.fragment == nil, ["", "/"].contains(url.path),
+            !secret.isEmpty, !secret.contains(where: \.isWhitespace)
+        else {
             throw Problem("Enter the Mac’s HTTPS address and receiver token.")
         }
         var secure = url.scheme == "https"
         #if DEBUG && targetEnvironment(simulator)
-        secure = secure || (url.scheme == "http" && host == "127.0.0.1")
+            secure = secure || (url.scheme == "http" && host == "127.0.0.1")
         #endif
         guard secure else { throw Problem("Use HTTPS to protect your token and captures.") }
         self.url = url
@@ -49,9 +52,11 @@ struct Receiver: Codable, Equatable {
     // Both targets use the same first keychain-access-groups entitlement.
     // Let Security resolve its signed prefix, which Info.plist cannot supply.
     private static var item: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrAccount as String: "receiver",
-         kSecAttrService as String: "ShotPrompt"]
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: "receiver",
+            kSecAttrService as String: "ShotPrompt",
+        ]
     }
 
     static func load() -> Receiver? {
@@ -59,18 +64,24 @@ struct Receiver: Codable, Equatable {
         query[kSecReturnData as String] = true
         var data: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &data) == errSecSuccess,
-              let value = data as? Data else { return nil }
+            let value = data as? Data
+        else { return nil }
         return try? JSONDecoder().decode(Self.self, from: value)
     }
 
     func save() throws {
-        let attributes = [kSecValueData as String: try JSONEncoder().encode(self),
-                          kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly] as [String: Any]
+        let attributes =
+            [
+                kSecValueData as String: try JSONEncoder().encode(self),
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            ] as [String: Any]
         var status = SecItemUpdate(Self.item as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
             status = SecItemAdd(Self.item.merging(attributes) { _, new in new } as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw Problem("Keychain access failed (\(status)). Check the signing team.") }
+        guard status == errSecSuccess else {
+            throw Problem("Keychain access failed (\(status)). Check the signing team.")
+        }
     }
 
     static func forget() throws {
@@ -83,26 +94,31 @@ struct Receiver: Codable, Equatable {
     private struct Failure: Decodable { let message: String }
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
     func call<Input: Encodable, Output: Decodable>(_ route: PhoneRoute, _ input: Input) async throws -> Output {
-        var request = URLRequest(url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
+        var request = URLRequest(
+            url: url.appendingPathComponent(route.rawValue), timeoutInterval: route == .environments ? 5 : 25)
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let data = try JSONEncoder().encode(input)
-        guard data.count <= PhoneShot.maxBytes else { throw Rejection(message: "Remove an attachment to fit the 25 MB request limit.") }
+        guard data.count <= PhoneShot.maxBytes else {
+            throw Rejection(message: "Remove an attachment to fit the 25 MB request limit.")
+        }
         request.httpBody = data
         let (body, response) = try await perform(request)
         guard let http = response as? HTTPURLResponse else { throw Problem("The receiver did not answer.") }
         guard (200...299).contains(http.statusCode) else {
             if http.statusCode == 400 && route == .send {
-                throw Rejection(message: (try? JSONDecoder().decode(Failure.self, from: body))?.message
-                                ?? "Select the destination again and check your attachments.")
+                throw Rejection(
+                    message: (try? JSONDecoder().decode(Failure.self, from: body))?.message
+                        ?? "Select the destination again and check your attachments.")
             }
             if http.statusCode == 401 { throw Problem("The Mac rejected the token. Check Settings.") }
             if http.statusCode == 404 && route != .status {
                 throw Problem("Update ShotPrompt on the Mac and check that it uses t3-dispatch.")
             }
-            throw Problem((try? JSONDecoder().decode(Failure.self, from: body))?.message
-                          ?? "Receiver error (\(http.statusCode)).")
+            throw Problem(
+                (try? JSONDecoder().decode(Failure.self, from: body))?.message
+                    ?? "Receiver error (\(http.statusCode)).")
         }
         return try JSONDecoder().decode(Output.self, from: body)
     }
@@ -110,9 +126,12 @@ struct Receiver: Codable, Equatable {
     // A share can wake the VPN. Retry once on the same URL with the same
     // bytes and UUID, so a lost acknowledgment cannot start a second turn.
     private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        do { return try await Self.session.data(for: request) }
-        catch let error as URLError where [.networkConnectionLost, .notConnectedToInternet,
-                                           .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code) {
+        do { return try await Self.session.data(for: request) } catch let error as URLError
+            where [
+                .networkConnectionLost, .notConnectedToInternet,
+                .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+            ].contains(error.code)
+        {
             try await Task.sleep(for: .milliseconds(750))
             return try await Self.session.data(for: request)
         }
@@ -135,7 +154,8 @@ extension Receiver {
     // Compare only receiver origins. Keep the stored URL intact for old drafts.
     func matches(_ other: URL?) -> Bool {
         guard let other, other.scheme == url.scheme, other.user == nil, other.password == nil,
-              other.query == nil, other.fragment == nil, ["", "/"].contains(other.path) else { return false }
+            other.query == nil, other.fragment == nil, ["", "/"].contains(other.path)
+        else { return false }
         let defaultPort = url.scheme == "https" ? 443 : 80
         return url.host?.lowercased() == other.host?.lowercased()
             && (url.port ?? defaultPort) == (other.port ?? defaultPort)
@@ -149,9 +169,9 @@ extension Receiver {
         guard domain.count == 3, domain.suffix(2) == ["ts", "net"] else { return result }
         for address in addresses {
             guard let peer = try? Receiver(address: address, token: token),
-                  peer.url.scheme == "https",
-                  peer.url.host?.lowercased().split(separator: ".").dropFirst() == domain,
-                  !result.contains(where: { $0.matches(peer.url) })
+                peer.url.scheme == "https",
+                peer.url.host?.lowercased().split(separator: ".").dropFirst() == domain,
+                !result.contains(where: { $0.matches(peer.url) })
             else { continue }
             result.append(peer)
         }

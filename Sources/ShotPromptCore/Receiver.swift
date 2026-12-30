@@ -1,5 +1,5 @@
-import ShotPromptKit
 import Foundation
+import ShotPromptKit
 
 // The phone receiver: an opt-in HTTP endpoint on 127.0.0.1 that an iPhone
 // shortcut reaches through `tailscale serve`. `GET /projects` lists the picker's
@@ -80,8 +80,10 @@ public func parseRequest(_ buffer: Data, maxBody: Int = maxReceiverBody) -> Pars
     if body.count < length { return .incomplete }
     // Drop any query string; the routes take none.
     let path = String(start[1].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
-    return .done(HTTPRequest(method: String(start[0]), path: path, headers: headers,
-                             body: Data(body.prefix(length))))
+    return .done(
+        HTTPRequest(
+            method: String(start[0]), path: path, headers: headers,
+            body: Data(body.prefix(length))))
 }
 
 public struct HTTPResponse: Equatable {
@@ -101,7 +103,9 @@ public struct HTTPResponse: Equatable {
         var object: [String: Any] = extra
         object["ok"] = (200..<300).contains(status)
         object["message"] = message
-        self.init(status: status, json: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
+        self.init(
+            status: status,
+            json: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]))
     }
 
     public init(status: Int, json: Data) {
@@ -110,13 +114,16 @@ public struct HTTPResponse: Equatable {
         body = json
     }
 
-    static let reasons = [200: "OK", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
-                          405: "Method Not Allowed", 413: "Payload Too Large",
-                          415: "Unsupported Media Type", 502: "Bad Gateway", 503: "Service Unavailable"]
+    static let reasons = [
+        200: "OK", 202: "Accepted", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found",
+        405: "Method Not Allowed", 413: "Payload Too Large",
+        415: "Unsupported Media Type", 502: "Bad Gateway", 503: "Service Unavailable",
+    ]
 
     // The bytes on the wire. Every response closes the connection.
     public func serialized() -> Data {
-        let head = "HTTP/1.1 \(status) \(HTTPResponse.reasons[status] ?? "Error")\r\n"
+        let head =
+            "HTTP/1.1 \(status) \(HTTPResponse.reasons[status] ?? "Error")\r\n"
             + "Content-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         return Data(head.utf8) + body
     }
@@ -131,7 +138,7 @@ public struct FormPart: Equatable {
 // The parts of a multipart/form-data body, or nil when it is not one.
 public func parseMultipart(body: Data, contentType: String) -> [FormPart]? {
     guard contentType.lowercased().hasPrefix("multipart/form-data"),
-          let b = contentType.components(separatedBy: ";").lazy
+        let b = contentType.components(separatedBy: ";").lazy
             .map({ $0.trimmingCharacters(in: .whitespaces) })
             .first(where: { $0.lowercased().hasPrefix("boundary=") })
     else { return nil }
@@ -147,7 +154,7 @@ public func parseMultipart(body: Data, contentType: String) -> [FormPart]? {
         guard body[cursor...].starts(with: Data("\r\n".utf8)) else { return nil }
         let partStart = cursor + 2
         guard let next = body.range(of: Data("\r\n".utf8) + delimiter, in: partStart..<body.endIndex),
-              let split = body.range(of: crlfcrlf, in: partStart..<next.lowerBound)
+            let split = body.range(of: crlfcrlf, in: partStart..<next.lowerBound)
         else { return nil }
         let head = String(decoding: body[partStart..<split.lowerBound], as: UTF8.self)
         if let part = formPart(head: head, data: Data(body[split.upperBound..<next.lowerBound])) {
@@ -159,9 +166,12 @@ public func parseMultipart(body: Data, contentType: String) -> [FormPart]? {
 }
 
 func formPart(head: String, data: Data) -> FormPart? {
-    guard let disposition = head.components(separatedBy: "\r\n")
-        .first(where: { $0.lowercased().hasPrefix("content-disposition:") }) else { return nil }
-    var name: String?, filename: String?
+    guard
+        let disposition = head.components(separatedBy: "\r\n")
+            .first(where: { $0.lowercased().hasPrefix("content-disposition:") })
+    else { return nil }
+    var name: String?
+    var filename: String?
     for field in disposition.components(separatedBy: ";").dropFirst() {
         let pair = field.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1)
         guard pair.count == 2 else { continue }
@@ -182,13 +192,17 @@ public func imageExtension(_ data: Data) -> String? {
     if data.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
     if data.starts(with: Data("GIF8".utf8)) { return "gif" }
     if data.starts(with: Data("RIFF".utf8)), data.count >= 12,
-       data[data.startIndex + 8..<data.startIndex + 12] == Data("WEBP".utf8) { return "webp" }
+        data[data.startIndex + 8..<data.startIndex + 12] == Data("WEBP".utf8)
+    {
+        return "webp"
+    }
     return nil
 }
 
 // Compares without leaking where the first difference is.
 func constantTimeEqual(_ a: String, _ b: String) -> Bool {
-    let x = Array(a.utf8), y = Array(b.utf8)
+    let x = Array(a.utf8)
+    let y = Array(b.utf8)
     var diff = UInt8(x.count == y.count ? 0 : 1)
     for i in 0..<min(x.count, y.count) { diff |= x[i] ^ y[i] }
     return diff == 0
@@ -215,12 +229,14 @@ public struct ReceiverContext {
     // Gets the result of a dispatch that outlived `dispatchWait`, for the log.
     public let onLateDispatch: (Bool, String) -> Void
 
-    public init(token: String, defaultRoot: String, projects: @escaping () -> [Project],
-                saveImage: @escaping (Data, String) throws -> URL,
-                dispatch: @escaping (String, URL, String) -> (ok: Bool, output: String),
-                peers: [String] = [], probe: @escaping (String) -> Bool = { _ in false },
-                dispatchWait: TimeInterval = defaultDispatchWait,
-                onLateDispatch: @escaping (Bool, String) -> Void = { _, _ in }) {
+    public init(
+        token: String, defaultRoot: String, projects: @escaping () -> [Project],
+        saveImage: @escaping (Data, String) throws -> URL,
+        dispatch: @escaping (String, URL, String) -> (ok: Bool, output: String),
+        peers: [String] = [], probe: @escaping (String) -> Bool = { _ in false },
+        dispatchWait: TimeInterval = defaultDispatchWait,
+        onLateDispatch: @escaping (Bool, String) -> Void = { _, _ in }
+    ) {
         self.token = token
         self.defaultRoot = defaultRoot
         self.projects = projects
@@ -239,8 +255,10 @@ public let defaultDispatchWait: TimeInterval = 20
 // Runs `work` and waits up to `timeout` seconds for it. Returns its result, or
 // nil when it is still running; it then keeps running and hands its result to
 // `late`. Nothing is cancelled, so a slow dispatch still opens its thread.
-public func waitBounded<T>(_ timeout: TimeInterval, _ work: @escaping () -> T,
-                           late: @escaping (T) -> Void) -> T? {
+public func waitBounded<T>(
+    _ timeout: TimeInterval, _ work: @escaping () -> T,
+    late: @escaping (T) -> Void
+) -> T? {
     let state = BoundedWait<T>()
     DispatchQueue.global().async {
         let value = work()
@@ -312,7 +330,9 @@ func route(_ request: HTTPRequest, _ ctx: ReceiverContext) -> HTTPResponse {
 public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext, phone: PhoneReceiver? = nil) -> HTTPResponse {
     let native = PhoneRoute(rawValue: request.path)
     let routes = ["/projects": "GET", "/shot": "POST", "/route": "GET"]
-    guard let method = native != nil && phone != nil ? "POST" : routes[request.path] else { return HTTPResponse(status: 404, message: "not found") }
+    guard let method = native != nil && phone != nil ? "POST" : routes[request.path] else {
+        return HTTPResponse(status: 404, message: "not found")
+    }
     guard constantTimeEqual(request.headers["authorization"] ?? "", "Bearer \(ctx.token)") else {
         return HTTPResponse(status: 401, message: "wrong or missing token")
     }
@@ -332,7 +352,8 @@ public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext, phone: PhoneR
         return HTTPResponse(status: 415, message: "T3 takes PNG, JPEG, GIF or WebP images")
     }
     let wanted = shot.project.trimmingCharacters(in: .whitespacesAndNewlines)
-    var entry = entries[0], text = shot.prompt
+    var entry = entries[0]
+    var text = shot.prompt
     if !wanted.isEmpty {
         guard let named = entries.first(where: { $0.name == wanted }) else {
             return HTTPResponse(status: 400, message: "unknown project: \(wanted)")
@@ -347,16 +368,24 @@ public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext, phone: PhoneR
         return HTTPResponse(status: 502, message: "could not save the image: \(error.localizedDescription)")
     }
     let project = entry.name
-    guard let (ok, output) = waitBounded(ctx.dispatchWait, { ctx.dispatch(prompt, file, entry.root) },
-                                         late: { ctx.onLateDispatch($0.ok, $0.output) }) else {
+    guard
+        let (ok, output) = waitBounded(
+            ctx.dispatchWait, { ctx.dispatch(prompt, file, entry.root) },
+            late: { ctx.onLateDispatch($0.ok, $0.output) })
+    else {
         // The phone must not read this as a failure: sending again would open a second thread.
-        return HTTPResponse(status: 202, message: "The Mac took the shot, but T3 is slow to start the thread in \(project). "
-                            + "It will appear on its own; don't send it again.",
-                            extra: ["project": project, "pending": "true"])
+        return HTTPResponse(
+            status: 202,
+            message: "The Mac took the shot, but T3 is slow to start the thread in \(project). "
+                + "It will appear on its own; don't send it again.",
+            extra: ["project": project, "pending": "true"])
     }
     guard ok else { return HTTPResponse(status: 502, message: "dispatch failed: \(output)") }
     var extra = ["project": entry.name]
-    if let links = threadLinks(output) { extra["threadUrl"] = links.web; extra["appLink"] = links.app }
+    if let links = threadLinks(output) {
+        extra["threadUrl"] = links.web
+        extra["appLink"] = links.app
+    }
     return HTTPResponse(status: 200, message: "Started a T3 thread in \(entry.name).", extra: extra)
 }
 
@@ -365,8 +394,8 @@ public func handle(_ request: HTTPRequest, _ ctx: ReceiverContext, phone: PhoneR
 // `t3code://threads/<environmentId>/<threadId>`. Nil when the output has no such URL.
 public func threadLinks(_ output: String) -> (web: String, app: String)? {
     guard let last = output.split(whereSeparator: \.isNewline).last,
-          let url = URL(string: String(last).trimmingCharacters(in: .whitespaces)),
-          let scheme = url.scheme, scheme.hasPrefix("http"), url.host != nil
+        let url = URL(string: String(last).trimmingCharacters(in: .whitespaces)),
+        let scheme = url.scheme, scheme.hasPrefix("http"), url.host != nil
     else { return nil }
     let parts = url.path.split(separator: "/")
     guard parts.count == 2 else { return nil }
@@ -386,8 +415,9 @@ public func parseShot(body: Data, contentType: String) -> Shot? {
     if contentType.lowercased().hasPrefix("application/json") {
         guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
         let image = (object["image"] as? String).flatMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
-        return Shot(prompt: object["prompt"] as? String ?? "", project: object["project"] as? String ?? "",
-                    image: image)
+        return Shot(
+            prompt: object["prompt"] as? String ?? "", project: object["project"] as? String ?? "",
+            image: image)
     }
     guard let parts = parseMultipart(body: body, contentType: contentType) else { return nil }
     let field = { (name: String) in
