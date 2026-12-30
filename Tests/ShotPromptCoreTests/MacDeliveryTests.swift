@@ -1015,3 +1015,52 @@ extension T3PasteTests {
         }
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testReusedCapturePathIgnoresRetiredIconPressAndThumbnail() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("fixture.png")
+        writeImage(.png, to: url, width: 12)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        var presses: [String] = []
+        func parts(_ panel: PromptPanel) throws -> (ClickView, CALayer) {
+            let content = try XCTUnwrap(panel.contentView as? NSVisualEffectView)
+            XCTAssertNotNil(content.maskImage)
+            let button = try XCTUnwrap(content.subviews.compactMap { $0 as? ClickView }.first)
+            XCTAssertEqual(button.accessibilityLabel(), "Ask about this capture")
+            XCTAssertEqual(button.accessibilityRole(), .button)
+            XCTAssertEqual(button.frame, content.bounds)
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertFalse(panel.isKeyWindow)
+            let layer = try XCTUnwrap(content.subviews.first?.layer)
+            XCTAssertEqual(layer.contentsGravity, .resizeAspectFill)
+            return (button, layer)
+        }
+        let old = owner.prepareIcon(url, typeToOpen: false) { presses.append("old") }
+        let (retired, previous) = try parts(old)
+        XCTAssertEqual(retired.toolTip, "Click to ask about this capture")
+        let latest = owner.prepareIcon(url, typeToOpen: true) { presses.append("new") }
+        let (current, picture) = try parts(latest)
+        defer { withExtendedLifetime((old, latest)) {} }
+        XCTAssertEqual(current.toolTip, "Type or click to ask about this capture")
+        _ = retired.accessibilityPerformPress()
+        XCTAssertTrue(presses.isEmpty)
+        XCTAssertTrue(current.accessibilityPerformPress())
+        XCTAssertEqual(presses, ["new"])
+        spin(until: { picture.contents != nil }, timeout: 5)
+        XCTAssertNil(previous.contents)
+        let decoded = try XCTUnwrap(picture.contents as? NSImage)
+        XCTAssertEqual(decoded.size, NSSize(width: 12, height: 3))
+        owner.closeMirror()
+        _ = current.accessibilityPerformPress()
+        XCTAssertEqual(presses, ["new"])
+        XCTAssertNil(owner.field)
+        XCTAssertNil(board.string(forType: .string))
+    }
+}

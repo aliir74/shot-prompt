@@ -2331,10 +2331,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     // The icon at the top-left corner of a new capture.
-    private func showIcon(_ url: URL) {
+    func prepareIcon(_ url: URL, typeToOpen: Bool, onExpand: @escaping () -> Void) -> PromptPanel {
         dismiss()
         image = url
-        prefetch = PickerPrefetch()
         // Use a capture token as well as the URL. A new screenshot can
         // replace the old one at the same path before decoding finishes.
         thumbnailToken = UUID()
@@ -2391,13 +2390,25 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         disc.addSubview(badge)
         content.addSubview(disc)
         let click = ClickView(frame: content.bounds)
-        click.toolTip = "Type or click to ask about this capture"
+        click.toolTip = typeToOpen ? "Type or click to ask about this capture" : "Click to ask about this capture"
         click.setAccessibilityElement(true)
         click.setAccessibilityRole(.button)
         click.setAccessibilityLabel("Ask about this capture")
-        click.onClick = { [weak self] in self?.expand() }
+        click.onClick = { [weak self, weak p] in
+            // A queued press must not open a newer capture, even at the same path.
+            guard let self, let p, self.icon === p else { return }
+            onExpand()
+        }
         content.addSubview(click)
 
+        icon = p
+        return p
+    }
+
+    private func showIcon(_ url: URL) {
+        let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
+        let p = prepareIcon(url, typeToOpen: typeToOpen) { [weak self] in self?.expand() }
+        prefetch = PickerPrefetch()
         let mouse = NSEvent.mouseLocation
         // The capture's region, back in screen coordinates (topLeft flips both ways).
         let capture = NSScreen.screens.first.flatMap { primary in
@@ -2412,15 +2423,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         p.setFrameOrigin(iconOrigin(capture: capture, mouse: mouse, visible: screen.visibleFrame))
 
         iconAnchor = p.frame
-        icon = p
         p.orderFrontRegardless()
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             animateCapture(p, visible: screen.visibleFrame)
         }
         // With "Type on the icon" off, the keys stay with your app.
-        let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
         if typeToOpen { p.makeKey() }
-        click.toolTip = typeToOpen ? "Type or click to ask about this capture" : "Click to ask about this capture"
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
