@@ -1684,10 +1684,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // Editors can expose typed text as heading and link names as well
             // as static text. Defer all names until the entire path is verified.
             let subrole = attribute(e, kAXSubroleAttribute) as? String
+            // Swift 6.1 CI does not import these two AXWebConstants.h names.
             if role == nil || role == kAXTextAreaRole || role == kAXTextFieldRole || role == kAXComboBoxRole
                 || subrole == kAXSecureTextFieldSubrole
-                || attribute(e, kAXEditableAncestorAttribute as String) != nil
-                || attribute(e, kAXHighestEditableAncestorAttribute as String) != nil
+                || attribute(e, "AXEditableAncestor") != nil
+                || attribute(e, "AXHighestEditableAncestor") != nil
             {
                 mayReadText = false
             }
