@@ -21,16 +21,18 @@ final class ShareController: UIViewController {
         view.addSubview(host.view)
         host.didMove(toParent: self)
         let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
-        Task {
-            defer { composer.importing = false }
-            for (index, item) in providers.enumerated() {
-                let remaining = providers.dropFirst(index + 1).filter {
-                    $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
-                        || $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
-                }
-                do { try await Self.read(item, reserving: remaining.count, into: composer) } catch {
-                    composer.error = error.localizedDescription
-                }
+        Task { await Self.readAll(providers, into: composer) }
+    }
+
+    static func readAll(_ providers: [NSItemProvider], into composer: Composer) async {
+        defer { composer.importing = false }
+        for (index, item) in providers.enumerated() {
+            let remaining = providers.dropFirst(index + 1).filter {
+                $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+                    || $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+            }
+            do { try await Self.read(item, reserving: remaining.count, into: composer) } catch {
+                composer.error = error.localizedDescription
             }
         }
     }

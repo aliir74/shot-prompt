@@ -111,6 +111,16 @@ struct CaptureIntent: ForegroundContinuableIntent {
         #else
             try await requestToContinueInForeground(question)
         #endif
+        try await Self.importCapture(
+            screenshot, returnApp: returnApp, defaults: Draft.defaults, folder: { try Draft.folder })
+        NotificationCenter.default.post(name: .captureReady, object: nil)
+        return .result()
+    }
+
+    @MainActor static func importCapture(
+        _ screenshot: IntentFile, returnApp: String?, defaults: UserDefaults, folder: () throws -> URL
+    ) async throws {
+        let movie = Recording.isMovie(type: screenshot.type, filename: screenshot.filename)
         var draft = Draft()
         // Set this before frame extraction can suspend. Leaving the app
         // clears it, even if the import finishes after we come back.
@@ -130,10 +140,8 @@ struct CaptureIntent: ForegroundContinuableIntent {
         } else {
             try draft.addImage(screenshot.data)
         }
-        try draft.save()
+        try draft.save(in: folder())
         saved = true
-        Draft.defaults.set(draft.id.uuidString, forKey: "capture")
-        NotificationCenter.default.post(name: .captureReady, object: nil)
-        return .result()
+        defaults.set(draft.id.uuidString, forKey: "capture")
     }
 }

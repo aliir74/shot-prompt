@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -1120,5 +1121,127 @@ extension PhoneTests {
             XCTAssertEqual(try Draft.read(composer.draft.file(in: folder)).prompt, "Replacement")
             XCTAssertEqual(FileManager.default.fileExists(atPath: original.path), code != 200)
         }
+    }
+}
+
+extension PhoneTests {
+    private static func provider(_ type: UTType, data: Data) -> NSItemProvider {
+        let item = NSItemProvider()
+        item.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { reply in
+            reply(data, nil)
+            return nil
+        }
+        return item
+    }
+
+    @MainActor func testMixedShareReservesImageSlotAndContinuesAfterBadText() async throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        let movie = NSItemProvider()
+        movie.registerFileRepresentation(forTypeIdentifier: UTType.movie.identifier, fileOptions: [], visibility: .all)
+        { reply in
+            reply(url, false, nil)
+            return nil
+        }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).pngData { _ in }
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 100)).pdfData { context in
+            context.beginPage()
+            ("Page one" as NSString).draw(at: CGPoint(x: 10, y: 10), withAttributes: nil)
+        }
+        composer.importing = true
+        await ShareController.readAll(
+            [
+                movie, Self.provider(.plainText, data: Data([0xff])), Self.provider(.pdf, data: pdf),
+                Self.provider(.png, data: png),
+            ], into: composer)
+        XCTAssertFalse(composer.importing)
+        XCTAssertEqual(composer.error, "Share UTF-8 text or an image.")
+        XCTAssertTrue(composer.notice?.contains("No video or audio") == true)
+        XCTAssertEqual(composer.draft.context.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, ["Page one"])
+        XCTAssertEqual(composer.draft.images.count, 4)
+        for (index, bytes) in composer.draft.images.enumerated() {
+            let image = try XCTUnwrap(UIImage(data: bytes))
+            XCTAssertEqual(image.size.height > image.size.width, index < 3)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @MainActor func testUnsupportedSharesLeaveExistingDraftUntouched() async throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let movie = NSItemProvider()
+        movie.registerFileRepresentation(forTypeIdentifier: UTType.movie.identifier, fileOptions: [], visibility: .all)
+        { reply in
+            reply(nil, false, URLError(.cannotOpenFile))
+            return nil
+        }
+        for item in [
+            movie, Self.provider(.pdf, data: Data("broken".utf8)),
+            Self.provider(.url, data: Data("file:///private/example".utf8)),
+        ] {
+            do {
+                try await ShareController.read(item, reserving: 0, into: composer)
+                XCTFail("Accepted unsupported attachment")
+            } catch {
+                XCTAssertFalse(error.localizedDescription.isEmpty)
+            }
+        }
+        XCTAssertTrue(composer.draft.images.isEmpty)
+        XCTAssertTrue(composer.draft.context.isEmpty)
+        XCTAssertEqual(composer.draft.prompt, "  Hello  ")
+    }
+
+    @MainActor func testCaptureIntentSavesOnlyPreparedImagesAndConsumesSourceOnce() async throws {
+        defer { CaptureIntent.source = nil }
+        let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).pngData { _ in }
+        let files = [
+            IntentFile(data: png, filename: "image.png", type: .png), IntentFile(fileURL: url, type: .mpeg4Movie),
+            IntentFile(data: try Data(contentsOf: url), filename: "frames.mp4", type: .mpeg4Movie),
+        ]
+        for (index, input) in files.enumerated() {
+            let (composer, folder, defaults) = try sendingComposer { _ in throw URLError(.badURL) }
+            composer.reset()
+            try await CaptureIntent.importCapture(input, returnApp: "md.obsidian", defaults: defaults) { folder }
+            let id = try XCTUnwrap(defaults.string(forKey: "capture"))
+            XCTAssertEqual(CaptureIntent.source?.id.uuidString, id)
+            let file = folder.appendingPathComponent(id)
+            let data = try Data(contentsOf: file)
+            XCTAssertNil(data.range(of: Data("md.obsidian".utf8)))
+            let saved = try Draft.read(file)
+            XCTAssertEqual(saved.images.count, index == 0 ? 1 : 4)
+            XCTAssertTrue(saved.images.allSatisfy { $0.starts(with: [0xff, 0xd8]) })
+            ShotPromptApp.consumeCapture(composer: composer, defaults: defaults) { folder }
+            XCTAssertNil(defaults.string(forKey: "capture"))
+            XCTAssertNil(CaptureIntent.source)
+            XCTAssertEqual(composer.draft.id, saved.id)
+            composer.receipt = PhoneReceipt(.sent, "ok")
+            var opened: [String] = []
+            for _ in 0..<2 {
+                await composer.returnToSource {
+                    opened.append($0.absoluteString)
+                    return true
+                }
+            }
+            XCTAssertEqual(opened, ["obsidian://"])
+        }
+    }
+
+    @MainActor func testFailedCaptureSaveKeepsPriorPendingIDAndClearsSource() async throws {
+        defer { CaptureIntent.source = nil }
+        let (_, _, defaults) = try sendingComposer { _ in throw URLError(.badURL) }
+        let previous = UUID().uuidString
+        defaults.set(previous, forKey: "capture")
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).pngData { _ in }
+        let file = IntentFile(data: png, filename: "image.png", type: .png)
+        do {
+            try await CaptureIntent.importCapture(file, returnApp: "md.obsidian", defaults: defaults) {
+                throw Problem("No folder")
+            }
+            XCTFail("Capture unexpectedly saved")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "No folder")
+        }
+        XCTAssertNil(CaptureIntent.source)
+        XCTAssertEqual(defaults.string(forKey: "capture"), previous)
     }
 }

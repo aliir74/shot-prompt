@@ -57,8 +57,6 @@ struct Draft: Codable, Identifiable {
 
     func file(in folder: URL) -> URL { folder.appendingPathComponent(id.uuidString) }
 
-    func save() throws { try save(in: Self.folder) }
-
     func save(in folder: URL) throws { try save(to: file(in: folder)) }
 
     func save(to file: URL) throws {
