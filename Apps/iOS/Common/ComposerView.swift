@@ -396,21 +396,15 @@ struct ComposerView: View {
                     Label(catalog.current?.name ?? "Project default", systemImage: "cpu").lineLimit(1)
                 }
                 Spacer()
-                if let current = catalog.current, !current.efforts.isEmpty {
-                    Menu {
-                        Button("Default") {
-                            composer.models?.chooseEffort(nil)
-                            composer.draft.model = composer.models?.selection
-                        }
-                        ForEach(current.efforts, id: \.id) { effort in
-                            Button(effort.label) {
-                                composer.models?.chooseEffort(effort.id)
+                if !catalog.effortStops.isEmpty {
+                    EffortControl(
+                        stops: catalog.effortStops, standard: catalog.defaultStop,
+                        stop: Binding(
+                            get: { composer.models?.effortStop ?? 0 },
+                            set: { stop in
+                                composer.models?.chooseEffort(stop: stop)
                                 composer.draft.model = composer.models?.selection
-                            }
-                        }
-                    } label: {
-                        Label(catalog.effortLabel, systemImage: "gauge.with.dots.needle.50percent")
-                    }
+                            }))
                 }
             }.font(.subheadline)
         } else if let modelError = composer.modelError {
@@ -458,6 +452,116 @@ private struct ComposerLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+// Press and drag up or down to change the effort in one move. A tap leaves the
+// slider open. The popover keeps it clear of the finger and the keyboard.
+private struct EffortControl: View {
+    let stops: [String]
+    let standard: Int
+    @Binding var stop: Int
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var open = false
+    @State private var start: Int?
+    @State private var dragged = false
+    @GestureState private var pressing: Bool?
+
+    var body: some View {
+        Label(stops.indices.contains(stop) ? stops[stop] : "Default", systemImage: "gauge.with.dots.needle.50percent")
+            .lineLimit(1).foregroundStyle(.tint).opacity(isEnabled ? 1 : 0.4)
+            .frame(minHeight: 44).contentShape(Rectangle())
+            .highPriorityGesture(drag)
+            // Keep the 44-point target without making the dock taller.
+            .padding(.vertical, -12)
+            // A cancelled touch gets no onEnded, but it does reset the gesture state.
+            .onChange(of: pressing) { _, down in if down == nil { finish() } }
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                EffortSlider(stops: stops, standard: standard, stop: $stop)
+                    .presentationCompactAdaptation(.popover)
+                    // The Share Extension otherwise follows the source app's appearance.
+                    .preferredColorScheme(.dark)
+            }
+            .sensoryFeedback(.selection, trigger: stop)
+            .accessibilityElement(children: .ignore)
+            .effortAccessibility(stops: stops, stop: $stop)
+            .accessibilityAction { open = true }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            .updating($pressing) { _, down, _ in down = true }
+            .onChanged { value in
+                let from = start ?? stop
+                if start == nil {
+                    start = from
+                    open = true
+                }
+                if abs(value.translation.height) > 10 { dragged = true }
+                guard dragged else { return }
+                let next = min(max(from - Int((value.translation.height / 30).rounded()), 0), stops.count - 1)
+                if next != stop { stop = next }
+            }
+    }
+
+    private func finish() {
+        if dragged { open = false }
+        start = nil
+        dragged = false
+    }
+}
+
+private struct EffortSlider: View {
+    let stops: [String]
+    let standard: Int
+    @Binding var stop: Int
+
+    var body: some View {
+        GeometryReader { space in
+            let row = space.size.height / CGFloat(stops.count)
+            ZStack(alignment: .bottomLeading) {
+                Capsule().fill(.white.opacity(0.12)).frame(width: 34)
+                Capsule().fill(.tint).frame(width: 34, height: max(34, row * CGFloat(stop + 1)))
+                VStack(spacing: 0) {
+                    ForEach(stops.indices.reversed(), id: \.self) { index in
+                        HStack(spacing: 14) {
+                            Circle().fill(index <= stop ? .black.opacity(0.45) : .white.opacity(0.35))
+                                .frame(width: 5, height: 5).frame(width: 34)
+                            Text(stops[index]).fontWeight(index == stop ? .semibold : .regular)
+                                .foregroundStyle(index == stop ? .primary : .secondary)
+                            if index == standard && stops[index] != "Default" {
+                                Text("Default").font(.caption2).foregroundStyle(.tertiary)
+                            }
+                            Spacer(minLength: 0)
+                        }.lineLimit(1).frame(height: row)
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0).onChanged { value in
+                    let next = min(max(Int((space.size.height - value.location.y) / row), 0), stops.count - 1)
+                    if next != stop { stop = next }
+                })
+        }
+        .font(.subheadline).dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .animation(.snappy(duration: 0.15), value: stop)
+        // Shrink the rows when the keyboard leaves little room.
+        .frame(minHeight: CGFloat(stops.count) * 22, idealHeight: CGFloat(stops.count) * 40)
+        .frame(width: 190).padding(16)
+        .accessibilityElement(children: .ignore)
+        .effortAccessibility(stops: stops, stop: $stop)
+    }
+}
+
+extension View {
+    fileprivate func effortAccessibility(stops: [String], stop: Binding<Int>) -> some View {
+        accessibilityLabel("Reasoning effort")
+            .accessibilityValue(stops.indices.contains(stop.wrappedValue) ? stops[stop.wrappedValue] : "Default")
+            .accessibilityAdjustableAction { direction in
+                let next = stop.wrappedValue + (direction == .increment ? 1 : -1)
+                if stops.indices.contains(next) { stop.wrappedValue = next }
+            }
     }
 }
 

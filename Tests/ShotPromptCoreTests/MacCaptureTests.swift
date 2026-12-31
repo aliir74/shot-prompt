@@ -25,8 +25,6 @@ final class MacCaptureTests: PanelTestCase {
         addTeardownBlock { standard.setVolatileDomain(original, forName: UserDefaults.argumentDomain) }
     }
 
-    private func pause(_ seconds: TimeInterval) { spin(until: { false }, timeout: seconds) }
-
     // An empty script named like T3's dispatcher, for the paths that only it takes.
     private func dispatcher(_ body: String) throws -> Config {
         let url = root.appendingPathComponent("t3-dispatch")
@@ -134,7 +132,11 @@ final class MacCaptureTests: PanelTestCase {
         NSApp.postEvent(try key(icon, kVK_ANSI_B, "b"), atStart: true)
         pause(0.3)
         XCTAssertEqual(icon.childWindows?.count, 1)
-        XCTAssertNotNil(NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true))
+        var drained = 0
+        while NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: true) != nil {
+            drained += 1
+        }
+        XCTAssertGreaterThan(drained, 0)
         owner.display.hasKeys = { _ in true }
         let queued = try key(icon, kVK_ANSI_C, "c")
         XCTAssertNil(owner.handleKey(queued, expand: {}, forward: { _ in }))
@@ -143,7 +145,7 @@ final class MacCaptureTests: PanelTestCase {
         XCTAssertTrue(popup.window.makeFirstResponder(popup.search))
         XCTAssertNil(owner.handleKey(queued, expand: {}, forward: { _ in }))
         XCTAssertEqual(popup.search.currentEditor()?.string, "c")
-        pause(0.3)
+        spin(until: { icon.childWindows?.isEmpty != false })
         XCTAssertNotNil(owner.handleKey(queued, expand: {}, forward: { _ in }))
         XCTAssertFalse(panel.isVisible)
         owner.closeMirror()

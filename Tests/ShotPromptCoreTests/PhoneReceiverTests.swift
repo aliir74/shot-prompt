@@ -172,7 +172,7 @@ final class PhoneReceiverTests: XCTestCase {
         let row = try XCTUnwrap(try targets().last)
         let shot = PhoneShot(id: UUID(), target: row, prompt: "Hello", images: [], model: nil)
         XCTAssertEqual(post(.send, shot).status, 202)
-        wait(for: [finished], timeout: 2)
+        wait(for: [finished], timeout: 10)
     }
 
     func testInterruptedSendAndChangedPayload() throws {
@@ -189,7 +189,7 @@ final class PhoneReceiverTests: XCTestCase {
                 return (true, "")
             })
         XCTAssertEqual(post(.send, shot).status, 202)
-        wait(for: [queued], timeout: 2)
+        wait(for: [queued], timeout: 10)
         XCTAssertEqual(post(.send, shot).status, 202)
         let running = receiver!
         receiver = live

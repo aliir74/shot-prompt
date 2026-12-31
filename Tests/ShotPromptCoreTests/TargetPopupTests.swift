@@ -47,7 +47,6 @@ final class TargetPopupTests: XCTestCase {
         defer { popup.cancelSearch() }
         let remote = OpenThread(
             id: "far", title: "Garden", project: "Demo", environment: LinkedEnvironment(id: "e", label: "Other"))
-        func settle(_ seconds: TimeInterval) { spin(until: { false }, timeout: seconds) }
 
         // Only titles: linked threads already listed still match.
         popup.searchT3("garden", recent: [remote], lookup: titles, supportsSearch: false) { _, _ in (false, "") }
@@ -60,7 +59,7 @@ final class TargetPopupTests: XCTestCase {
         titles.worker.sync {}
         popup.cancelSearch()
         let shown = popup.results
-        settle(0.05)
+        pause(0.05)
         XCTAssertEqual(popup.results, shown)
 
         // Both dispatcher parts fail while the titles are still busy, and the later timeout changes nothing.
@@ -69,9 +68,9 @@ final class TargetPopupTests: XCTestCase {
         popup.searchT3("garden", recent: [], lookup: titles, supportsSearch: true, searchTimeout: 0.3) { _, _ in
             (false, "")
         }
-        settle(0.35)
+        pause(0.35)
         hold.signal()
-        settle(0.4)
+        pause(0.4)
         XCTAssertEqual(popup.pending, 0)
 
         // Cancelled between the titles and the dispatcher's debounce.
@@ -80,7 +79,7 @@ final class TargetPopupTests: XCTestCase {
             return (false, "")
         }
         popup.cancelSearch()
-        settle(0.25)
+        pause(0.25)
     }
 
     @MainActor

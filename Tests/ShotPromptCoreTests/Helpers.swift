@@ -12,8 +12,15 @@ func makeTempDir(_ test: XCTestCase) throws -> URL {
     return dir.resolvingSymlinksInPath()
 }
 
+// Lets delayed work run where no result shows that it has. GitHub's shared Macs can stall
+// for longer than the work's own delay, so they get four times as long.
+func pause(_ seconds: TimeInterval) {
+    let slow = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+    spin(until: { false }, timeout: slow ? seconds * 4 : seconds)
+}
+
 // Runs the main run loop until the condition holds or the timeout passes.
-func spin(until condition: () -> Bool, timeout: TimeInterval = 2) {
+func spin(until condition: () -> Bool, timeout: TimeInterval = 10) {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() && Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))

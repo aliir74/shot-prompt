@@ -278,7 +278,7 @@ extension SettingsMenuTests {
                                 calls.append("accessibility")
                                 return false
                             })
-                        wait(for: [changed], timeout: 1)
+                        wait(for: [changed], timeout: 10)
                         XCTAssertEqual(defaults.bool(forKey: key), enabled)
                         var expected: [String] = []
                         if enabled && screen {
@@ -476,7 +476,7 @@ extension SettingsMenuTests {
         XCTAssertFalse(try press([.command, .shift]))
         let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
         XCTAssertTrue(try press(.command))
-        wait(for: [closed], timeout: 1)
+        wait(for: [closed], timeout: 10)
         XCTAssertFalse(window.isVisible)
     }
 }

@@ -90,6 +90,61 @@ import XCTest
         }
     }
 
+    // Presses at the first point, moves through the others, then lifts. SwiftUI cannot be handed
+    // a made-up drag, so this queues digitizer events for the test window, as WebKit's tests do.
+    func touch(_ points: [CGPoint], held: () async throws -> Void = {}) async throws {
+        try finger(at: points[0], .down)
+        for point in points.dropFirst() {
+            try await Task.sleep(for: .milliseconds(50))
+            try finger(at: point, .moved)
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        try await held()
+        try finger(at: points[points.count - 1], .up)
+    }
+
+    private enum Finger { case down, moved, up }
+
+    private func finger(at point: CGPoint, _ finger: Finger) throws {
+        typealias Hand =
+            @convention(c) (
+                CFAllocator?, UInt64, UInt32, UInt32, UInt32, UInt32, UInt32,
+                Double, Double, Double, Double, Double, Bool, Bool, UInt32
+            ) -> Unmanaged<CFTypeRef>
+        typealias Digit =
+            @convention(c) (
+                CFAllocator?, UInt64, UInt32, UInt32, UInt32,
+                Double, Double, Double, Double, Double, Bool, Bool, UInt32
+            ) -> Unmanaged<CFTypeRef>
+        func call<T>(_ name: String, in library: String, as type: T.Type) throws -> T {
+            let path = "/System/Library/\(library).framework/" + library.split(separator: "/")[1]
+            return unsafeBitCast(try XCTUnwrap(dlsym(dlopen(path, RTLD_NOW), name)), to: type)
+        }
+        let kit = "Frameworks/IOKit"
+        let (now, down) = (mach_absolute_time(), finger != .up)
+        // Range and touch change together when the finger lands or lifts. Otherwise it moved.
+        let mask: UInt32 = finger == .moved ? 4 : 3
+        let hand = try call("IOHIDEventCreateDigitizerEvent", in: kit, as: Hand.self)(
+            nil, now, 3, 0, 0, 2, 0, 0, 0, 0, 0, 0, false, down, 0
+        ).takeRetainedValue()
+        let digit = try call("IOHIDEventCreateDigitizerFingerEvent", in: kit, as: Digit.self)(
+            nil, now, 1, 2, mask, point.x, point.y, 0, 0, 0, down, down, 0
+        ).takeRetainedValue()
+        try call(
+            "IOHIDEventSetIntegerValue", in: kit, as: (@convention(c) (CFTypeRef, UInt32, CLong) -> Void).self)(
+                hand, 0xB0019, 1)
+        try call(
+            "IOHIDEventAppendEvent", in: kit, as: (@convention(c) (CFTypeRef, CFTypeRef, UInt32) -> Void).self)(
+                hand, digit, 0)
+        try call("IOHIDEventSetSenderID", in: kit, as: (@convention(c) (CFTypeRef, UInt64) -> Void).self)(hand, 1)
+        let context = try XCTUnwrap(window.value(forKey: "contextId") as? UInt32)
+        try call(
+            "BKSHIDEventSetDigitizerInfo", in: "PrivateFrameworks/BackBoardServices",
+            as: (@convention(c) (CFTypeRef, UInt32, Bool, Bool, CFString?, Double, Float) -> Void).self)(
+                hand, context, false, false, nil, 0, 0)
+        UIApplication.shared.perform(NSSelectorFromString("_enqueueHIDEvent:"), with: hand)
+    }
+
     // Activates the frontmost enabled control with this label, once it is on screen.
     func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await wait(label, file: file, line: line) {
@@ -259,10 +314,6 @@ final class ControlTests: XCTestCase {
         try await screen.wait("second model") { composer.draft.model?["model"] == "two" }
         try await screen.choose("Project default", from: "Second")
         try await screen.wait("project default") { composer.draft.model == nil }
-        try await screen.choose("Low", from: "High")
-        try await screen.wait("effort") { composer.draft.model?["effort"] == "low" }
-        try await screen.choose("Default", from: "Low")
-        try await screen.wait("default effort") { composer.draft.model == [:] }
         composer.models = try JSONDecoder().decode(
             ThreadModels.self, from: Data(#"{"instance":"local","model":"gone","models":[]}"#.utf8))
         try await screen.wait("unknown model") { screen.labels.contains("Project default") }
@@ -270,6 +321,42 @@ final class ControlTests: XCTestCase {
         try await screen.wait("environment") { composer.receiver?.name == "Home Mac" }
         try await screen.choose("Settings", from: "Home Mac")
         try await screen.wait("settings") { screen.sheet != nil }
+    }
+
+    @MainActor func testEffortFollowsADragTheOpenSliderAndVoiceOver() async throws {
+        let (composer, _) = try composer()
+        let screen = try show(ComposerView(composer: composer))
+        func efforts() -> [NSObject] { screen.elements.filter { $0.accessibilityLabel == "Reasoning effort" } }
+        func effort() -> String? { composer.draft.model?["effort"] }
+        try await screen.wait("effort") { efforts().count == 1 && composer.draft.target == project }
+        let control = try XCTUnwrap(efforts().first)
+        XCTAssertEqual(control.accessibilityValue, "High")
+        let frame = control.accessibilityFrame
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+
+        // One press and drag opens the slider, moves a level and closes it again.
+        try await screen.touch([center, CGPoint(x: center.x, y: center.y - 35)]) {
+            try await screen.wait("dragged level") { effort() == "low" && screen.sheet != nil }
+        }
+        try await screen.wait("closed slider") { screen.sheet == nil }
+
+        // A tap leaves the slider open, and a press on a level selects it.
+        try await screen.touch([center])
+        try await screen.wait("open slider") { screen.sheet != nil && efforts().count == 2 }
+        try await Task.sleep(for: .milliseconds(500))
+        let slider = try XCTUnwrap(efforts().last).accessibilityFrame
+        try await screen.touch([CGPoint(x: slider.midX, y: slider.maxY - 8)])
+        try await screen.wait("default level") { composer.draft.model == [:] }
+
+        // VoiceOver swipes stop at both ends.
+        for _ in 0..<2 { efforts().last?.accessibilityIncrement() }
+        try await screen.wait("raised level") { effort() == "low" }
+        for _ in 0..<2 { efforts().last?.accessibilityDecrement() }
+        try await screen.wait("lowered level") { composer.draft.model == [:] }
+        screen.window.rootViewController?.dismiss(animated: false)
+        try await screen.wait("closed slider") { screen.sheet == nil && efforts().count == 1 }
+        try await screen.press("Reasoning effort")
+        try await screen.wait("open slider") { screen.sheet != nil }
     }
 
     @MainActor func testTypingSavingAndSendingFromTheApp() async throws {
