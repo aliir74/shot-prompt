@@ -172,7 +172,7 @@ Uninstall: `launchctl bootout gui/$(id -u)/io.github.aliir74.shot-prompt`, then 
 
 ```sh
 swift test               # run the tests
-scripts/coverage.sh      # run them with coverage; fails below 100% of lines
+scripts/coverage.sh      # run them with coverage; fails if Core, Kit or Presentation is below 100% of lines
 ```
 
 The [Mac benchmark](scripts/mac-bench/README.md) times capture, typing, search and dispatch in offscreen AppKit panels with synthetic data.

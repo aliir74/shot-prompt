@@ -13,8 +13,6 @@ let runByLaunchAgent = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] =
 
 let controller = Controller(
     captureDirs: config.captureDirs, initialFolder: defaultFolder(), replyPasteboard: { .general })
-// Reduce Motion, read each time. Tests set both values.
-var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 let settingsMenu = SettingsMenu()
 let settingsWindow = SettingsWindow()
 

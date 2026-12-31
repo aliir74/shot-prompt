@@ -486,13 +486,13 @@ final class MacCaptureTests: PanelTestCase {
     @MainActor
     func testReducedMotionStopsTheSpinnerAndTheSlides() {
         _ = NSApplication.shared
-        let original = reduceMotion
-        defer { reduceMotion = original }
+        let original = Motion.reduced
+        defer { Motion.reduced = original }
         XCTAssertNil(ActivityView(coder: NSCoder()))
         XCTAssertNil(ModelBar(coder: NSCoder()))
         XCTAssertNil(PopupCell(coder: NSCoder()))
         for still in [true, false] {
-            reduceMotion = { still }
+            Motion.reduced = { still }
             let view = ActivityView()
             let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
             window.contentView = view

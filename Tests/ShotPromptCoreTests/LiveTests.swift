@@ -92,7 +92,7 @@ final class LiveTests: XCTestCase {
             "trusted=\(AXIsProcessTrusted()) screen=\(CGPreflightScreenCaptureAccess()) "
                 + "post=\(CGPreflightPostEventAccess()) active=\(NSApp.isActive) "
                 + "front=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none") "
-                + "motion=\(reduceMotion()) screens=\(NSScreen.screens.map(\.frame))")
+                + "motion=\(Motion.reduced()) screens=\(NSScreen.screens.map(\.frame))")
         XCTAssertTrue(AXIsProcessTrusted())
         XCTAssertFalse(NSScreen.screens.isEmpty)
     }
@@ -102,10 +102,10 @@ final class LiveTests: XCTestCase {
         _ = NSApplication.shared
         let display = Controller.Display.system
         let visible = try XCTUnwrap(NSScreen.main).visibleFrame
-        let original = reduceMotion
-        defer { reduceMotion = original }
+        let original = Motion.reduced
+        defer { Motion.reduced = original }
         for (still, takesKeys) in [(true, true), (false, false)] {
-            reduceMotion = { still }
+            Motion.reduced = { still }
             let icon = panel()
             display.icon(icon, visible, takesKeys)
             XCTAssertTrue(icon.isVisible)
@@ -149,7 +149,9 @@ final class LiveTests: XCTestCase {
                 captureDirs: [root], initialFolder: root.path, replyPasteboard: { NSPasteboard.withUniqueName() })
             released = owner
             owner.start()
+            let projects = owner.prefetchPicker(for: .claudeCode)
             pump(1.5)
+            XCTAssertNotNil(projects.data)
             for (type, x) in [(CGEventType.leftMouseDown, 900.0), (.leftMouseUp, 940.0)] {
                 CGEvent(
                     mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: 600),
@@ -235,10 +237,25 @@ final class LiveTests: XCTestCase {
         XCTAssertNotNil(owner.noticeTimer)
         owner.closeMirror()
 
-        var finished = false
-        Controller.dispatchSettle(["--thread", "none", "--settle"]) { _, _ in finished = true }
-        pump(10, until: { finished })
-        XCTAssertTrue(finished)
+        // Settling through the installed dispatcher, which a runner does not have.
+        _ = owner.prepareIcon(url, typeToOpen: true) {}
+        owner.expandPanel(destination: .command, present: owner.display.panel)
+        let start = try XCTUnwrap(mirrorStart(ok: true, output: "", target: thread.target, mirrors: true))
+        XCTAssertTrue(
+            owner.prepareMirror(
+                start, typed: "Ask", prompt: "Ask", started: Date(), toThread: true, sentTo: thread.target))
+        owner.updateReply(
+            ReplyView(phase: .done, markdown: "Reply", status: "Done", polling: false, offersOpen: false))
+        let reply = try XCTUnwrap(owner.field?.window as? PromptPanel)
+        XCTAssertTrue(try XCTUnwrap(reply.onSettleKey)())
+        func failed() -> Bool {
+            reply.contentView?.subviews.contains {
+                ($0 as? NSTextField)?.stringValue.contains("could not settle") == true
+            }
+                == true
+        }
+        pump(10, until: failed)
+        XCTAssertTrue(failed())
         XCTAssertEqual(controller.replyPasteboard(), .general)
     }
 

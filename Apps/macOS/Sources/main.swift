@@ -205,6 +205,9 @@ private final class CaptureGlowPanel: NSPanel {
     }
 }
 
+// Reduce Motion, read each time. Tests set both values.
+enum Motion { static var reduced: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion } }
+
 // Keep the glow outside the clickable panel so it never intercepts a click.
 private func animateCapture(_ panel: NSPanel, visible: NSRect) {
     RunLoop.main.add(captureTimer(panel, visible: visible, clock: { CACurrentMediaTime() }), forMode: .common)
@@ -497,7 +500,7 @@ final class ActivityView: NSView {
     // With Reduce Motion on, the spinner stands still.
     private func startSpinner() {
         guard window != nil else { return spinner.stopAnimation(nil) }
-        if reduceMotion() {
+        if Motion.reduced() {
             spinner.stopAnimation(nil)
         } else {
             spinner.startAnimation(nil)
@@ -537,7 +540,7 @@ final class ActivityView: NSView {
             style(l, line)
             moves.append((l, target))
         }
-        let still = reduceMotion()
+        let still = Motion.reduced()
         NSAnimationContext.runAnimationGroup(
             { ctx in
                 ctx.duration = still ? 0 : 0.35
@@ -1151,7 +1154,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         static let system = Self(
             icon: { p, visible, takesKeys in
                 p.orderFrontRegardless()
-                if !reduceMotion() {
+                if !Motion.reduced() {
                     animateCapture(p, visible: visible)
                 }
                 // With "Type on the icon" off, the keys stay with your app.

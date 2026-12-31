@@ -72,7 +72,7 @@ extension Controller {
         let f = field!
         f.insertText("Check totals", replacementRange: NSRange(location: 0, length: 0))
         openPopup()
-        pick(destination)
+        pick(destination, in: popup!)
         precondition(target == destination && popup == nil)
         var db: OpaquePointer?
         precondition(config.t3Database == home.appendingPathComponent("demo.db").path)
@@ -104,7 +104,7 @@ extension Controller {
         command("insertNewline:")
         precondition(popup == nil && target == next && f.isEditable)
         openPopup()
-        pick(destination)
+        pick(destination, in: popup!)
         let sql = "UPDATE orchestration_v2_projection_threads SET title='Updated totals' WHERE thread_id='demo-0'"
         precondition(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
         defer {
@@ -128,7 +128,7 @@ extension Controller {
         let unchanged = try Data(contentsOf: received)
         precondition(unchanged == original)
         openPopup()
-        pick(destination)
+        pick(destination, in: popup!)
         precondition(popup == nil && target == destination && searchPick?.title == "Updated totals")
         precondition(chip?.toolTip?.contains("Updated totals") == true)
         // A read begun before this choice, followed by a late peer list,

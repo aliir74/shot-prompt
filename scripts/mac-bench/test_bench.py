@@ -34,11 +34,16 @@ class PanelIsolationTests(unittest.TestCase):
             self.assertEqual(source.count("= recordKeyMonitor"), 1)
 
     def test_key_monitor_and_both_focus_checks_must_match_once(self):
-        for field in ("self.field", "field"):
+        panel_checks = (
+            ("self.field", "p.isKeyWindow", "pop.window.isKeyWindow"),
+            ("field", "p.isKeyWindow", "pop.window.isKeyWindow"),
+            ("field", "display.hasKeys(p)", "display.hasKeys(pop.window)"),
+        )
+        for field, panel, popup in panel_checks:
             lines = [
                 "NSEvent.addLocalMonitorForEvents(matching: .keyDown)",
-                f"p.isKeyWindow, let f = {field}",
-                "pop.window.isKeyWindow, let editor",
+                f"{panel}, let f = {field}",
+                f"{popup}, let editor",
             ]
             source = "\n".join(lines)
             self.assertEqual(

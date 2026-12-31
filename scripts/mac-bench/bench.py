@@ -112,8 +112,8 @@ def simulate_key_focus(code):
     # Preserve both the inline monitor in older revisions and the extracted handler.
     substitutions = (
         (r"NSEvent\.addLocalMonitorForEvents\(matching: \.keyDown\)", "recordKeyMonitor"),
-        (r"\bp\.isKeyWindow(?=, let f = (?:self\.)?field\b)", "testHasKeys"),
-        (r"\bpop\.window\.isKeyWindow(?=, let editor\b)", "testHasKeys"),
+        (r"\b(?:p\.isKeyWindow|display\.hasKeys\(p\))(?=, let f = (?:self\.)?field\b)", "testHasKeys"),
+        (r"\b(?:pop\.window\.isKeyWindow|display\.hasKeys\(pop\.window\))(?=, let editor\b)", "testHasKeys"),
     )
     for pattern, replacement in substitutions:
         code, count = re.subn(pattern, replacement, code)
