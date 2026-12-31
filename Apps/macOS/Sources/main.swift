@@ -4761,16 +4761,55 @@ func writeSetting(
     }
 }
 
-func toggleOpenAtLogin() {
-    do {
-        if SMAppService.mainApp.status == .enabled {
-            try SMAppService.mainApp.unregister()
-        } else {
-            try SMAppService.mainApp.register()
+struct LoginItem {
+    let enabled: () -> Bool
+    let register: () throws -> Void
+    let unregister: () throws -> Void
+
+    static let system = LoginItem(
+        enabled: { SMAppService.mainApp.status == .enabled },
+        register: { try SMAppService.mainApp.register() },
+        unregister: { try SMAppService.mainApp.unregister() })
+
+    private static let offeredKey = "loginItemOffered"
+
+    func toggle(defaults: UserDefaults) {
+        do {
+            if enabled() {
+                try unregister()
+                // A manual opt-out ends retries after a failed first registration.
+                defaults.set(true, forKey: Self.offeredKey)
+            } else {
+                // A copy in Downloads may still move to Applications.
+                try register()
+            }
+        } catch {
+            NSLog("ShotPrompt: open at login: %@", error.localizedDescription)
         }
-    } catch {
-        NSLog("ShotPrompt: open at login: %@", error.localizedDescription)
     }
+
+    func registerOnce(defaults: UserDefaults) {
+        guard !defaults.bool(forKey: Self.offeredKey) else { return }
+        do {
+            try register()
+            defaults.set(true, forKey: Self.offeredKey)
+        } catch {
+            NSLog("ShotPrompt: open at login: %@", error.localizedDescription)
+        }
+    }
+}
+
+func configureFirstLaunch(
+    defaults: UserDefaults, launchAgent: Bool, inApplications: Bool, bundled: Bool,
+    login: LoginItem, welcome: () -> Void
+) {
+    guard !launchAgent else { return }
+    if inApplications { login.registerOnce(defaults: defaults) }
+    let welcomedKey = "welcomed"
+    guard bundled, !defaults.bool(forKey: welcomedKey) else { return }
+    // From the disk image or Downloads, repeat the reminder until moved.
+    if inApplications { defaults.set(true, forKey: welcomedKey) }
+    welcome()
 }
 
 // The menu bar icon's menu: what each capture sends, and the apps that send
@@ -4780,8 +4819,10 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     private var item: NSStatusItem?
     private let defaults: UserDefaults
     private let center: NotificationCenter
+    private let login: LoginItem
 
-    init(defaults: UserDefaults = .standard, center: NotificationCenter = .default) {
+    init(defaults: UserDefaults = .standard, center: NotificationCenter = .default, login: LoginItem = .system) {
+        self.login = login
         self.defaults = defaults
         self.center = center
     }
@@ -4805,7 +4846,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         populate(
             menu, target: currentTarget(), dispatcher: config.dispatchBin,
-            installed: isInstalled, loginEnabled: runByLaunchAgent ? nil : SMAppService.mainApp.status == .enabled,
+            installed: isInstalled, loginEnabled: runByLaunchAgent ? nil : login.enabled(),
             accessibility: AXIsProcessTrusted, screenAccess: CGPreflightScreenCaptureAccess, applications: appsMenu)
     }
 
@@ -4932,7 +4973,7 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         _ = chooseProjectFolders()
     }
 
-    @objc private func flipLogin() { toggleOpenAtLogin() }
+    @objc private func flipLogin() { login.toggle(defaults: defaults) }
 
     @objc func openScreenRecording() {
         NSWorkspace.shared.open(
@@ -5059,16 +5100,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private let defaults: UserDefaults
     private let center: NotificationCenter
+    private let login: LoginItem
     private let write: (String, Bool, Bool, Bool) -> Void
 
     init(
         defaults: UserDefaults = .standard, center: NotificationCenter = .default,
+        login: LoginItem = .system,
         write: @escaping (String, Bool, Bool, Bool) -> Void = {
             writeSetting($0, on: $1, needsAX: $2, needsScreen: $3)
         }
     ) {
         self.defaults = defaults
         self.center = center
+        self.login = login
         self.write = write
     }
 
@@ -5080,7 +5124,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             ?? build(
                 menuOwner: settingsMenu, applications: settingsMenu.appsMenu, target: currentTarget,
                 installed: isInstalled,
-                loginEnabled: runByLaunchAgent ? nil : { SMAppService.mainApp.status == .enabled },
+                loginEnabled: runByLaunchAgent ? nil : login.enabled,
                 accessibility: AXIsProcessTrusted, screenAccess: CGPreflightScreenCaptureAccess)
         refresh()
         NSApp.activate(ignoringOtherApps: true)
@@ -5315,7 +5359,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func flipLogin(_ b: NSButton) {
-        toggleOpenAtLogin()
+        login.toggle(defaults: defaults)
         refresh()
     }
 }
@@ -5419,6 +5463,45 @@ enum ChatPaster {
     }
 }
 
+// Freeze receiver settings at launch, but resolve the current project list per request.
+struct MacReceiver {
+    let port: UInt16
+    private let context: ReceiverContext
+    private let phone: PhoneReceiver?
+
+    init?(config: Config, defaults: UserDefaults, imageDirectory: URL, probe: @escaping (String, String) -> Bool) {
+        guard
+            let settings = receiverSettings(
+                port: defaults.integer(forKey: receiverPortKey), token: defaults.string(forKey: receiverTokenKey))
+        else { return nil }
+        port = settings.port
+        phone = makePhoneReceiver(config)
+        context = ReceiverContext(
+            token: settings.token, defaultRoot: config.threadCwd,
+            projects: { allProjects(configuration: config, defaults: defaults) },
+            saveImage: imageSaver(dir: imageDirectory),
+            dispatch: { prompt, image, cwd in
+                dispatch(
+                    executable: config.dispatchBin, prompt: prompt, images: [image], cwd: cwd,
+                    environment: config.environment, home: config.home)
+            },
+            peers: (defaults.stringArray(forKey: receiverPeersKey) ?? [])
+                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) }.filter { !$0.isEmpty },
+            probe: { probe($0, settings.token) },
+            onLateDispatch: { ok, output in
+                NSLog(
+                    "ShotPrompt receiver: late dispatch %@: %@", ok ? "finished" : "failed",
+                    output.split(whereSeparator: \.isNewline).joined(separator: " | "))
+            })
+    }
+
+    func respond(_ request: HTTPRequest) -> HTTPResponse {
+        // Log arrival even when a dispatch hangs.
+        if request.path == "/shot" { NSLog("ShotPrompt receiver: %@ %@ arrived", request.method, request.path) }
+        return handle(request, context, phone: phone)
+    }
+}
+
 // build.sh's LaunchAgent starts this app and restarts it; it needs no login item.
 let runByLaunchAgent = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "io.github.aliir74.shot-prompt"
 
@@ -5432,27 +5515,15 @@ if NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bu
     exit(0)
 }
 pruneStaged(in: stagedRoot, now: Date(), maxAge: 24 * 3600)
-// The first launch from a download opens at login from then on; the menu turns it off.
-let loginItemOfferedKey = "loginItemOffered"
 let inApplications = isInApplicationsFolder(Bundle.main.bundlePath, home: config.home)
-if !runByLaunchAgent && inApplications && !UserDefaults.standard.bool(forKey: loginItemOfferedKey) {
-    do {
-        try SMAppService.mainApp.register()
-        // Only once it worked: a later launch tries again. Turning it off in the menu sticks.
-        UserDefaults.standard.set(true, forKey: loginItemOfferedKey)
-    } catch {
-        NSLog("ShotPrompt: open at login: %@", error.localizedDescription)
-    }
-}
 // Screenshots sent to a CLI or chat app go after a day, also while the app keeps running.
 let pruneTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
     pruneStaged(in: stagedRoot, now: Date(), maxAge: 24 * 3600)
 }
-// Said once, on the first launch outside the LaunchAgent: what to do, and where the settings are.
-let welcomedKey = "welcomed"
-if !runByLaunchAgent && Bundle.main.bundleIdentifier != nil && !UserDefaults.standard.bool(forKey: welcomedKey) {
-    // Run from the disk image or Downloads, it says so every launch until moved.
-    if inApplications { UserDefaults.standard.set(true, forKey: welcomedKey) }
+configureFirstLaunch(
+    defaults: .standard, launchAgent: runByLaunchAgent, inApplications: inApplications,
+    bundled: Bundle.main.bundleIdentifier != nil, login: .system
+) {
     // Once the run loop is up, so the alert comes forward like any app's.
     DispatchQueue.main.async {
         let alert = NSAlert()
@@ -5476,41 +5547,20 @@ let settingsWindow = SettingsWindow()
 // The phone receiver (ios/README.md): on only when receiverPort and
 // receiverToken are set. Read once at launch; restart the agent after a change.
 var receiver: ReceiverServer?
-if let settings = receiverSettings(
-    port: UserDefaults.standard.integer(forKey: receiverPortKey),
-    token: UserDefaults.standard.string(forKey: receiverTokenKey))
+if let endpoint = MacReceiver(
+    config: config, defaults: .standard,
+    imageDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("ShotPrompt-phone"),
+    probe: { probeReceiver($0, token: $1) })
 {
-    let phone = makePhoneReceiver(config)
-    let context = ReceiverContext(
-        token: settings.token, defaultRoot: config.threadCwd,
-        projects: { allProjects() },
-        saveImage: imageSaver(dir: FileManager.default.temporaryDirectory.appendingPathComponent("ShotPrompt-phone")),
-        dispatch: { prompt, image, cwd in
-            dispatch(
-                executable: config.dispatchBin, prompt: prompt, images: [image], cwd: cwd,
-                environment: config.environment, home: config.home)
-        },
-        peers: (UserDefaults.standard.stringArray(forKey: receiverPeersKey) ?? [])
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")) }.filter { !$0.isEmpty },
-        probe: { probeReceiver($0, token: settings.token) },
-        onLateDispatch: { ok, output in
-            NSLog(
-                "ShotPrompt receiver: late dispatch %@: %@", ok ? "finished" : "failed",
-                output.split(whereSeparator: \.isNewline).joined(separator: " | "))
-        })
     do {
         receiver = try ReceiverServer(
-            port: settings.port,
+            port: endpoint.port,
             onReply: { request, response in
                 NSLog("ShotPrompt receiver: %@", replyLogLine(request, response))
             },
-            handler: { request in
-                // Logged on arrival too, so a dispatch that hangs still leaves a trace.
-                if request.path == "/shot" { NSLog("ShotPrompt receiver: %@ %@ arrived", request.method, request.path) }
-                return handle(request, context, phone: phone)
-            })
+            handler: endpoint.respond)
         receiver?.start { error in
-            NSLog("ShotPrompt receiver on 127.0.0.1:%d: %@", Int(settings.port), error ?? "listening")
+            NSLog("ShotPrompt receiver on 127.0.0.1:%d: %@", Int(endpoint.port), error ?? "listening")
         }
     } catch {
         NSLog("ShotPrompt receiver could not start: %@", error.localizedDescription)

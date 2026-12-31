@@ -1968,3 +1968,79 @@ extension ReplyDBTests {
         }
     }
 }
+
+extension ReceiverHandleTests {
+    func testMacReceiverFreezesRoutingButLooksUpProjectsForEachShot() throws {
+        let root = try makeTempDir(self)
+        let suite = "ShotPromptTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let executable = root.appendingPathComponent("record-arguments")
+        let record = root.appendingPathComponent("arguments")
+        let script = #"""
+            #!/bin/sh
+            printf '%s\n' "$@" > "$RECORD"
+            echo 'http://127.0.0.1:3773/fixture/thread'
+            """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let config = Config(
+            environment: [
+                "SHOT_PROMPT_DISPATCH": executable.path, "RECORD": record.path,
+            ], home: root)
+        let images = root.appendingPathComponent("images")
+        var probes: [String] = []
+        func endpoint() -> MacReceiver? {
+            MacReceiver(config: config, defaults: defaults, imageDirectory: images) { url, token in
+                XCTAssertEqual(token, "secret")
+                probes.append(url)
+                return url == "https://second.invalid"
+            }
+        }
+        XCTAssertNil(endpoint())
+        defaults.set(8877, forKey: receiverPortKey)
+        XCTAssertNil(endpoint())
+        defaults.set("secret", forKey: receiverTokenKey)
+        defaults.set(
+            [" / ", " https://first.invalid/ ", "https://second.invalid///", "https://third.invalid"],
+            forKey: receiverPeersKey)
+        let receiver = try XCTUnwrap(endpoint())
+        defaults.set(0, forKey: receiverPortKey)
+        defaults.set("changed", forKey: receiverTokenKey)
+        defaults.set([String](), forKey: receiverPeersKey)
+        XCTAssertNil(endpoint())
+        XCTAssertEqual(receiver.port, 8877)
+        XCTAssertEqual(receiver.respond(request("GET", "/route", token: "changed")).status, 401)
+        XCTAssertTrue(probes.isEmpty)
+        let route = receiver.respond(request("GET", "/route"))
+        XCTAssertEqual(json(route)["url"], "https://second.invalid")
+        XCTAssertEqual(probes, ["https://first.invalid", "https://second.invalid"])
+        func projects() throws -> [String] {
+            let response = receiver.respond(request("GET", "/projects"))
+            XCTAssertEqual(response.status, 200)
+            return try JSONDecoder().decode([String].self, from: response.body)
+        }
+        XCTAssertFalse(try projects().contains("Example"))
+        let project = root.appendingPathComponent("Example")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+        defaults.set([project.path], forKey: recentFoldersKey)
+        XCTAssertTrue(try projects().contains("Example"))
+        let body = form([("prompt", nil, Data("@Example explain".utf8)), ("image", "capture.png", png)])
+        XCTAssertEqual(receiver.respond(request(token: nil, body: body)).status, 401)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: images.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+        let result = receiver.respond(request(body: body))
+        XCTAssertEqual(result.status, 200)
+        XCTAssertEqual(json(result)["appLink"], "t3code://threads/fixture/thread")
+        let files = try FileManager.default.contentsOfDirectory(at: images, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 1)
+        let saved = try XCTUnwrap(files.first)
+        XCTAssertEqual(try Data(contentsOf: saved), png)
+        let args = try String(contentsOf: record, encoding: .utf8).split(separator: "\n").map(String.init)
+        // Directory enumeration can resolve /var to /private/var.
+        let expectedImage = images.appendingPathComponent(saved.lastPathComponent)
+        XCTAssertEqual(expectedImage.resolvingSymlinksInPath(), saved.resolvingSymlinksInPath())
+        XCTAssertEqual(
+            args, ["--cwd", (project.path as NSString).standardizingPath, "--image", expectedImage.path, "explain"])
+    }
+}

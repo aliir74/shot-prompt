@@ -124,9 +124,22 @@ extension SettingsMenuTests {
     func testSettingsWindowRefreshAndActionsStayInSync() throws {
         let defaults = try isolatedDefaults()
         let center = NotificationCenter()
-        let menu = SettingsMenu(defaults: defaults, center: center)
+        var login = false
+        var denyRegistration = true
+        var denyRemoval = true
+        let service = LoginItem(
+            enabled: { login },
+            register: {
+                if denyRegistration { throw CocoaError(.fileWriteNoPermission) }
+                login = true
+            },
+            unregister: {
+                if denyRemoval { throw CocoaError(.fileWriteNoPermission) }
+                login = false
+            })
+        let menu = SettingsMenu(defaults: defaults, center: center, login: service)
         var writes: [String] = []
-        let owner = SettingsWindow(defaults: defaults, center: center) { key, on, ax, screen in
+        let owner = SettingsWindow(defaults: defaults, center: center, login: service) { key, on, ax, screen in
             writes.append(key)
             XCTAssertEqual(ax, key == ContextSettingKey.url)
             XCTAssertEqual(screen, key == ContextSettingKey.windowShot)
@@ -143,12 +156,11 @@ extension SettingsMenuTests {
         defaults.set([String](), forKey: ContextSettingKey.excludedApps)
         defaults.set(15, forKey: lastTargetMinutesKey)
         var granted = false
-        var login = false
         defaults.set(Target.clipboard.rawValue, forKey: targetKey)
         let window = owner.build(
             menuOwner: menu, applications: { ids in menu.appsMenu(ids, running: []) { $0 } },
             target: { Target(rawValue: defaults.string(forKey: targetKey) ?? "") ?? .command },
-            installed: { $0 == .clipboard || $0 == .command }, loginEnabled: { login },
+            installed: { $0 == .clipboard || $0 == .command }, loginEnabled: service.enabled,
             accessibility: { granted }, screenAccess: { granted })
         defer { withExtendedLifetime(owner) { window.close() } }
         XCTAssertFalse(window.isVisible)
@@ -166,6 +178,24 @@ extension SettingsMenuTests {
         let accessGrant = try button("Allow Accessibility…")
         let screenGrant = try button("Allow Screen Recording…")
         let startup = try button("Open at login")
+        XCTAssertEqual(startup.state, .off)
+        startup.performClick(nil)
+        XCTAssertFalse(login)
+        XCTAssertFalse(defaults.bool(forKey: "loginItemOffered"))
+        XCTAssertEqual(startup.state, .off, "Failed registration must restore the checkbox")
+        denyRegistration = false
+        startup.performClick(nil)
+        XCTAssertTrue(login)
+        XCTAssertFalse(defaults.bool(forKey: "loginItemOffered"))
+        XCTAssertEqual(startup.state, .on)
+        startup.performClick(nil)
+        XCTAssertTrue(login)
+        XCTAssertEqual(startup.state, .on)
+        XCTAssertFalse(defaults.bool(forKey: "loginItemOffered"))
+        denyRemoval = false
+        startup.performClick(nil)
+        XCTAssertFalse(login)
+        XCTAssertTrue(defaults.bool(forKey: "loginItemOffered"))
         XCTAssertEqual(startup.state, .off)
         XCTAssertFalse(query.isEnabled)
         XCTAssertEqual(query.state, .on)
@@ -319,5 +349,134 @@ extension SettingsMenuTests {
         XCTAssertFalse(defaults.bool(forKey: ContextSettingKey.app))
         XCTAssertEqual(defaults.integer(forKey: lastTargetMinutesKey), 15)
         XCTAssertEqual(defaults.stringArray(forKey: ContextSettingKey.excludedApps), ["second"])
+    }
+}
+
+extension SettingsMenuTests {
+    @MainActor
+    func testFirstLaunchRetriesRegistrationAndHonorsMenuOptOut() throws {
+        let defaults = try isolatedDefaults()
+        var registrations = 0
+        var enabled = false
+        var welcomes = 0
+        let service = LoginItem(
+            enabled: { enabled },
+            register: {
+                registrations += 1
+                if registrations == 1 { throw CocoaError(.fileWriteNoPermission) }
+                enabled = true
+            },
+            unregister: { enabled = false })
+        func start(agent: Bool = false, installed: Bool = true, bundled: Bool = true) {
+            configureFirstLaunch(
+                defaults: defaults, launchAgent: agent, inApplications: installed,
+                bundled: bundled, login: service
+            ) { welcomes += 1 }
+        }
+        start(agent: true)
+        start(installed: false, bundled: false)
+        XCTAssertEqual(registrations, 0)
+        XCTAssertEqual(welcomes, 0)
+        start(installed: false)
+        start(installed: false)
+        XCTAssertEqual(welcomes, 2)
+        XCTAssertEqual(registrations, 0)
+        start()
+        XCTAssertFalse(enabled)
+        XCTAssertEqual(welcomes, 3)
+        XCTAssertFalse(defaults.bool(forKey: "loginItemOffered"))
+        XCTAssertTrue(defaults.bool(forKey: "welcomed"))
+        start()
+        XCTAssertTrue(enabled)
+        XCTAssertEqual(registrations, 2)
+        XCTAssertTrue(defaults.bool(forKey: "loginItemOffered"))
+        let owner = SettingsMenu(defaults: defaults, login: service)
+        let menu = NSMenu()
+        owner.populate(
+            menu, target: .clipboard, dispatcher: "/fixture", installed: { _ in false },
+            loginEnabled: service.enabled(), accessibility: { true }, screenAccess: { true },
+            applications: { _ in NSMenu() })
+        let item = try XCTUnwrap(menu.item(withTitle: "Open at login"))
+        XCTAssertEqual(item.state, .on)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: owner, from: item))
+        XCTAssertFalse(enabled)
+        start()
+        XCTAssertFalse(enabled)
+        XCTAssertEqual(registrations, 2)
+        XCTAssertEqual(welcomes, 3)
+    }
+
+    @MainActor
+    func testManualLoginOptOutAfterFailedFirstLaunchSurvivesRestart() throws {
+        let defaults = try isolatedDefaults()
+        var enabled = false
+        var attempts = 0
+        let login = LoginItem(
+            enabled: { enabled },
+            register: {
+                attempts += 1
+                if attempts == 1 { throw CocoaError(.fileWriteNoPermission) }
+                enabled = true
+            },
+            unregister: { enabled = false })
+        func restart() {
+            configureFirstLaunch(
+                defaults: defaults, launchAgent: false, inApplications: true, bundled: true, login: login
+            ) {}
+        }
+        restart()
+        let owner = SettingsMenu(defaults: defaults, login: login)
+        let menu = NSMenu()
+        for expected in [true, false] {
+            owner.populate(
+                menu, target: .clipboard, dispatcher: "/fixture", installed: { _ in false },
+                loginEnabled: login.enabled(), accessibility: { true }, screenAccess: { true },
+                applications: { _ in NSMenu() })
+            let item = try XCTUnwrap(menu.item(withTitle: "Open at login"))
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: owner, from: item))
+            XCTAssertEqual(enabled, expected)
+        }
+        restart()
+        XCTAssertFalse(enabled)
+        XCTAssertEqual(attempts, 2)
+    }
+
+    @MainActor
+    func testEnablingBeforeMoveDoesNotSkipRegistrationInApplications() throws {
+        let defaults = try isolatedDefaults()
+        var registrations = 0
+        let login = LoginItem(
+            enabled: { false }, register: { registrations += 1 }, unregister: { XCTFail() })
+        login.toggle(defaults: defaults)
+        XCTAssertEqual(registrations, 1)
+        for _ in 0..<2 {
+            configureFirstLaunch(
+                defaults: defaults, launchAgent: false, inApplications: true, bundled: true, login: login
+            ) {}
+        }
+        XCTAssertEqual(registrations, 2)
+    }
+
+    @MainActor
+    func testOffscreenSettingsPanelClosesOnlyOnCommandW() throws {
+        _ = NSApplication.shared
+        let window = SettingsPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 400),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        func press(_ flags: NSEvent.ModifierFlags) throws -> Bool {
+            let event = try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w",
+                    isARepeat: false, keyCode: 13))
+            return window.performKeyEquivalent(with: event)
+        }
+        XCTAssertFalse(try press([]))
+        XCTAssertFalse(try press([.command, .shift]))
+        let closed = expectation(forNotification: NSWindow.willCloseNotification, object: window)
+        XCTAssertTrue(try press(.command))
+        wait(for: [closed], timeout: 1)
+        XCTAssertFalse(window.isVisible)
     }
 }
