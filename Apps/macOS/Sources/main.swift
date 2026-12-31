@@ -1928,7 +1928,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // exists (from readContext), so the chip may be missing.
     private func retarget() {
         let remembered = lastTarget.flatMap { previous in
-            let minutes = lastTargetMinutes(UserDefaults.standard.object(forKey: lastTargetMinutesKey))
+            let minutes = lastTargetMinutes(pickerSource.defaults.object(forKey: lastTargetMinutesKey))
             return rememberedTarget(previous, minutes: minutes, now: Date(), threads: threads, entries: entries)
         }
         target = resolveTarget(
@@ -3599,7 +3599,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         return true
     }
 
-    private func send(shift: Bool) {
+    func send(
+        shift: Bool,
+        presentNotice: @escaping @MainActor (Controller, String, SendTarget) -> Void = {
+            $0.showNotice($1, sentTo: $2)
+        }
+    ) {
         trace("send start")
         guard let url = image, let f = field else { return }
         guard f.isEditable, !settling, let typed = sendablePrompt(f.string) else { return }
@@ -3630,7 +3635,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let mirrors =
             app == .command && otherMac == nil
             && mirrorsReply(
-                setting: mirrorRepliesSetting(UserDefaults.standard.object(forKey: mirrorRepliesKey)),
+                setting: mirrorRepliesSetting(pickerSource.defaults.object(forKey: mirrorRepliesKey)),
                 shift: shift, app: app)
         let (cwd, thread) = sendArguments(sentTo, app: app, defaultRoot: resetFolder())
         f.isEditable = false
@@ -3643,7 +3648,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         setStatus(thread == nil ? "Launching…" : "Sending…")
         layoutStatus()
         if case .newThread = sentTo, app.usesProject {
-            UserDefaults.standard.set(rememberFolder(cwd, in: recentFolders()), forKey: recentFoldersKey)
+            let defaults = pickerSource.defaults
+            defaults.set(rememberFolder(cwd, in: recentFolders(in: defaults)), forKey: recentFoldersKey)
         }
         DispatchQueue.global().async { [deliveryServices] in
             let (ok, out) = Self.deliver(
@@ -3681,7 +3687,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                     self.panel?.animationBehavior = .none
                     self.dismiss()
                 case .notice(let text):
-                    self.showNotice(text, sentTo: sentTo)
+                    presentNotice(self, text, sentTo)
                 case .failure(let failure):
                     self.followUpSending = false
                     self.statusNoted = self.mirror != nil
@@ -3965,7 +3971,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let since = m.since
         let prompt = m.prompt
         let after = m.after
-        let db = config.t3Database
+        let db = pickerSource.configuration().t3Database
         mirrorQueue.async { [weak self] in
             let snapshot = loadReply(databasePath: db, threadID: thread, since: since, prompt: prompt, after: after)
             DispatchQueue.main.async {

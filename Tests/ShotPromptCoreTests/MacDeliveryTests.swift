@@ -77,9 +77,9 @@ final class TraceTests: XCTestCase {
     }
 }
 
-func isolatedDelivery(_ root: URL) -> Controller.DeliveryServices {
+func isolatedDelivery(_ root: URL, configuration: Config? = nil) -> Controller.DeliveryServices {
     Controller.DeliveryServices(
-        configuration: Config(environment: ["SHOT_PROMPT_DISPATCH": "/bin/echo"], home: root),
+        configuration: configuration ?? Config(environment: ["SHOT_PROMPT_DISPATCH": "/bin/echo"], home: root),
         staging: root.appendingPathComponent("staging"),
         copy: { _, _ in
             XCTFail("Unexpected clipboard access")
@@ -1706,5 +1706,265 @@ extension T3PasteTests {
         }
         XCTAssertEqual(result, 0)
         check(native)
+    }
+}
+
+extension ReplyDBTests {
+    @MainActor
+    private func commandDraft(database: String, board: NSPasteboard) throws -> (
+        Controller, PromptPanel, PromptTextView, UserDefaults
+    ) {
+        _ = NSApplication.shared
+        let root = try XCTUnwrap(dir)
+        let executable = root.appendingPathComponent("fixture-dispatch")
+        let script = #"""
+            #!/bin/sh
+            printf '%s\n' "$@" >> "$RECORD"
+            for argument in "$@"; do
+                if [ "$argument" = "reject" ]; then
+                    echo "fixture refused follow-up" >&2
+                    exit 1
+                fi
+            done
+            echo 'http://127.0.0.1:3773/fixture/t'
+            """#
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let configuration = Config(
+            environment: [
+                "SHOT_PROMPT_DISPATCH": executable.path, "SHOT_PROMPT_T3_DB": database,
+                "RECORD": root.appendingPathComponent("arguments").path,
+            ], home: root)
+        let services = isolatedDelivery(root, configuration: configuration)
+        let suite = "ShotPromptTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: mirrorRepliesKey)
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path },
+            pickerSource: .init(configuration: { configuration }, defaults: defaults),
+            deliveryServices: { services },
+            settleDispatch: { _, _ in XCTFail("Unexpected settle") })
+        let (panel, field) = owner.buildPromptPanel(
+            capture: root.appendingPathComponent("first.png"),
+            anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+        ) { _ in }
+        return (owner, panel, field, defaults)
+    }
+
+    private func recordedArguments() throws -> [String] {
+        try String(contentsOf: dir.appendingPathComponent("arguments"), encoding: .utf8)
+            .split(separator: "\n").map(String.init)
+    }
+
+    @MainActor
+    func testCommandPollsReplyAndRetriesFollowUpWithoutResendingOriginalCapture() throws {
+        let first = t3Timestamp(Date().addingTimeInterval(60))
+        let next = t3Timestamp(Date().addingTimeInterval(61))
+        let path = try makeDB(
+            schema + [
+                message("u1", run: "r1", at: first), run("r1", status: "completed"),
+                item(
+                    "a1", run: "r1", ordinal: 1, type: "assistant_message", status: "completed",
+                    payload: #"{"text":"First **answer**"}"#),
+                message("u2", run: "r2", at: next), run("r2", status: "completed"),
+                item(
+                    "a2", run: "r2", ordinal: 2, type: "assistant_message", status: "completed",
+                    payload: #"{"text":"Second answer"}"#),
+            ])
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let (owner, panel, field, defaults) = try commandDraft(database: path, board: board)
+        defer { owner.closeMirror() }
+        func submit(_ prompt: String) {
+            field.string = prompt
+            owner.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+            owner.send(shift: false) { _, _, _ in XCTFail("Unexpected notice") }
+            XCTAssertFalse(field.isEditable)
+        }
+        submit("  ask  ")
+        spin(until: { owner.mirror?.anchor?.id == "u1" }, timeout: 5)
+        let initial = try XCTUnwrap(owner.mirror)
+        XCTAssertEqual(initial.anchor?.id, "u1")
+        XCTAssertEqual(initial.threadID, "t")
+        XCTAssertFalse(initial.toThread)
+        XCTAssertEqual(initial.url?.absoluteString, "http://127.0.0.1:3773/fixture/t")
+        XCTAssertEqual(recentFolders(in: defaults), [(dir.path as NSString).standardizingPath])
+        XCTAssertEqual(owner.target, .thread(id: "t"))
+        let buttons = try XCTUnwrap(panel.contentView).subviews.compactMap { $0 as? NSButton }
+        let copy = try XCTUnwrap(buttons.first { $0.title == "Copy" })
+        let settle = try XCTUnwrap(buttons.first { $0.title == "Settle" })
+        XCTAssertFalse(settle.isHidden)
+        let extra = dir.appendingPathComponent("extra.png")
+        owner.replaceAttachments(context: CaptureContext(), images: [extra])
+        submit("reject")
+        XCTAssertTrue(settle.isHidden)
+        spin(until: { field.isEditable }, timeout: 5)
+        XCTAssertTrue(field.isEditable)
+        XCTAssertFalse(settle.isHidden)
+        XCTAssertEqual(field.string, "reject")
+        XCTAssertEqual(owner.mirror?.anchor, initial.anchor)
+        XCTAssertEqual(owner.mirror?.turns, [])
+        submit("ask")
+        spin(until: { owner.mirror?.anchor?.id == "u2" }, timeout: 5)
+        XCTAssertEqual(owner.mirror?.anchor?.id, "u2")
+        XCTAssertEqual(owner.mirror?.after, initial.anchor)
+        XCTAssertEqual(owner.mirror?.turns, [MirrorTurn(prompt: "ask", markdown: "First **answer**")])
+        XCTAssertTrue(field.isEditable)
+        XCTAssertEqual(field.string, "")
+        XCTAssertFalse(copy.isHidden)
+        XCTAssertTrue(copy.sendAction(copy.action, to: owner))
+        XCTAssertEqual(board.string(forType: .string), "Second answer")
+        let original = ["--cwd", dir.path, "--image", dir.appendingPathComponent("first.png").path, "ask"]
+        let follow = ["--thread", "t", "--cwd", dir.path, "--image", extra.path]
+        let expected = original + follow + ["reject"] + follow + ["ask"]
+        XCTAssertEqual(try recordedArguments(), expected)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isKeyWindow)
+    }
+
+    @MainActor
+    func testCommandPollPicksUpCompletionAfterFirstRead() throws {
+        let path = try makeDB(
+            ["PRAGMA journal_mode=WAL"] + schema + [
+                message("pending", run: "run", at: t3Timestamp(Date().addingTimeInterval(60))),
+                run("run", status: "running"),
+            ])
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let (owner, panel, field, defaults) = try commandDraft(database: path, board: board)
+        defer { owner.closeMirror() }
+        defaults.set(false, forKey: mirrorRepliesKey)
+        field.string = "ask"
+        owner.send(shift: true) { _, _, _ in XCTFail("Unexpected notice") }
+        spin(until: { owner.mirror?.anchor?.id == "pending" }, timeout: 5)
+        XCTAssertEqual(owner.mirror?.anchor?.id, "pending")
+        let buttons = try XCTUnwrap(panel.contentView).subviews.compactMap { $0 as? NSButton }
+        let copy = try XCTUnwrap(buttons.first { $0.title == "Copy" })
+        let settle = try XCTUnwrap(buttons.first { $0.title == "Settle" })
+        XCTAssertTrue(copy.isHidden)
+        XCTAssertTrue(settle.isHidden)
+        _ = try makeDB([
+            "PRAGMA busy_timeout=2000", "BEGIN",
+            item(
+                "finished", run: "run", ordinal: 1, type: "assistant_message", status: "completed",
+                payload: #"{"text":"Late reply"}"#),
+            "UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'run'", "COMMIT",
+        ])
+        spin(until: { !settle.isHidden }, timeout: 5)
+        XCTAssertFalse(settle.isHidden)
+        XCTAssertFalse(copy.isHidden)
+        XCTAssertTrue(copy.sendAction(copy.action, to: owner))
+        XCTAssertEqual(board.string(forType: .string), "Late reply")
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor
+    func testCommandLinkedSelectionSendsEnvironmentAndShowsNoticeWithoutPollingLocalReply() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let (owner, panel, field, defaults) = try commandDraft(database: makeDB(schema), board: board)
+        defer { owner.closeMirror() }
+        let remote = try selectLinkedResult(owner)
+        field.string = "Review this"
+        var announcement: String?
+        owner.send(shift: false) { controller, text, target in
+            XCTAssertEqual(target, remote.target)
+            controller.showNotice(text, sentTo: target, announce: { announcement = $0 }, reorder: { _ in })
+        }
+        spin(until: { owner.noticeTimer != nil }, timeout: 5)
+        XCTAssertEqual(announcement, "Added to Review · Demo on Other Mac")
+        XCTAssertNil(owner.mirror)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(recentFolders(in: defaults).isEmpty)
+        XCTAssertEqual(
+            try recordedArguments(),
+            [
+                "--thread", "t", "--environment", "peer", "--cwd", dir.path, "--image",
+                dir.appendingPathComponent("first.png").path, "Review this",
+            ])
+        owner.noticeTimer?.fire()
+        XCTAssertNil(owner.field)
+    }
+
+    @MainActor
+    private func selectLinkedResult(_ owner: Controller) throws -> OpenThread {
+        let listing = LinkedThreadListing(
+            ok: true,
+            output:
+                #"[{"environmentId":"peer","environment":"Other Mac","id":"t","title":"Review","project":"Demo","updatedAt":""}]"#
+        )
+        let remote = try XCTUnwrap(listing.rows.first)
+        let popup = try XCTUnwrap(owner.preparePopup())
+        popup.results = [remote]
+        popup.onPick(.target(remote.target))
+        XCTAssertEqual(owner.target, remote.target)
+        return remote
+    }
+
+    @MainActor
+    func testCommandLateSuccessRemembersLinkedHitWithoutTouchingReplacementDraft() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let (owner, _, field, defaults) = try commandDraft(database: makeDB(schema), board: board)
+        defer { owner.closeMirror() }
+        defaults.set(10, forKey: lastTargetMinutesKey)
+        let remote = try selectLinkedResult(owner)
+        field.string = "Send original"
+        owner.send(shift: false) { _, _, _ in XCTFail("Retired editor displayed a notice") }
+        // Replace the editor before the asynchronous delivery can return to the main queue.
+        owner.closeMirror()
+        func reopen() -> PromptTextView {
+            owner.buildPromptPanel(
+                capture: dir.appendingPathComponent("first.png"),
+                anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+                visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+            ) { _ in }.1
+        }
+        let replacement = reopen()
+        replacement.string = "Leave this alone"
+        let popup = try XCTUnwrap(owner.preparePopup())
+        spin(until: { popup.cachedLinked().contains(remote) }, timeout: 5)
+        XCTAssertEqual(popup.cachedLinked(), [remote])
+        XCTAssertTrue(owner.field === replacement)
+        XCTAssertEqual(replacement.string, "Leave this alone")
+        XCTAssertTrue(replacement.isEditable)
+        XCTAssertEqual(owner.target, .newThread(root: dir.path))
+        XCTAssertNil(owner.noticeTimer)
+        XCTAssertNil(owner.mirror)
+        owner.closeMirror()
+        let fresh = reopen()
+        owner.linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: fresh, lastAtStart: nil)
+        XCTAssertEqual(owner.threads, [remote])
+        XCTAssertEqual(owner.target, remote.target)
+        owner.closeMirror()
+        defaults.set(0, forKey: lastTargetMinutesKey)
+        let unremembered = reopen()
+        owner.linkedThreadsArrived(LinkedThreadListing(ok: true, output: "[]"), for: unremembered, lastAtStart: nil)
+        XCTAssertEqual(owner.threads, [remote])
+        XCTAssertEqual(owner.target, .newThread(root: dir.path))
+        XCTAssertEqual(try recordedArguments().last, "Send original")
+    }
+
+    @MainActor
+    func testCommandNewThreadClosesWhenShiftMatchesMirrorSetting() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let path = try makeDB(schema)
+        for enabled in [true, false] {
+            let (owner, panel, field, defaults) = try commandDraft(database: path, board: board)
+            defer { owner.closeMirror() }
+            defaults.set(enabled, forKey: mirrorRepliesKey)
+            field.string = enabled ? "Shift to open separately" : "Open separately"
+            let typed = field.string
+            owner.send(shift: enabled) { _, _, _ in XCTFail("Unexpected notice") }
+            spin(until: { owner.field == nil }, timeout: 5)
+            XCTAssertNil(owner.field)
+            XCTAssertNil(owner.mirror)
+            XCTAssertEqual(defaults.bool(forKey: mirrorRepliesKey), enabled)
+            XCTAssertEqual(try recordedArguments().last, typed)
+            XCTAssertFalse(panel.isVisible)
+        }
     }
 }
