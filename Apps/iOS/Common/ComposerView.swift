@@ -455,6 +455,8 @@ private struct EffortControl: View {
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 EffortSlider(stops: stops, standard: standard, stop: $stop)
                     .presentationCompactAdaptation(.popover)
+                    // The Share Extension otherwise follows the source app's appearance.
+                    .preferredColorScheme(.dark)
             }
             .sensoryFeedback(.selection, trigger: stop)
             .accessibilityElement(children: .ignore)
