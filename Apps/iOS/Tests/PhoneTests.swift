@@ -39,11 +39,15 @@ final class PhoneTests: XCTestCase {
         let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
         let copy = try Recording.copy(url)
         let file = try FileHandle(forWritingTo: copy.url)
-        try file.truncate(atOffset: UInt64(PhoneShot.maxBytes))
+        // The file alone fits. The first frame pushes the request past the cap.
+        let size = PhoneShot.maxBytes / 4 * 3 - 1024
+        XCTAssertTrue(Recording.fits(frames: [], videoSizes: [size]))
+        try file.truncate(atOffset: UInt64(size))
         try file.close()
         let result = try await copy.consume(limit: 1)
         XCTAssertEqual(result.frames.count, 1)
         XCTAssertNil(result.original)
+        XCTAssertFalse(result.unsupportedFormat)
     }
 
     func testRecordingReservesSpaceForLaterSelections() {
@@ -1341,6 +1345,8 @@ extension PhoneTests {
         draft.context = ["Shared page", "More context"]
         draft.images = [Data([1])]
         let file = draft.file(in: folder)
+        try draft.save(in: folder)
+        draft.append(.init(frames: [Data([2])], original: Data(count: 2_000_000)))
         try draft.save(in: folder)
         let first = SavedRow.summary(file)
         XCTAssertEqual(first.title, draft.prompt)

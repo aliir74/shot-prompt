@@ -15,6 +15,7 @@ struct Draft: Codable, Identifiable {
         var id = UUID()
         var frames: Range<Int>
         let original: Data?
+        let unsupportedFormat: Bool
         var include = false
     }
     var clips: [Clip]?
@@ -26,7 +27,12 @@ struct Draft: Codable, Identifiable {
     mutating func append(_ recording: Recording.Import) {
         let start = images.count
         images += recording.frames
-        clips = (clips ?? []) + [Clip(frames: start..<images.count, original: recording.original)]
+        clips =
+            (clips ?? []) + [
+                Clip(
+                    frames: start..<images.count, original: recording.original,
+                    unsupportedFormat: recording.unsupportedFormat)
+            ]
     }
 
     mutating func appendCapture(_ incoming: Draft) {
@@ -202,6 +208,20 @@ struct Recording: Transferable {
     struct Import {
         let frames: [Data]
         let original: Data?
+        var unsupportedFormat = false
+    }
+
+    // Each attachment is base64 encoded separately. Include its padding.
+    // The receiver client also checks the complete JSON with text and destination.
+    static func fits(frames: [Data], videoSizes: [Int]) -> Bool {
+        (frames.map(\.count) + videoSizes).reduce(0) { $0 + 4 * (($1 + 2) / 3) } < PhoneShot.maxBytes
+    }
+
+    static func prepared(frames: [Data], bytes: Data) -> Import {
+        guard PhoneShot.videoExtension(bytes) != nil else {
+            return Import(frames: frames, original: nil, unsupportedFormat: true)
+        }
+        return Import(frames: frames, original: bytes)
     }
 
     func consume(limit: Int) async throws -> Import {
@@ -234,12 +254,12 @@ struct Recording: Transferable {
             guard CGImageDestinationFinalize(output) else { throw Problem("Could not prepare recording frames.") }
             frames.append(data as Data)
         }
-        // Larger movies cannot fit even before the JPEGs and JSON envelope.
+        // The clip always travels with its sampled frames.
         // Never load an unbounded recording into the Share Extension.
         guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-            size <= PhoneShot.maxBytes / 4 * 3
+            size < PhoneShot.maxBytes, fits(frames: frames, videoSizes: [size])
         else { return Import(frames: frames, original: nil) }
         let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-        return Import(frames: frames, original: PhoneShot.videoExtension(bytes) == nil ? nil : bytes)
+        return prepared(frames: frames, bytes: bytes)
     }
 }

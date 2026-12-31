@@ -254,8 +254,12 @@ struct ComposerView: View {
                         }
                     }.disabled(locked).padding(.horizontal, 8)
                 } else {
-                    Label("Still frames only. For video, share a shorter MOV or MP4.", systemImage: "film")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Label(
+                        clip.unsupportedFormat
+                            ? "Still frames only. Export the video as a compatible MOV or MP4."
+                            : "Still frames only. Trim the video to fit the 25 MB limit.", systemImage: "film"
+                    )
+                    .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }

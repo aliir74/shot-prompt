@@ -253,7 +253,10 @@ final class ControlTests: XCTestCase {
         composer.includeVideo(try XCTUnwrap(composer.draft.clips?.first?.id)).wrappedValue = true
         try await screen.wait("audio warning") { screen.labels.contains { $0.contains("Includes audio") } }
         composer.draft.append(.init(frames: [Self.image], original: nil))
-        try await screen.wait("size hint") { screen.labels.contains { $0.contains("shorter MOV") } }
+        try await screen.wait("size hint") { screen.labels.contains { $0.contains("Trim the video") } }
+        composer.draft = Draft()
+        composer.draft.append(Recording.prepared(frames: [Self.image], bytes: Data("unsupported".utf8)))
+        try await screen.wait("format hint") { screen.labels.contains { $0.contains("compatible MOV") } }
     }
 
     @MainActor func testGalleryPreviewsAndRemovesTheVisibleImage() async throws {

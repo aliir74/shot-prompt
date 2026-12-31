@@ -363,7 +363,7 @@ final class Composer: ObservableObject {
         // Reject oversized combinations before building a large plist and
         // base64 request in the memory-constrained Share Extension.
         if let videos = shot.videos,
-            (shot.images + videos).reduce(0, { $0 + $1.count }) >= PhoneShot.maxBytes / 4 * 3
+            !Recording.fits(frames: shot.images, videoSizes: videos.map(\.count))
         {
             error = "Trim the video or turn it off to fit the 25 MB request limit."
             return

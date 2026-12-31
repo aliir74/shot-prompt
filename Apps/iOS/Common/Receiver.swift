@@ -119,7 +119,9 @@ struct Receiver: Codable, Equatable {
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let data = try JSONEncoder().encode(input)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = try encoder.encode(input)
         guard data.count <= PhoneShot.maxBytes else {
             throw Rejection(
                 message: route == .sendVideo
