@@ -14,3 +14,4 @@ jobs:
       - run: bash .github/phone.sh
         if: ${{ !cancelled() }}
       - run: python3 .github/coverage_gate.py check coverage-summary.json
+        if: ${{ !cancelled() }}

@@ -534,7 +534,8 @@ final class MacCaptureTests: PanelTestCase {
                 reading()
             })
         let thread = OpenThread(id: "t", title: "Notes", project: "Demo")
-        for (mirrors, duringRead) in [(false, false), (true, false), (true, true)] {
+        // A stalled Mac can miss the gap between two reads, so close there three times.
+        for (mirrors, duringRead) in [(false, false), (true, false), (true, false), (true, false), (true, true)] {
             defaults.set(mirrors, forKey: mirrorRepliesKey)
             let (_, field) = open(owner)
             field.string = "Ask"

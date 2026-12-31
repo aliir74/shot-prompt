@@ -70,6 +70,11 @@ import XCTest
         _ item: String, from menu: String, file: StaticString = #filePath, line: UInt = #line
     ) async throws {
         try await press(menu, file: file, line: line)
+        try await pick(item, file: file, line: line)
+    }
+
+    // Selects an item in the menu that is open.
+    func pick(_ item: String, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await wait(item, file: file, line: line) {
             for case let menu as UIContextMenuInteraction in views(UIView.self).flatMap(\.interactions) {
                 var action: UIAction?
@@ -88,6 +93,20 @@ import XCTest
             }
             return false
         }
+    }
+
+    // Where the frontmost element whose label starts this way comes to rest. During a sheet's
+    // animation its frame already reads as final, but touches do not reach it yet.
+    func frame(_ label: String, file: StaticString = #filePath, line: UInt = #line) async throws -> CGRect {
+        var (last, steady) = (CGRect.null, 0)
+        try await wait(label, file: file, line: line) {
+            let now = elements.last { $0.accessibilityLabel?.hasPrefix(label) == true }?.accessibilityFrame ?? .null
+            let moving = sheet.map { $0.isBeingPresented || $0.transitionCoordinator != nil } ?? false
+            steady = now == last && !now.isEmpty && !moving ? steady + 1 : 0
+            last = now
+            return steady > 8
+        }
+        return last
     }
 
     // Presses at the first point, moves through the others, then lifts. SwiftUI cannot be handed
@@ -435,14 +454,11 @@ final class ControlTests: XCTestCase {
             }
         }
         try await screen.wait("rows") { row("Keep") != nil && row("Discard") != nil }
-        let actions = screen.elements.filter { $0.accessibilityCustomActions?.isEmpty == false }
-        let delete = try XCTUnwrap(
-            actions.first { $0.accessibilityLabel?.hasPrefix("Discard") == true }?.accessibilityCustomActions?.first)
-        if let handler = delete.actionHandler {
-            _ = handler(delete)
-        } else {
-            _ = (delete.target as? NSObject)?.perform(delete.selector, with: delete)
-        }
+        // iOS versions describe the Delete action differently, so swipe and tap as a person does.
+        let (discard, right) = (try await screen.frame("Discard"), screen.window.bounds.width - 40)
+        try await screen.touch(stride(from: right, to: right - 200, by: -20).map { CGPoint(x: $0, y: discard.midY) })
+        let delete = try await screen.frame("Delete")
+        try await screen.touch([CGPoint(x: delete.midX, y: delete.midY)])
         try await screen.wait("deleted row") { composer.files.count == 1 }
         XCTAssertEqual(row("Keep")?.accessibilityActivate(), true)
         try await screen.wait("loaded draft") { composer.draft.id == first.id && screen.sheet == nil }
@@ -456,7 +472,10 @@ final class ControlTests: XCTestCase {
         let screen = try show(ComposerView(composer: composer))
         try await screen.press("Settings")
         try await screen.wait("address") { screen.views(UITextField.self).count == 2 }
-        try await screen.choose("Home Mac", from: "Default environment, Work Mac")
+        // On iOS 18 only a real tap opens this row's menu.
+        let picker = try await screen.frame("Default environment, Work Mac")
+        try await screen.touch([CGPoint(x: picker.midX, y: picker.midY)])
+        try await screen.pick("Home Mac")
         try await screen.wait("default environment") { composer.defaultReceiver?.name == "Home Mac" }
         try await screen.press("Test and connect")
         try await screen.wait("saved connection") { screen.sheet == nil }
@@ -515,7 +534,9 @@ final class ControlTests: XCTestCase {
         let opened = await scene.open(try XCTUnwrap(URL(string: "shot-prompt-missing://x")))
         XCTAssertFalse(opened)
         _ = Composer(connection: nil).store()
-        XCTAssertEqual(try? CaptureIntent.folder(), try? Draft.folder)
+        // The test app may have no shared folder. Then both must fail the same way.
+        XCTAssertEqual(
+            String(describing: Result { try CaptureIntent.folder() }), String(describing: Result { try Draft.folder }))
         #if compiler(>=6.2)
             if #available(iOS 26, *) { XCTAssertTrue(CaptureIntent.supportedModes.contains(.background)) }
         #endif
