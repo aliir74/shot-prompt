@@ -1155,6 +1155,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
+    private let liveFn: () -> Bool
     private let settleDispatch: SettleDispatch
     private let deliveryServices: () -> DeliveryServices
     private let validateLocalThread: (OpenThread) -> ThreadValidation
@@ -1173,8 +1174,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         presentPreview: @escaping (NSPopover, NSView) -> Void = { pop, view in
             pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
         },
+        liveFn: @escaping () -> Bool = { NSEvent.modifierFlags.contains(.function) },
         settleDispatch: @escaping SettleDispatch = Controller.dispatchSettle
     ) {
+        self.liveFn = liveFn
         self.settleDispatch = settleDispatch
         self.deliveryServices = deliveryServices
         self.validateLocalThread = validateLocalThread
@@ -1255,7 +1258,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var menuOpen = false
     private var menuObservers: [NSObjectProtocol] = []
     private var image: URL?
-    private var idleTimer: Timer?
+    private(set) var idleTimer: Timer?
     private var keyMonitor: Any?
     private var fnMonitor: Any?
     struct Dictation {
@@ -1437,15 +1440,17 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             _ = Self.dictationMicLive()
         }
         mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] e in
-            guard let self else { return }
-            let point = NSEvent.mouseLocation
-            if e.type == .leftMouseDown {
-                self.mouseDown = point
-                return
-            }
-            if let down = self.mouseDown, hypot(point.x - down.x, point.y - down.y) >= 2 {
-                self.drag = (down, point, Date())
-            }
+            self?.recordMouse(down: e.type == .leftMouseDown, point: NSEvent.mouseLocation, now: Date())
+        }
+    }
+
+    func recordMouse(down: Bool, point: CGPoint, now: Date) {
+        if down {
+            mouseDown = point
+            return
+        }
+        if let start = mouseDown, hypot(point.x - start.x, point.y - start.y) >= 2 {
+            drag = (start, point, now)
         }
     }
 
@@ -2473,11 +2478,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         return p
     }
 
-    private func showIcon(_ url: URL) {
-        let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
-        let p = prepareIcon(url, typeToOpen: typeToOpen) { [weak self] in self?.expand() }
-        prefetch = PickerPrefetch()
-        let mouse = NSEvent.mouseLocation
+    func positionIcon(_ p: PromptPanel, for url: URL, mouse: CGPoint) -> NSScreen {
         // The capture's region, back in screen coordinates (topLeft flips both ways).
         let capture = NSScreen.screens.first.flatMap { primary in
             captureRegion(of: url).map { topLeft($0, primaryHeight: primary.frame.height) }
@@ -2491,6 +2492,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         p.setFrameOrigin(iconOrigin(capture: capture, mouse: mouse, visible: screen.visibleFrame))
 
         iconAnchor = p.frame
+        return screen
+    }
+
+    private func showIcon(_ url: URL) {
+        let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
+        let p = prepareIcon(url, typeToOpen: typeToOpen) { [weak self] in self?.expand() }
+        prefetch = PickerPrefetch()
+        let screen = positionIcon(p, for: url, mouse: NSEvent.mouseLocation)
         p.orderFrontRegardless()
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             animateCapture(p, visible: screen.visibleFrame)
@@ -2504,46 +2513,26 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
         fnMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self, !self.menuOpen else { return event }
-            let action = fnAction(
-                keyCode: event.keyCode, fnDown: event.modifierFlags.contains(.function),
-                onIcon: self.icon != nil,
-                typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
-            switch self.dictation.handle(action, now: Date(), hasText: self.hasText) {
-            case .none: break
-            case .expand: self.expand()
-            case .armIdle(let delay): self.armIdle(delay)
-            }
+            self.handleFn(
+                keyCode: event.keyCode, down: event.modifierFlags.contains(.function), now: Date(),
+                typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)),
+                expand: self.expand)
             return event
         }
         micTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            if self.dictation.sample(
-                live: Self.dictationMicLive(), now: Date(), onIcon: self.icon != nil,
-                typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)))
-            {
-                self.expand()
-            }
+            self.handleMic(
+                live: Self.dictationMicLive(), now: Date(),
+                typeToOpen: typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey)),
+                expand: self.expand)
         }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let self else { return }
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            switch activationAction(
-                activatedPID: app?.processIdentifier, activatedBundleID: app?.bundleIdentifier,
-                ownPID: ProcessInfo.processInfo.processIdentifier,
-                returnToPID: self.returnTo?.processIdentifier,
-                panelOpen: self.panel != nil, iconOpen: self.icon != nil,
-                iconTimeLeft: self.idleTimer?.fireDate.timeIntervalSinceNow ?? 0,
-                dictating: self.dictating)
-            {
-            case .none: break
-            case .clearReturn: self.returnTo = nil
-            case .dismissIfEmpty:
-                self.closePopup(refocus: false)
-                self.dismissIfEmpty()
-            case .shortenIcon(let seconds): self.armIdle(seconds)
-            }
+            self.handleActivation(
+                pid: app?.processIdentifier, bundleID: app?.bundleIdentifier, holding: self.dictating)
         }
         armIdle(iconSeconds)
         // After the icon is drawn, so it does not wait for this.
@@ -2552,6 +2541,36 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             trace("spare start")
             defer { trace("spare end") }
             self.spare = Self.panelShell()
+        }
+    }
+
+    func handleFn(keyCode: UInt16, down: Bool, now: Date, typeToOpen: Bool, expand: () -> Void) {
+        let action = fnAction(keyCode: keyCode, fnDown: down, onIcon: icon != nil, typeToOpen: typeToOpen)
+        switch dictation.handle(action, now: now, hasText: hasText) {
+        case .none: break
+        case .expand: expand()
+        case .armIdle(let delay): armIdle(delay)
+        }
+    }
+
+    func handleMic(live: Bool, now: Date, typeToOpen: @autoclosure () -> Bool, expand: () -> Void) {
+        if dictation.sample(live: live, now: now, onIcon: icon != nil, typeToOpen: typeToOpen()) {
+            expand()
+        }
+    }
+
+    func handleActivation(pid: Int32?, bundleID: String?, holding: Bool) {
+        switch activationAction(
+            activatedPID: pid, activatedBundleID: bundleID, ownPID: ProcessInfo.processInfo.processIdentifier,
+            returnToPID: returnTo?.processIdentifier, panelOpen: panel != nil, iconOpen: icon != nil,
+            iconTimeLeft: idleTimer?.fireDate.timeIntervalSinceNow ?? 0, dictating: holding)
+        {
+        case .none: break
+        case .clearReturn: returnTo = nil
+        case .dismissIfEmpty:
+            closePopup(refocus: false)
+            dismissIfEmpty()
+        case .shortenIcon(let seconds): armIdle(seconds)
         }
     }
 
@@ -2637,6 +2656,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // Opens the prompt panel where the icon was.
     private func expand() {
+        expandPanel(destination: currentTarget()) { p in
+            p.orderFrontRegardless()
+            p.makeKey()
+        }
+    }
+
+    func expandPanel(destination: @autoclosure () -> Target, present: (PromptPanel) -> Void) {
         guard let i = icon, let url = image else { return }
         let anchor = iconAnchor
         // Already queued key events refer to the icon by window number.
@@ -2646,7 +2672,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         i.keyable = false
         i.ignoresMouseEvents = true
         for window in (i.childWindows ?? []) + [i] { window.alphaValue = 0 }
-        let app = currentTarget()
+        let app = destination()
         var usedPrefetch = false
         let (p, f) = buildPromptPanel(
             capture: url, anchor: anchor, visible: (i.screen ?? NSScreen.main!).visibleFrame,
@@ -2657,8 +2683,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         applyContext()
         if usedPrefetch { refreshRecents() }
         trace("expand laid out")
-        p.orderFrontRegardless()
-        p.makeKey()
+        present(p)
         p.makeFirstResponder(f)
         finishHandoff(i)
 
@@ -3057,6 +3082,10 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         p.addChildWindow(pop.window, ordered: .above)
         pop.window.makeKey()
         pop.window.makeFirstResponder(pop.search)
+        observePopupFocus(pop)
+    }
+
+    func observePopupFocus(_ pop: TargetPopup) {
         popupObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: pop.window, queue: .main
         ) { [weak self, weak pop] _ in
@@ -3097,10 +3126,12 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // You clicked somewhere else: the popup goes, and the panel too when it
     // is empty and did not get the keys.
     private func popupLostKey() {
+        let opened = panel
         popupClosedAt = Date()
         closePopup(refocus: false)
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let p = self.panel, self.popup == nil, !p.isKeyWindow else { return }
+        // A newer capture can replace the draft before AppKit finishes moving focus.
+        DispatchQueue.main.async { [weak self, weak opened] in
+            guard let self, let opened, self.panel === opened, self.popup == nil, !opened.isKeyWindow else { return }
             self.dismissIfEmpty()
         }
     }
@@ -3380,7 +3411,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     // The Fn flag is also read live, in case the dictation app keeps the
     // Fn events from reaching this panel.
     private var dictating: Bool {
-        dictation.holds(liveFn: NSEvent.modifierFlags.contains(.function), now: Date())
+        dictation.holds(liveFn: liveFn(), now: Date())
     }
 
     // Whether a dictation app (Wispr Flow) is recording from the microphone.
@@ -4607,6 +4638,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         sentLabel = nil
         closeButton = nil
         closePopup(refocus: false)
+        popupClosedAt = nil
         noticeTimer?.invalidate()
         noticeTimer = nil
         sent = false

@@ -154,7 +154,7 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     for condition in ("chip != nil", "let pop = preparePopup()"):
         code = code.replace(f"guard let p = panel, {condition}", f"guard panel != nil, {condition}")
     code = code.replace("panel?.removeChildWindow(pop.window)", "()")
-    code = code.replace("animateCapture(p, visible: screen.visibleFrame)", "()")
+    code = code.replace("animateCapture(p, visible: screen.visibleFrame)", "_ = screen")
     code = re.sub(r"NSAccessibility\.post\(\s*element:", "if false { NSAccessibility.post(element:", code)
     code = code.replace("NSAccessibilityPriorityLevel.high.rawValue])", "NSAccessibilityPriorityLevel.high.rawValue]) }")
     code = code.replace("    private var pending = 0", "    fileprivate var pending = 0")

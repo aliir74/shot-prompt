@@ -24,6 +24,8 @@ class PanelIsolationTests(unittest.TestCase):
             source = (folder / "Apps/macOS/Sources/main.swift").read_text()
             self.assertIn("Self.warmUp()", source)
             self.assertFalse("orderFrontRegardless" in source)
+            self.assertNotIn("animateCapture(p,", source)
+            self.assertIn("_ = screen\n", source)
             self.assertEqual(source.count("testHasKeys, let f = "), 1)
             self.assertEqual(source.count("testHasKeys, let editor"), 1)
             self.assertEqual(source.count("= recordKeyMonitor"), 1)

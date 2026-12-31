@@ -1495,3 +1495,216 @@ extension T3PasteTests {
         XCTAssertFalse(panel.isKeyWindow)
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testIconHandoffKeepsTypedDraftThroughFocusChanges() throws {
+        let app = NSApplication.shared
+        let original = app.keyWindow
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path },
+            liveFn: { false })
+        defer { owner.closeMirror() }
+        var presented: [PromptPanel] = []
+        func expand() {
+            owner.expandPanel(destination: .clipboard) { presented.append($0) }
+        }
+        expand()
+        XCTAssertTrue(presented.isEmpty)
+        let icon = owner.prepareIcon(url, typeToOpen: true, onExpand: expand)
+        let event = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: icon.windowNumber,
+                context: nil, characters: "h", charactersIgnoringModifiers: "h", isARepeat: false, keyCode: 4))
+        XCTAssertNil(owner.handleKey(event, expand: expand, forward: { _ in XCTFail("Forwarded draft input") }))
+        let panel = try XCTUnwrap(presented.first)
+        let field = try XCTUnwrap(owner.field)
+        XCTAssertTrue(panel.firstResponder === field)
+        XCTAssertEqual(field.string, "h")
+        XCTAssertTrue(icon.ignoresMouseEvents)
+        XCTAssertFalse(icon.canBecomeKey)
+        XCTAssertEqual(icon.alphaValue, 0)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(app.keyWindow === original)
+        expand()
+        XCTAssertEqual(presented.count, 1)
+        // A queued key for a hidden icon cannot type into a panel that never became key.
+        XCTAssertTrue(
+            owner.handleKey(event, expand: expand, forward: { _ in XCTFail("Forwarded stale input") }) === event)
+        XCTAssertEqual(field.string, "h")
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: panel)
+        owner.handleActivation(pid: nil, bundleID: "fixture.app", holding: false)
+        XCTAssertTrue(owner.field === field)
+        field.string = ""
+        owner.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+        let timer = try XCTUnwrap(owner.idleTimer)
+        XCTAssertTrue(timer.isValid)
+        owner.handleActivation(pid: ProcessInfo.processInfo.processIdentifier, bundleID: nil, holding: false)
+        owner.handleActivation(pid: nil, bundleID: "fixture.app", holding: true)
+        XCTAssertTrue(owner.field === field)
+        owner.handleActivation(pid: nil, bundleID: "fixture.app", holding: false)
+        XCTAssertNil(owner.field)
+        XCTAssertFalse(timer.isValid)
+        XCTAssertNil(board.string(forType: .string))
+    }
+
+    @MainActor
+    func testDictationHandoffHoldsEmptyPanelAndRespectsClickOnlyMode() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("dictation.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path },
+            liveFn: { false })
+        defer { owner.closeMirror() }
+        var panels: [PromptPanel] = []
+        func expand() {
+            owner.expandPanel(destination: .clipboard) { panels.append($0) }
+        }
+        let now = Date()
+        let icon = owner.prepareIcon(url, typeToOpen: false, onExpand: expand)
+        owner.handleFn(keyCode: fnKeyCode, down: true, now: now, typeToOpen: false, expand: expand)
+        owner.handleMic(live: true, now: now, typeToOpen: false, expand: expand)
+        XCTAssertTrue(panels.isEmpty)
+        owner.handleFn(keyCode: fnKeyCode, down: false, now: now, typeToOpen: false, expand: expand)
+        let grace = try XCTUnwrap(owner.idleTimer)
+        XCTAssertTrue(grace.isValid)
+        owner.handleActivation(pid: nil, bundleID: "fixture.other", holding: true)
+        XCTAssertTrue(owner.idleTimer === grace)
+        owner.handleMic(live: false, now: now, typeToOpen: false, expand: expand)
+        owner.handleActivation(pid: nil, bundleID: "fixture.other", holding: false)
+        XCTAssertFalse(grace.isValid)
+        let shortened = try XCTUnwrap(owner.idleTimer)
+        XCTAssertLessThanOrEqual(shortened.fireDate.timeIntervalSinceNow, iconAwaySeconds)
+        XCTAssertFalse(icon.isVisible)
+
+        _ = owner.prepareIcon(url, typeToOpen: true, onExpand: expand)
+        XCTAssertFalse(shortened.isValid)
+        owner.handleFn(keyCode: 0, down: true, now: now, typeToOpen: true, expand: expand)
+        XCTAssertTrue(panels.isEmpty)
+        owner.handleFn(keyCode: fnKeyCode, down: true, now: now, typeToOpen: true, expand: expand)
+        XCTAssertEqual(panels.count, 1)
+        let field = try XCTUnwrap(owner.field)
+        let idle = try XCTUnwrap(owner.idleTimer)
+        idle.fire()
+        XCTAssertTrue(owner.field === field)
+        XCTAssertFalse(owner.idleTimer === idle)
+        owner.handleFn(keyCode: fnKeyCode, down: false, now: now, typeToOpen: true, expand: expand)
+        let release = try XCTUnwrap(owner.idleTimer)
+        XCTAssertGreaterThan(release.fireDate.timeIntervalSinceNow, idleSeconds)
+        field.string = "Dictated words"
+        owner.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+        XCTAssertFalse(release.isValid)
+        XCTAssertTrue(owner.field === field)
+        _ = owner.prepareIcon(url, typeToOpen: true, onExpand: expand)
+        owner.handleMic(live: true, now: now, typeToOpen: true, expand: expand)
+        owner.handleMic(live: true, now: now, typeToOpen: true, expand: expand)
+        XCTAssertEqual(panels.count, 2)
+        XCTAssertTrue(panels.allSatisfy { !$0.isVisible && !$0.isKeyWindow })
+        XCTAssertNil(board.string(forType: .string))
+    }
+}
+
+extension T3PasteTests {
+    @MainActor
+    func testIconHandoffDelayedPickerDismissalCannotCloseNewCapture() async throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("same-path.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board },
+            resetFolder: { root.path }, liveFn: { false })
+        defer { owner.closeMirror() }
+        func draft() -> PromptTextView {
+            let (panel, field) = owner.buildPromptPanel(
+                capture: url, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+                visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+            ) { _ in }
+            XCTAssertFalse(panel.isVisible)
+            return field
+        }
+        func losePickerFocus() throws {
+            let popup = try XCTUnwrap(owner.preparePopup())
+            owner.observePopupFocus(popup)
+            XCTAssertFalse(popup.window.isVisible)
+            NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: popup.window)
+        }
+        func drain() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        let old = draft()
+        let previousPanel = try XCTUnwrap(old.window)
+        defer { withExtendedLifetime(previousPanel) {} }
+        try losePickerFocus()
+        XCTAssertTrue(owner.field === old)
+        owner.closeMirror()
+        let current = draft()
+        await drain()
+        XCTAssertTrue(owner.field === current, "A retired picker closed the replacement capture")
+        current.string = "Keep my draft"
+        try losePickerFocus()
+        await drain()
+        XCTAssertTrue(owner.field === current)
+        current.string = ""
+        try losePickerFocus()
+        await drain()
+        XCTAssertNil(owner.field)
+    }
+}
+
+extension T3PasteTests {
+    @MainActor
+    func testIconHandoffPrefersScreenshotMetadataThenMatchingDragThenMouse() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let visible = screen.visibleFrame
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url, width: 80)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        let icon = owner.prepareIcon(url, typeToOpen: false) { XCTFail("Unexpected expansion") }
+        let mouse = CGPoint(x: visible.midX, y: visible.midY)
+        let start = CGPoint(x: visible.midX - 110, y: visible.midY + 80)
+        let end = CGPoint(x: start.x + 80 / screen.backingScaleFactor, y: start.y - 2)
+        func check(_ corner: CGPoint, file: StaticString = #filePath, line: UInt = #line) {
+            let selected = owner.positionIcon(icon, for: url, mouse: mouse)
+            XCTAssertEqual(selected.frame, screen.frame, file: file, line: line)
+            XCTAssertEqual(icon.frame.minX, corner.x + 8, accuracy: 1, file: file, line: line)
+            XCTAssertEqual(icon.frame.maxY, corner.y - 8, accuracy: 1, file: file, line: line)
+            XCTAssertFalse(icon.isVisible, file: file, line: line)
+        }
+        check(mouse)
+        owner.recordMouse(down: true, point: start, now: Date())
+        owner.recordMouse(down: false, point: end, now: Date().addingTimeInterval(-captureRegionMaxAge - 1))
+        check(mouse)
+        owner.recordMouse(down: true, point: end, now: Date())
+        owner.recordMouse(down: false, point: start, now: Date())
+        check(start)
+        let native = CGPoint(x: visible.midX + 100, y: visible.midY - 60)
+        let metadata = try PropertyListSerialization.data(
+            fromPropertyList: [Double(native.x), Double(screen.frame.height - native.y), 80.0, 3.0],
+            format: .binary, options: 0)
+        let result = metadata.withUnsafeBytes {
+            setxattr(url.path, screenCaptureRectAttribute, $0.baseAddress, metadata.count, 0, 0)
+        }
+        XCTAssertEqual(result, 0)
+        check(native)
+    }
+}
