@@ -1880,3 +1880,95 @@ extension PhoneTests {
         }
     }
 }
+
+extension PhoneTests {
+    @MainActor func testCaptureSceneDefersArrivalUntilBothSendAndImportFinish() async throws {
+        let (composer, folder, defaults) = try sendingComposer { _ in
+            XCTFail("Unexpected network request")
+            throw URLError(.badURL)
+        }
+        composer.receiver = nil
+        composer.busy = true
+        composer.importing = true
+        let original = composer.draft.id
+        var incoming = Draft()
+        incoming.images = [UIGraphicsImageRenderer(size: CGSize(width: 30, height: 20)).pngData { _ in }]
+        try incoming.save(in: folder)
+        defaults.set(incoming.id.uuidString, forKey: "capture")
+        CaptureIntent.source = (incoming.id, "md.obsidian")
+        defer { CaptureIntent.source = nil }
+        var consumptions = 0
+        var opened: [URL] = []
+        let scene = CaptureScene(
+            composer: composer, phase: .active, connection: { nil },
+            consume: {
+                consumptions += 1
+                ShotPromptApp.consumeCapture(composer: composer, defaults: defaults) { folder }
+            },
+            open: { url in
+                opened.append(url)
+                return true
+            })
+        let window = showSheet(scene)
+        defer { window.isHidden = true }
+        try await waitForSheet(window) { consumptions == 1 }
+        NotificationCenter.default.post(name: .captureReady, object: nil)
+        try await waitForSheet(window) { consumptions == 2 }
+        XCTAssertTrue(composer.draft.images.isEmpty)
+        composer.busy = false
+        try await waitForSheet(window) { consumptions == 3 }
+        XCTAssertEqual(defaults.string(forKey: "capture"), incoming.id.uuidString)
+        XCTAssertTrue(composer.draft.images.isEmpty)
+        composer.importing = false
+        try await waitForSheet(window) { composer.draft.images == incoming.images }
+        XCTAssertNil(defaults.string(forKey: "capture"))
+        XCTAssertNil(CaptureIntent.source)
+        XCTAssertEqual(composer.draft.id, original)
+        XCTAssertEqual(composer.draft.prompt, "  Hello  ")
+        XCTAssertTrue(opened.isEmpty)
+        composer.receipt = PhoneReceipt(.sent, "Sent")
+        try await waitForSheet(window) { !opened.isEmpty }
+        XCTAssertEqual(opened.map(\.absoluteString), ["obsidian://"])
+        XCTAssertEqual(try Draft.read(composer.draft.file(in: folder)).images, incoming.images)
+    }
+
+    @MainActor func testInactiveSceneDiscardsReturnBeforeReactivation() async throws {
+        let (composer, folder, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        composer.receiver = nil
+        var incoming = Draft()
+        incoming.images = [UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).pngData { _ in }]
+        try incoming.save(in: folder)
+        try composer.receiveCapture(incoming.file(in: folder), returnApp: "md.obsidian")
+        var reads = 0
+        var arrivals = 0
+        func scene(_ phase: ScenePhase) -> CaptureScene {
+            CaptureScene(
+                composer: composer, phase: phase,
+                connection: {
+                    reads += 1
+                    return nil
+                },
+                consume: { arrivals += 1 },
+                open: { _ in
+                    XCTFail("Inactive receipt opened the source app")
+                    return false
+                })
+        }
+        composer.busy = true
+        let window = showSheet(scene(.inactive))
+        defer { window.isHidden = true }
+        try await waitForSheet(window) { arrivals == 1 }
+        let host = try XCTUnwrap(window.rootViewController as? UIHostingController<CaptureScene>)
+        // The busy change gives a second observed event in the same update as the receipt.
+        composer.receipt = PhoneReceipt(.sent, "Sent")
+        composer.busy = false
+        try await waitForSheet(window) { arrivals == 2 }
+        host.rootView = scene(.active)
+        try await waitForSheet(window) { reads == 1 }
+        XCTAssertEqual(arrivals, 3)
+        await composer.returnToSource { _ in
+            XCTFail("Reactivation retained the inactive return")
+            return false
+        }
+    }
+}

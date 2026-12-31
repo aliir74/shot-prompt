@@ -9,29 +9,12 @@ struct ShotPromptApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ComposerView(composer: composer)
-                .onAppear { consumeCapture() }
-                .onChange(of: phase) { _, value in
-                    Self.transition(to: value, composer: composer, connection: Receiver.load, consume: consumeCapture)
-                }
-                .onChange(of: composer.receipt?.state) { _, state in
-                    // Loading the next capture clears the previous receipt, sometimes
-                    // before the scene is active. Leave the new target intact.
-                    guard state == .sent else { return }
-                    guard phase == .active else {
-                        composer.cancelReturn()
-                        return
-                    }
-                    Task { @MainActor in
-                        await composer.returnToSource { url in
-                            guard UIApplication.shared.applicationState == .active else { return false }
-                            return await UIApplication.shared.open(url)
-                        }
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .captureReady)) { _ in consumeCapture() }
-                .onChange(of: composer.importing) { _, importing in if !importing { consumeCapture() } }
-                .onChange(of: composer.busy) { _, busy in if !busy { consumeCapture() } }
+            CaptureScene(
+                composer: composer, phase: phase, connection: Receiver.load, consume: consumeCapture,
+                open: { url in
+                    guard UIApplication.shared.applicationState == .active else { return false }
+                    return await UIApplication.shared.open(url)
+                })
         }
     }
 
@@ -76,8 +59,39 @@ struct ShotPromptApp: App {
     }
 }
 
+struct CaptureScene: View {
+    @ObservedObject var composer: Composer
+    let phase: ScenePhase
+    let connection: () -> Receiver?
+    let consume: () -> Void
+    let open: @MainActor (URL) async -> Bool
+
+    var body: some View {
+        ComposerView(composer: composer)
+            .onAppear { consume() }
+            .onChange(of: phase) { _, value in
+                ShotPromptApp.transition(to: value, composer: composer, connection: connection, consume: consume)
+            }
+            .onChange(of: composer.receipt?.state) { _, state in
+                // Loading the next capture clears the previous receipt, sometimes
+                // before the scene is active. Leave the new target intact.
+                guard state == .sent else { return }
+                guard phase == .active else {
+                    composer.cancelReturn()
+                    return
+                }
+                Task { @MainActor in
+                    await composer.returnToSource(open: open)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .captureReady)) { _ in consume() }
+            .onChange(of: composer.importing) { _, importing in if !importing { consume() } }
+            .onChange(of: composer.busy) { _, busy in if !busy { consume() } }
+    }
+}
+
 extension Notification.Name {
-    fileprivate static let captureReady = Notification.Name("ShotPromptCaptureReady")
+    static let captureReady = Notification.Name("ShotPromptCaptureReady")
 }
 
 struct CaptureIntent: ForegroundContinuableIntent {
