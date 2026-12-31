@@ -141,6 +141,8 @@ final class MacPanelTests: XCTestCase {
         owner.expandPanel(destination: .command) { opened = $0 }
         let panel = try XCTUnwrap(opened)
         XCTAssertTrue(owner.idleTimer?.isValid == true)
+        // The fixture's dispatcher lists no models. The installed one would add a model bar here.
+        XCTAssertFalse(panel.contentView!.subviews.contains { $0 is ModelBar })
         var menus: [NSMenu] = []
         owner.display.menu = { menu, gap, view in
             XCTAssertEqual(gap, 4)

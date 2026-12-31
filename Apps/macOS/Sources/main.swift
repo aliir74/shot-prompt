@@ -2753,7 +2753,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         var usedPrefetch = false
         let (p, f) = buildPromptPanel(
             capture: url, anchor: anchor, visible: (i.screen ?? NSScreen.main!).visibleFrame,
-            destination: app, modelConfiguration: app == .command ? config : nil
+            destination: app, modelConfiguration: app == .command ? pickerSource.configuration() : nil
         ) { field in
             usedPrefetch = self.loadPickerData(for: app, field: field)
         }
