@@ -73,9 +73,9 @@ import XCTest
         try await wait(item, file: file, line: line) {
             for case let menu as UIContextMenuInteraction in views(UIView.self).flatMap(\.interactions) {
                 var action: UIAction?
-                func find(_ element: UIMenuElement) {
+                @MainActor func find(_ element: UIMenuElement) {
                     if let match = element as? UIAction, match.title == item { action = match }
-                    (element as? UIMenu)?.children.forEach(find)
+                    for child in (element as? UIMenu)?.children ?? [] { find(child) }
                 }
                 menu.updateVisibleMenu {
                     find($0)
