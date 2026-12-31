@@ -108,6 +108,20 @@ def without_panel_ordering(code):
     return code
 
 
+def simulate_key_focus(code):
+    # Preserve both the inline monitor in older revisions and the extracted handler.
+    substitutions = (
+        (r"NSEvent\.addLocalMonitorForEvents\(matching: \.keyDown\)", "recordKeyMonitor"),
+        (r"\bp\.isKeyWindow(?=, let f = (?:self\.)?field\b)", "testHasKeys"),
+        (r"\bpop\.window\.isKeyWindow(?=, let editor\b)", "testHasKeys"),
+    )
+    for pattern, replacement in substitutions:
+        code, count = re.subn(pattern, replacement, code)
+        if count != 1:
+            raise ValueError(f"expected one benchmark key handler match for {pattern}, got {count}")
+    return code
+
+
 def build(folder, revision):
     folder.mkdir()
     paths = ["Package.swift", "Shared", "Sources", "Tests", "Apps/macOS/Sources"]
@@ -160,11 +174,7 @@ let controller = Controller(captureDirs: config.captureDirs, initialFolder: defa
     if "private weak var retiredIcon" in code:
         # Only in this unordered test process, record the real key handler
         # and give its hidden composer simulated key-window ownership.
-        monitor = "NSEvent.addLocalMonitorForEvents(matching: .keyDown)"
-        assert code.count(monitor) == 1
-        code = code.replace(monitor, "recordKeyMonitor")
-        code = code.replace("p.isKeyWindow, let f = self.field", "testHasKeys, let f = self.field")
-        code = code.replace("pop.window.isKeyWindow, let editor", "testHasKeys, let editor")
+        code = simulate_key_focus(code)
         code = code.replace("    private var pending: Int", "    fileprivate var pending: Int")
         driver = driver.replace("// CHECK_HANDOFF", "try checkHandoff()\n        try checkRenamedDestination()")
         driver = driver.replace("// CHECK_QUEUED", "precondition(popup == nil)")

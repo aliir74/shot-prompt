@@ -1306,3 +1306,192 @@ extension T3PasteTests {
         }
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    func testOffscreenCaptureRoutingProtectsDraftAndPreservesAttachmentLimit() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        let images = (0...maxCaptures).map { root.appendingPathComponent("capture-\($0).png") }
+        for url in images { writeImage(.png, to: url) }
+        var presented: [URL] = []
+        var pasted: [URL] = []
+        func receive(_ url: URL, inT3: Bool = true) {
+            owner.routeCapture(
+                url, pasteIntoT3: inT3,
+                paste: {
+                    XCTAssertNil(owner.field)
+                    pasted.append(url)
+                }, present: { presented.append(url) })
+        }
+        receive(images[0], inT3: false)
+        XCTAssertEqual(presented, [images[0]])
+        let (panel, field) = owner.buildPromptPanel(
+            capture: images[0], anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .clipboard, modelConfiguration: nil
+        ) { _ in }
+        let content = try XCTUnwrap(panel.contentView)
+        func chips() -> [ChipButton] { content.subviews.compactMap { $0 as? ChipButton } }
+        field.string = "Keep this draft"
+        field.isEditable = false
+        receive(images[1])
+        XCTAssertTrue(chips().isEmpty)
+        field.isEditable = true
+        for index in 1..<maxCaptures {
+            receive(images[index])
+            XCTAssertEqual(chips().count, index)
+        }
+        receive(images[maxCaptures])
+        XCTAssertEqual(chips().count, maxCaptures - 1)
+        XCTAssertTrue(
+            content.subviews.compactMap { $0 as? NSTextField }.contains {
+                $0.stringValue.contains("captures at most")
+            })
+        XCTAssertEqual(field.string, "Keep this draft")
+        XCTAssertTrue(pasted.isEmpty)
+        XCTAssertEqual(presented.count, 1)
+        field.string = ""
+        receive(images[1])
+        XCTAssertEqual(pasted, [images[1]])
+        XCTAssertNil(owner.field)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(board.string(forType: .string))
+    }
+
+    @MainActor
+    func testOffscreenIconRoutesKeysOnlyToItsOwnCapture() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        var expansions = 0
+        var forwarded: [UInt16] = []
+        func key(_ window: NSWindow, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "a", charactersIgnoringModifiers: "a",
+                    isARepeat: false, keyCode: code))
+        }
+        func deliver(_ event: NSEvent) -> NSEvent? {
+            owner.handleKey(event, expand: { expansions += 1 }, forward: { forwarded.append($0.keyCode) })
+        }
+        let old = owner.prepareIcon(url, typeToOpen: true) {}
+        let icon = owner.prepareIcon(url, typeToOpen: true) {}
+        let retired = try key(old, 53)
+        XCTAssertTrue(deliver(retired) === retired)
+        XCTAssertNil(deliver(try key(icon, 0)))
+        XCTAssertEqual(expansions, 1)
+        XCTAssertNil(deliver(try key(icon, 9, .command)))
+        XCTAssertEqual(forwarded, [9])
+        let stale = try key(icon, 0)
+        XCTAssertTrue(deliver(stale) === stale)
+        let next = owner.prepareIcon(url, typeToOpen: true) {}
+        XCTAssertNil(deliver(try key(next, 53)))
+        XCTAssertEqual(forwarded, [9])
+        XCTAssertEqual(expansions, 1)
+        XCTAssertFalse(icon.isVisible)
+        XCTAssertFalse(next.isVisible)
+        XCTAssertNil(board.string(forType: .string))
+    }
+}
+
+extension T3PasteTests {
+    @MainActor
+    func testOffscreenCaptureEscapeClosesPickerBeforeDraft() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let image = root.appendingPathComponent("fixture.png")
+        writeImage(.png, to: image)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: image, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+        ) { _ in }
+        field.string = "Keep my question"
+        func escape(_ window: NSWindow) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+                    keyCode: 53))
+        }
+        func deliver(_ event: NSEvent) -> NSEvent? {
+            owner.handleKey(
+                event, expand: { XCTFail("Unexpected expansion") }, forward: { _ in XCTFail("Forwarded Esc") })
+        }
+        let popup = try XCTUnwrap(owner.preparePopup())
+        let first = try escape(popup.window)
+        XCTAssertNil(deliver(first))
+        XCTAssertTrue(owner.field === field)
+        XCTAssertEqual(field.string, "Keep my question")
+        XCTAssertTrue(deliver(first) === first)
+        XCTAssertNil(deliver(try escape(panel)))
+        XCTAssertNil(owner.field)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(popup.window.isVisible)
+    }
+
+    @MainActor
+    func testOffscreenCaptureLimitSurvivesReplyPollUntilTyping() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path })
+        defer { owner.closeMirror() }
+        let images = (0...maxCaptures).map { root.appendingPathComponent("fixture-\($0).png") }
+        for url in images { writeImage(.png, to: url) }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: images[0], anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command, modelConfiguration: nil
+        ) { _ in }
+        let target = SendTarget.newThread(root: root.path)
+        let start = try XCTUnwrap(
+            mirrorStart(ok: true, output: "http://127.0.0.1:3773/e/fixture", target: target, mirrors: true))
+        field.string = "Question"
+        field.isEditable = false
+        XCTAssertTrue(
+            owner.prepareMirror(
+                start, typed: "Question", prompt: "Question", started: Date(), toThread: false, sentTo: target))
+        let content = try XCTUnwrap(panel.contentView)
+        func hasWarning() -> Bool {
+            content.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("captures at most") }
+        }
+        for url in images.dropFirst() {
+            owner.routeCapture(
+                url, pasteIntoT3: true, paste: { XCTFail("Pasted") }, present: { XCTFail("Replaced draft") })
+        }
+        XCTAssertEqual(content.subviews.filter { $0 is ChipButton }.count, maxCaptures)
+        XCTAssertFalse(hasWarning())
+        owner.routeCapture(
+            images[0], pasteIntoT3: false, paste: { XCTFail("Pasted") }, present: { XCTFail("Replaced") })
+        XCTAssertTrue(hasWarning())
+        let reply = ReplySnapshot(
+            runStatus: "completed",
+            items: [ReplyItem(type: "assistant_message", status: "completed", text: "Here is the answer")])
+        _ = owner.applyMirrorPoll(reply, generation: owner.mirrorGen, now: Date())
+        XCTAssertTrue(hasWarning())
+        field.string = "Follow up"
+        owner.textDidChange(Notification(name: NSText.didChangeNotification, object: field))
+        XCTAssertFalse(hasWarning())
+        XCTAssertEqual(content.subviews.filter { $0 is ChipButton }.count, maxCaptures)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isKeyWindow)
+    }
+}

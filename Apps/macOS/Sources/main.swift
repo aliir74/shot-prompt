@@ -1585,6 +1585,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let toT3 = pastesIntoT3(
             enabled: UserDefaults.standard.bool(forKey: pasteIntoT3Key),
             capturedBundleID: app?.bundleIdentifier)
+        routeCapture(
+            url, pasteIntoT3: toT3,
+            paste: { if let app { paste(url, into: app) } },
+            present: {
+                showIcon(url)
+                readContext(app, image: url)
+            })
+    }
+
+    func routeCapture(_ url: URL, pasteIntoT3 toT3: Bool, paste: () -> Void, present: () -> Void) {
         // A new capture while typing joins the prompt's screenshots. While a
         // send is running, the sent screenshots stay.
         switch captureAction(
@@ -1612,10 +1622,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             }
         case .pasteIntoT3:
             dismiss()
-            paste(url, into: app!)
+            paste()
         case .showIcon:
-            showIcon(url)
-            readContext(app, image: url)
+            present()
         }
     }
 
@@ -2491,59 +2500,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            // Esc on a capture preview closes only the preview.
-            if let pop = self.preview, event.keyCode == 53 {
-                pop.close()
-                return nil
-            }
-            let w = event.window
-            // A queued Tab can move input from the prompt to this capture's
-            // search editor before the last icon event leaves the queue.
-            if let retired = self.retiredIcon, w === retired,
-                !self.menuOpen, self.preview == nil,
-                event.modifierFlags.intersection([.command, .control]).isEmpty
-            {
-                if let pop = self.popup, pop.window.isKeyWindow, let editor = pop.search.currentEditor(),
-                    pop.window.firstResponder === editor
-                {
-                    editor.keyDown(with: event)
-                    return nil
-                }
-                if self.popup == nil, let p = self.panel, p.isKeyWindow, let f = self.field,
-                    p.firstResponder === f, f.isEditable
-                {
-                    f.keyDown(with: event)
-                    return nil
-                }
-            }
-            let ours =
-                !self.menuOpen && w != nil
-                && (w === self.panel || w === self.icon || w === self.popup?.window)
-            switch keyAction(
-                isOurs: ours, isEscape: event.keyCode == 53,
-                commandOrControl: !event.modifierFlags.intersection([.command, .control]).isEmpty,
-                onIcon: w === self.icon, popupOpen: self.popup != nil)
-            {
-            case .pass:
-                return event
-            case .dismiss:
-                let onIcon = w === self.icon
-                self.dismiss()
-                // A Cmd or Ctrl shortcut on the icon was meant for the app in
-                // front (Cmd+V after Shottr copied the capture): pass it on.
-                if onIcon, event.keyCode != 53 { Self.forward(event) }
-                return nil
-            case .expandAndType:
-                trace("key on icon")
-                self.expand()
-                self.field?.keyDown(with: event)
-                trace("panel shown with key")
-                if tracing { DispatchQueue.main.async { trace("panel runloop free") } }
-                return nil
-            case .closePopup:
-                self.closePopup(refocus: true)
-                return nil
-            }
+            return self.handleKey(event, expand: self.expand, forward: Self.forward)
         }
         fnMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self, !self.menuOpen else { return event }
@@ -2595,6 +2552,62 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             trace("spare start")
             defer { trace("spare end") }
             self.spare = Self.panelShell()
+        }
+    }
+
+    func handleKey(_ event: NSEvent, expand: () -> Void, forward: (NSEvent) -> Void) -> NSEvent? {
+        // Esc on a capture preview closes only the preview.
+        if let pop = preview, event.keyCode == 53 {
+            pop.close()
+            return nil
+        }
+        let w = event.window
+        // A queued Tab can move input from the prompt to this capture's
+        // search editor before the last icon event leaves the queue.
+        if let retired = retiredIcon, w === retired,
+            !menuOpen, preview == nil,
+            event.modifierFlags.intersection([.command, .control]).isEmpty
+        {
+            if let pop = popup, pop.window.isKeyWindow, let editor = pop.search.currentEditor(),
+                pop.window.firstResponder === editor
+            {
+                editor.keyDown(with: event)
+                return nil
+            }
+            if popup == nil, let p = panel, p.isKeyWindow, let f = field,
+                p.firstResponder === f, f.isEditable
+            {
+                f.keyDown(with: event)
+                return nil
+            }
+        }
+        let ours =
+            !menuOpen && w != nil
+            && (w === panel || w === icon || w === popup?.window)
+        switch keyAction(
+            isOurs: ours, isEscape: event.keyCode == 53,
+            commandOrControl: !event.modifierFlags.intersection([.command, .control]).isEmpty,
+            onIcon: w === icon, popupOpen: popup != nil)
+        {
+        case .pass:
+            return event
+        case .dismiss:
+            let onIcon = w === icon
+            dismiss()
+            // A Cmd or Ctrl shortcut on the icon was meant for the app in
+            // front (Cmd+V after Shottr copied the capture): pass it on.
+            if onIcon, event.keyCode != 53 { forward(event) }
+            return nil
+        case .expandAndType:
+            trace("key on icon")
+            expand()
+            field?.keyDown(with: event)
+            trace("panel shown with key")
+            if tracing { DispatchQueue.main.async { trace("panel runloop free") } }
+            return nil
+        case .closePopup:
+            closePopup(refocus: true)
+            return nil
         }
     }
 
@@ -3372,7 +3385,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // Whether a dictation app (Wispr Flow) is recording from the microphone.
     // Core Audio lists each process using audio; no permission is needed.
-    private static func dictationMicLive() -> Bool {
+    static func dictationMicLive(
+        dataSize: (
+            AudioObjectID, UnsafePointer<AudioObjectPropertyAddress>, UInt32, UnsafeRawPointer?,
+            UnsafeMutablePointer<UInt32>
+        ) -> OSStatus = AudioObjectGetPropertyDataSize,
+        read: (
+            AudioObjectID, UnsafePointer<AudioObjectPropertyAddress>, UInt32, UnsafeRawPointer?,
+            UnsafeMutablePointer<UInt32>, UnsafeMutableRawPointer
+        ) -> OSStatus = AudioObjectGetPropertyData
+    ) -> Bool {
         func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
             AudioObjectPropertyAddress(
                 mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
@@ -3381,21 +3403,28 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var list = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr, size > 0 else { return false }
-        var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &processes) == noErr else { return false }
-        return processes.contains { process in
+        let stride = UInt32(MemoryLayout<AudioObjectID>.stride)
+        guard dataSize(system, &list, 0, nil, &size) == noErr, size > 0, size.isMultiple(of: stride) else {
+            return false
+        }
+        let capacity = size
+        var processes = [AudioObjectID](repeating: 0, count: Int(capacity / stride))
+        // Processes can exit between the size query and the read. Only inspect returned IDs.
+        guard read(system, &list, 0, nil, &size, &processes) == noErr,
+            size <= capacity, size.isMultiple(of: stride)
+        else { return false }
+        return processes.prefix(Int(size / stride)).contains { process in
             var running: UInt32 = 0
             var runningSize = UInt32(MemoryLayout<UInt32>.size)
             var runningAddress = address(kAudioProcessPropertyIsRunningInput)
-            guard AudioObjectGetPropertyData(process, &runningAddress, 0, nil, &runningSize, &running) == noErr,
+            guard read(process, &runningAddress, 0, nil, &runningSize, &running) == noErr,
                 running != 0
             else { return false }
             var bundle: Unmanaged<CFString>?
             var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
             var bundleAddress = address(kAudioProcessPropertyBundleID)
             // A process without a bundle ID leaves it nil, which is no dictation app.
-            _ = AudioObjectGetPropertyData(process, &bundleAddress, 0, nil, &bundleSize, &bundle)
+            _ = read(process, &bundleAddress, 0, nil, &bundleSize, &bundle)
             return isDictationApp(bundleID: bundle?.takeRetainedValue() as String?)
         }
     }

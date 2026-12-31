@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 import XCTest
 import os
 
@@ -866,6 +867,75 @@ extension MacControlsTests {
             XCTAssertFalse(timer.isValid)
             XCTAssertNil(panel.attached)
             XCTAssertEqual(panel.frame.origin, hidden ? displaced : rest.origin)
+        }
+    }
+}
+
+extension MacControlsTests {
+    func testOffscreenDictationOnlyChecksActiveInputsInTheReturnedProcessList() {
+        enum Scenario: CaseIterable {
+            case sizeFailed, empty, badSize, readFailed, partial, tooLarge, shrank, unrelated, dictating
+        }
+        for scenario in Scenario.allCases {
+            let ids: [AudioObjectID] = [101, 102, 103, 104, 105]
+            var inputs: [AudioObjectID] = []
+            var bundles: [AudioObjectID] = []
+            let detected = Controller.dictationMicLive(
+                dataSize: { object, address, _, _, size in
+                    XCTAssertEqual(object, AudioObjectID(kAudioObjectSystemObject))
+                    XCTAssertEqual(address.pointee.mSelector, kAudioHardwarePropertyProcessObjectList)
+                    size.pointee = scenario == .empty ? 0 : UInt32(ids.count * MemoryLayout<AudioObjectID>.stride)
+                    if scenario == .badSize { size.pointee -= 1 }
+                    return scenario == .sizeFailed ? -1 : noErr
+                },
+                read: { object, address, _, _, size, output in
+                    XCTAssertEqual(address.pointee.mScope, kAudioObjectPropertyScopeGlobal)
+                    XCTAssertEqual(address.pointee.mElement, kAudioObjectPropertyElementMain)
+                    switch address.pointee.mSelector {
+                    case kAudioHardwarePropertyProcessObjectList:
+                        XCTAssertEqual(object, AudioObjectID(kAudioObjectSystemObject))
+                        if scenario == .readFailed { return -1 }
+                        let count = scenario == .shrank ? 2 : ids.count
+                        let bytes = UInt32(count * MemoryLayout<AudioObjectID>.stride)
+                        guard bytes <= size.pointee else {
+                            XCTFail("Unexpected read after invalid process list size")
+                            return -1
+                        }
+                        size.pointee = bytes
+                        output.copyMemory(from: ids, byteCount: Int(size.pointee))
+                        if scenario == .partial { size.pointee -= 1 }
+                        if scenario == .tooLarge { size.pointee += UInt32(MemoryLayout<AudioObjectID>.stride) }
+                    case kAudioProcessPropertyIsRunningInput:
+                        inputs.append(object)
+                        if object == 101 { return -1 }
+                        output.storeBytes(of: UInt32(object == 102 ? 0 : 1), as: UInt32.self)
+                    case kAudioProcessPropertyBundleID:
+                        bundles.append(object)
+                        if object == 103 { return -1 }
+                        let name = object == 104 && scenario == .dictating ? "com.electron.wispr-flow" : "fixture.other"
+                        output.assumingMemoryBound(to: Unmanaged<CFString>?.self).pointee = .passRetained(
+                            name as CFString)
+                    default:
+                        XCTFail("Unexpected audio property")
+                        return -1
+                    }
+                    return noErr
+                })
+            XCTAssertEqual(detected, scenario == .dictating)
+            switch scenario {
+            case .sizeFailed, .empty, .badSize, .readFailed, .partial, .tooLarge:
+                XCTAssertTrue(inputs.isEmpty)
+                XCTAssertTrue(bundles.isEmpty)
+            case .shrank:
+                XCTAssertEqual(inputs, [101, 102])
+                XCTAssertTrue(bundles.isEmpty)
+            case .unrelated:
+                XCTAssertEqual(inputs, ids)
+                XCTAssertEqual(bundles, [103, 104, 105])
+            case .dictating:
+                XCTAssertEqual(inputs, [101, 102, 103, 104])
+                XCTAssertEqual(bundles, [103, 104])
+            }
         }
     }
 }

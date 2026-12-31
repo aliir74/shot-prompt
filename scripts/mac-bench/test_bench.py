@@ -24,3 +24,23 @@ class PanelIsolationTests(unittest.TestCase):
             source = (folder / "Apps/macOS/Sources/main.swift").read_text()
             self.assertIn("Self.warmUp()", source)
             self.assertFalse("orderFrontRegardless" in source)
+            self.assertEqual(source.count("testHasKeys, let f = "), 1)
+            self.assertEqual(source.count("testHasKeys, let editor"), 1)
+            self.assertEqual(source.count("= recordKeyMonitor"), 1)
+
+    def test_key_monitor_and_both_focus_checks_must_match_once(self):
+        for field in ("self.field", "field"):
+            lines = [
+                "NSEvent.addLocalMonitorForEvents(matching: .keyDown)",
+                f"p.isKeyWindow, let f = {field}",
+                "pop.window.isKeyWindow, let editor",
+            ]
+            source = "\n".join(lines)
+            self.assertEqual(
+                bench.simulate_key_focus(source),
+                f"recordKeyMonitor\ntestHasKeys, let f = {field}\ntestHasKeys, let editor",
+            )
+            for line in lines:
+                for invalid in (source.replace(line, ""), source + "\n" + line):
+                    with self.assertRaisesRegex(ValueError, "expected one benchmark key handler"):
+                        bench.simulate_key_focus(invalid)
