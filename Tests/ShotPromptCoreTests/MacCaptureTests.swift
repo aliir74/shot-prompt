@@ -175,6 +175,7 @@ final class MacCaptureTests: PanelTestCase {
             var owner: Controller? = Controller(
                 captureDirs: [], initialFolder: folder, replyPasteboard: { [board] in board! },
                 resetFolder: { folder })
+            owner?.display = hidden
             owner?.display.icon = { p, _, _ in icon = p }
             owner?.showIcon(capture())
             released = owner
@@ -486,32 +487,54 @@ final class MacCaptureTests: PanelTestCase {
     }
 
     @MainActor
-    func testReducedMotionStopsTheSpinnerAndTheSlides() {
+    func testReducedMotionStopsTheSpinnerAndTheSlides() throws {
         _ = NSApplication.shared
         let original = Motion.reduced
         defer { Motion.reduced = original }
         XCTAssertNil(ActivityView(coder: NSCoder()))
         XCTAssertNil(ModelBar(coder: NSCoder()))
         XCTAssertNil(PopupCell(coder: NSCoder()))
+        final class Spinner: NSProgressIndicator {
+            var spins = false
+            override func startAnimation(_ sender: Any?) { spins = true }
+            override func stopAnimation(_ sender: Any?) { spins = false }
+        }
         for still in [true, false] {
             Motion.reduced = { still }
-            let view = ActivityView()
+            let spinner = Spinner()
+            let view = ActivityView(spinner: spinner)
             let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
             window.contentView = view
+            XCTAssertEqual(spinner.spins, !still)
             view.update([ToolLine(id: 1, label: "Build", state: .running)])
+            let line = try XCTUnwrap(view.subviews.last?.subviews.first)
+            // A new line lands at once, or starts one row lower and rises.
+            XCTAssertEqual(line.alphaValue, still ? 1 : 0)
+            XCTAssertEqual(line.frame.minY, still ? 0 : ActivityView.lineHeight)
             view.update([])
+            // The setting can change while T3 works.
+            Motion.reduced = { !still }
             NSWorkspace.shared.notificationCenter.post(
                 name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            XCTAssertEqual(spinner.spins, still)
             window.contentView = nil
+            XCTAssertFalse(spinner.spins)
         }
     }
 
     @MainActor
     func testSendToAThreadWaitsForConfirmationAndStopsPollingOnceClosed() throws {
         var validation = ThreadValidation.changed
-        let owner = controller(validate: { _ in validation })
+        var reads = 0
+        var reading: () -> Void = {}
+        let owner = controller(
+            validate: { _ in validation },
+            configured: {
+                reads += 1
+                reading()
+            })
         let thread = OpenThread(id: "t", title: "Notes", project: "Demo")
-        for mirrors in [false, true] {
+        for (mirrors, duringRead) in [(false, false), (true, false), (true, true)] {
             defaults.set(mirrors, forKey: mirrorRepliesKey)
             let (_, field) = open(owner)
             field.string = "Ask"
@@ -530,15 +553,32 @@ final class MacCaptureTests: PanelTestCase {
             XCTAssertNil(owner.preparePopup())
             spin(until: { notice != nil || owner.mirror != nil }, timeout: 5)
             XCTAssertEqual(notice != nil, !mirrors)
-            owner.closeMirror()
-            pause(0.3)
+            // Each poll reads the configuration for T3's database.
+            let sent = reads
+            if mirrors { spin(until: { reads > sent + 2 }) }
+            XCTAssertEqual(reads > sent + 2, mirrors)
+            if duringRead {
+                // Queued ahead of the read's own result.
+                reading = { DispatchQueue.main.async { owner.closeMirror() } }
+                spin(until: { owner.mirror == nil })
+                reading = {}
+            } else {
+                // Let that read finish, so the panel closes while the next one is due.
+                spin(until: { false }, timeout: 0.03)
+                owner.closeMirror()
+            }
+            let closed = reads
+            pause(5 * mirrorPollSeconds)
+            XCTAssertEqual(reads, closed)
             XCTAssertNil(owner.mirror)
         }
         let now = Date()
         owner.beginMirror(
             .init(threadID: "t", toThread: true, since: "", prompt: "", started: now, shown: now, typed: "", turns: []))
         owner.updateReply(ReplyView(phase: .done, markdown: "", status: "", polling: false, offersOpen: false))
-        XCTAssertNotNil(owner.mirror)
+        // Without a panel, a late reply opens nothing and keeps the thread.
+        XCTAssertNil(owner.field)
+        XCTAssertEqual(owner.mirror?.threadID, "t")
     }
 
     @MainActor

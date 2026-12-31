@@ -444,14 +444,15 @@ final class ActivityView: NSView {
     static let lineHeight: CGFloat = 18
     static let gap: CGFloat = 2
 
-    private let spinner = NSProgressIndicator()
+    private let spinner: NSProgressIndicator
     private let clip = FlippedView()
     private var labels: [Int: NSTextField] = [:]
     private var lines: [ToolLine] = []
 
     override var isFlipped: Bool { true }
 
-    init() {
+    init(spinner: NSProgressIndicator = NSProgressIndicator()) {
+        self.spinner = spinner
         super.init(frame: NSRect(x: 0, y: 0, width: 100, height: Self.dotsHeight))
         wantsLayer = true
         spinner.style = .spinning
@@ -2417,14 +2418,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         png: Data, board: NSPasteboard, current: @escaping () -> Bool,
         composer: @escaping () -> Element?, focus: @escaping (Element) -> Bool,
         focused: @escaping (Element) -> Bool, selection: @escaping (Element) -> (String?, Int?),
+        write: @escaping (NSPasteboard, Data) -> Bool = { $0.setData($1, forType: .png) },
         now: @escaping () -> Date = Date.init, schedule: @escaping (@escaping () -> Void) -> Void,
         press: @escaping (Int, CGEventFlags) -> Void, fallback: @escaping () -> Void
     ) {
         let deadline = now().addingTimeInterval(pasteWaitSeconds)
-        func copy() -> Bool {
-            board.clearContents()
-            return board.setData(png, forType: .png)
-        }
         func attempt() {
             guard current() else { return }
             guard let target = composer(), focused(target) || focus(target) else {
@@ -2436,8 +2434,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             // and a different composer must never receive the queued image.
             schedule {
                 guard current() else { return }
-                guard composer() == target, focused(target), copy() else { return fallback() }
+                guard composer() == target, focused(target) else { return fallback() }
+                // Reading the composer can take seconds. Write last, so no other copy lands before Cmd+V.
                 let (text, caret) = selection(target)
+                board.clearContents()
+                guard write(board, png) else { return fallback() }
                 if breaksLineBeforePaste(text: text, caret: caret) { press(kVK_Return, .maskShift) }
                 press(kVK_ANSI_V, .maskCommand)
             }
@@ -2593,7 +2594,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let corner = capture.map { CGPoint(x: $0.minX, y: $0.maxY - 1) }
         let screen =
             corner.flatMap { c in NSScreen.screens.first { $0.frame.contains(c) } }
-            ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? Self.screen(of: p)
+            ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main!
         p.setFrameOrigin(iconOrigin(capture: capture, mouse: mouse, visible: screen.visibleFrame))
 
         iconAnchor = p.frame
@@ -4510,8 +4511,8 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
                 let board = replyPasteboard()
                 board.clearContents()
                 board.setString(out, forType: .string)
+                setStatus("Error copied \u{00B7} \u{21A9} retry")
             }
-            setStatus("Error copied \u{00B7} \u{21A9} retry")
         }
         showFailureAction(nil)
         refocus()
@@ -5414,11 +5415,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 }
 
-// Pastes screenshots and a prompt into a desktop chat app: it comes
-// forward, Cmd+N opens a new chat, then each image and the prompt go in
-// through the clipboard and Cmd+V. You read it over and press Enter there.
-// Posting keys needs Accessibility, which the send checks first. Should the
-// app not open, or the grant go in between, everything goes on the clipboard.
 // A key press, posted to one app so it cannot land in another.
 func postKey(_ code: Int, _ flags: CGEventFlags, _ app: NSRunningApplication) {
     let source = CGEventSource(stateID: .combinedSessionState)
@@ -5429,6 +5425,11 @@ func postKey(_ code: Int, _ flags: CGEventFlags, _ app: NSRunningApplication) {
     }
 }
 
+// Pastes screenshots and a prompt into a desktop chat app: it comes
+// forward, Cmd+N opens a new chat, then each image and the prompt go in
+// through the clipboard and Cmd+V. You read it over and press Enter there.
+// Posting keys needs Accessibility, which the send checks first. Should the
+// app not open, or the grant go in between, everything goes on the clipboard.
 enum ChatPaster {
     static func paste(images: [URL], prompt: String, into appURL: URL) {
         let trusted = AXIsProcessTrusted()

@@ -1242,7 +1242,7 @@ extension T3PasteTests {
 extension T3PasteTests {
     @MainActor
     func testQueuedCaptureRechecksOwnershipAndFocusedComposerBeforePaste() throws {
-        for scenario in ["superseded", "inactive", "switched", "blurred", "empty", "text"] {
+        for scenario in ["superseded", "inactive", "switched", "blurred", "unwritable", "empty", "text"] {
             let board = NSPasteboard.withUniqueName()
             defer { board.releaseGlobally() }
             board.setString("original", forType: .string)
@@ -1260,7 +1260,16 @@ extension T3PasteTests {
                     focused = id == 1
                     return focused
                 }, focused: { _ in focused },
-                selection: { _ in (scenario == "text" ? "note" : "", nil) },
+                selection: { _ in
+                    // A slow read must not leave the clipboard open to another copy before Cmd+V.
+                    XCTAssertEqual(board.string(forType: .string), "original")
+                    return (scenario == "text" ? "note" : "", nil)
+                },
+                write: { board, png in
+                    if scenario != "unwritable" { return board.setData(png, forType: .png) }
+                    board.setString("original", forType: .string)
+                    return false
+                },
                 schedule: { pending.append($0) },
                 press: {
                     keys.append($0)

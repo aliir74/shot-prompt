@@ -21,6 +21,14 @@ class PanelTestCase: XCTestCase {
         }
     }
 
+    // Nothing reaches the screen, the keyboard or the speaker unless a test replaces that part.
+    var hidden: Controller.Display {
+        .init(
+            icon: { _, _, _ in XCTFail("Unexpected icon") }, panel: { _ in XCTFail("Unexpected panel") },
+            menu: { _, _, _ in XCTFail("Unexpected menu") }, forward: { _ in XCTFail("Unexpected key") },
+            beep: { XCTFail("Unexpected beep") })
+    }
+
     @MainActor
     func controller(
         frontmost: @escaping () -> NSRunningApplication? = { nil }, choose: @escaping () -> [String] = { [] },
@@ -30,7 +38,8 @@ class PanelTestCase: XCTestCase {
             open: { _, _ in XCTFail("Unexpected link") }),
         validate: @escaping (OpenThread) -> ThreadValidation = { _ in .current },
         preview: @escaping (NSPopover, NSView) -> Void = { _, _ in XCTFail("Unexpected preview") },
-        settle: @escaping Controller.SettleDispatch = { _, _ in XCTFail("Unexpected settle") }
+        settle: @escaping Controller.SettleDispatch = { _, _ in XCTFail("Unexpected settle") },
+        configured: @escaping () -> Void = {}
     ) -> Controller {
         _ = NSApplication.shared
         let (folder, board, services) = (root.path, board!, delivery ?? isolatedDelivery(root))
@@ -43,12 +52,13 @@ class PanelTestCase: XCTestCase {
             captureDirs: [], initialFolder: folder, replyPasteboard: { board }, replyWorkspace: workspace,
             resetFolder: { folder },
             pickerSource: .init(
-                configuration: { configuration }, defaults: defaults, frontmost: frontmost, choose: { _ in choose() }),
+                configuration: {
+                    configured()
+                    return configuration
+                }, defaults: defaults, frontmost: frontmost, choose: { _ in choose() }),
             deliveryServices: { services }, validateLocalThread: validate, presentPreview: preview, liveFn: { false },
             settleDispatch: settle)
-        owner.display = .init(
-            icon: { _, _, _ in XCTFail("Unexpected icon") }, panel: { _ in XCTFail("Unexpected panel") },
-            menu: { _, _, _ in XCTFail("Unexpected menu") }, forward: { _ in XCTFail("Unexpected key") })
+        owner.display = hidden
         addTeardownBlock { @MainActor in owner.closeMirror() }
         return owner
     }

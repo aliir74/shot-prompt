@@ -94,13 +94,14 @@ import XCTest
     // a made-up drag, so this queues digitizer events for the test window, as WebKit's tests do.
     func touch(_ points: [CGPoint], held: () async throws -> Void = {}) async throws {
         try finger(at: points[0], .down)
+        // Lift even after a failed check, or later tests would start with a finger down.
+        defer { XCTAssertNoThrow(try finger(at: points[points.count - 1], .up)) }
         for point in points.dropFirst() {
             try await Task.sleep(for: .milliseconds(50))
             try finger(at: point, .moved)
         }
         try await Task.sleep(for: .milliseconds(50))
         try await held()
-        try finger(at: points[points.count - 1], .up)
     }
 
     private enum Finger { case down, moved, up }
@@ -162,7 +163,8 @@ final class ControlTests: XCTestCase {
     private let thread = Destination(id: "t", title: "Review", detail: "Project", thread: "t")
 
     @MainActor private func composer(
-        connected: Bool = true, peers: [String] = [], failing: Set<PhoneRoute> = []
+        connected: Bool = true, peers: [String] = [], failing: Set<PhoneRoute> = [],
+        called: @escaping (PhoneRoute) -> Void = { _ in }
     ) throws -> (Composer, URL) {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -179,6 +181,7 @@ final class ControlTests: XCTestCase {
             request in
             let url = try XCTUnwrap(request.url)
             let route = try XCTUnwrap(PhoneRoute(rawValue: url.path))
+            called(route)
             if failing.contains(route) { throw URLError(.badServerResponse) }
             let data: Data
             switch route {
@@ -293,17 +296,21 @@ final class ControlTests: XCTestCase {
     }
 
     @MainActor func testReloadsDestinationsAndModelsAfterFailures() async throws {
-        let (composer, _) = try composer(failing: [.destinations, .models])
+        var calls: [PhoneRoute: Int] = [:]
+        let (composer, _) = try composer(failing: [.destinations, .models]) { calls[$0, default: 0] += 1 }
         let screen = try show(ComposerView(composer: composer))
-        try await screen.wait("error") { composer.error != nil }
+        try await screen.wait("error") { composer.error != nil && !composer.loading }
+        let listed = calls[.destinations, default: 0]
         try await screen.press("Reload destinations")
-        try await screen.wait("second error") { composer.error != nil && !composer.loading }
+        try await screen.wait("second listing") { calls[.destinations, default: 0] > listed && !composer.loading }
+        XCTAssertNotNil(composer.error)
         composer.select(project)
         try await screen.wait("model error") { composer.modelError != nil }
-        let error = try XCTUnwrap(composer.modelError)
-        composer.modelError = error
-        try await screen.press(error + " Retry")
-        try await screen.wait("second model error") { composer.modelError != nil }
+        let asked = calls[.models, default: 0]
+        try await screen.press(try XCTUnwrap(composer.modelError) + " Retry")
+        try await screen.wait("second model request") {
+            calls[.models, default: 0] > asked && composer.modelError != nil
+        }
     }
 
     @MainActor func testMenusChooseEnvironmentModelAndEffort() async throws {
@@ -508,7 +515,7 @@ final class ControlTests: XCTestCase {
         let opened = await scene.open(try XCTUnwrap(URL(string: "shot-prompt-missing://x")))
         XCTAssertFalse(opened)
         _ = Composer(connection: nil).store()
-        _ = try? CaptureIntent.folder()
+        XCTAssertEqual(try? CaptureIntent.folder(), try? Draft.folder)
         #if compiler(>=6.2)
             if #available(iOS 26, *) { XCTAssertTrue(CaptureIntent.supportedModes.contains(.background)) }
         #endif

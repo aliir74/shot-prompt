@@ -12,4 +12,5 @@ jobs:
       - run: scripts/coverage.sh
       - run: python3 .github/coverage_gate.py export coverage-summary.json
       - run: bash .github/phone.sh
+        if: ${{ !cancelled() }}
       - run: python3 .github/coverage_gate.py check coverage-summary.json

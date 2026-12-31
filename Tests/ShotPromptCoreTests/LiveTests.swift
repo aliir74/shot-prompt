@@ -130,6 +130,7 @@ final class LiveTests: XCTestCase {
                 with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
                 windowNumber: prompt.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
                 isARepeat: false, keyCode: 63))
+        // The system reports nothing back for these two, so this only shows that both calls return.
         display.forward(event)
         display.beep()
     }
@@ -250,7 +251,7 @@ final class LiveTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(reply.onSettleKey)())
         func failed() -> Bool {
             reply.contentView?.subviews.contains {
-                ($0 as? NSTextField)?.stringValue.contains("could not settle") == true
+                ($0 as? NSTextField)?.stringValue.contains("Could not settle") == true
             }
                 == true
         }
