@@ -36,6 +36,39 @@ final class ThreadModelsTests: XCTestCase {
         XCTAssertEqual(empty.effortLabel, "Default")
     }
 
+    func testEffortStops() throws {
+        let json = """
+        {"instance":"a","model":"x","models":[
+          {"instance":"a","provider":"A","id":"x","name":"X","efforts":[{"id":"lo","label":"Low"},{"id":"mid","label":"Medium"},{"id":"hi","label":"High"}],"effort":"mid"},
+          {"instance":"a","provider":"A","id":"y","name":"Y","efforts":[{"id":"lo","label":"Low"},{"id":"hi","label":"High"}]},
+          {"instance":"a","provider":"A","id":"z","name":"Z","efforts":[]}]}
+        """
+        var menu = try JSONDecoder().decode(ThreadModels.self, from: Data(json.utf8))
+        XCTAssertEqual(menu.effortStops, ["Low", "Medium", "High"])
+        XCTAssertEqual(menu.effortStop, 1)
+        menu.chooseEffort(stop: 2)
+        XCTAssertEqual(menu.effortStop, 2)
+        XCTAssertEqual(menu.selection["effort"], "hi")
+        for stop in [-1, 3] { menu.chooseEffort(stop: stop) }
+        XCTAssertEqual(menu.effortStop, 2)
+        menu.chooseEffort(stop: 1)
+        XCTAssertEqual(menu.selection, [:], "The default stop follows T3 again")
+
+        menu.chooseModel(menu.models[1])
+        XCTAssertEqual(menu.effortStops, ["Default", "Low", "High"])
+        XCTAssertEqual(menu.effortStop, 0)
+        menu.chooseEffort(stop: 1)
+        XCTAssertEqual(menu.effortStop, 1)
+        XCTAssertEqual(menu.selection["effort"], "lo")
+        menu.chooseEffort(stop: 0)
+        XCTAssertNil(menu.selection["effort"])
+
+        menu.chooseModel(menu.models[2])
+        XCTAssertEqual(menu.effortStops, [])
+        menu.chooseEffort(stop: 0)
+        XCTAssertEqual(menu.selection, ["model":"z", "instance":"a"])
+    }
+
     func testOnlyNewT3ThreadsCarryModelArguments() throws {
         let bin = "/bin/t3-dispatch"
         XCTAssertEqual(modelArguments([:], thread: nil, executable: bin), ["--shot-model={}"])
