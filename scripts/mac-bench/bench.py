@@ -138,11 +138,16 @@ def build(folder, revision):
     main = folder / "Apps/macOS/Sources/main.swift"
     code, marker, _ = main.read_text().partition("// build.sh's LaunchAgent")
     assert marker
-    code = code[:code.index("let config = Config")] + """
+    # Newer revisions keep the startup globals in Launch.swift. The driver has its own.
+    launch = folder / "Apps/macOS/Sources/Launch.swift"
+    settings = code.index("// Where Enter sends:")
+    before = code[:settings if launch.exists() else code.index("let config = Config")]
+    launch.unlink(missing_ok=True)
+    code = before + """
 let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
 let config = Config(environment: ProcessInfo.processInfo.environment, home: home,
                     screenshotLocation: home.appendingPathComponent("captures").path)
-""" + code[code.index("// Where Enter sends:"):]
+""" + code[settings:]
     code = code[:re.search(r" {8}let app =\s+appInFront\(", code).start()] + """
         let app: NSRunningApplication? = nil
 """ + code[code.index("        let toT3 = pastesIntoT3"):]
@@ -154,7 +159,7 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     for condition in ("chip != nil", "let pop = preparePopup()"):
         code = code.replace(f"guard let p = panel, {condition}", f"guard panel != nil, {condition}")
     code = code.replace("panel?.removeChildWindow(pop.window)", "()")
-    code = code.replace("animateCapture(p, visible: screen.visibleFrame)", "_ = screen")
+    code = re.sub(r"animateCapture\(p, visible: (\w+)(?:\.visibleFrame)?\)", r"_ = \1", code)
     code = re.sub(r"NSAccessibility\.post\(\s*element:", "if false { NSAccessibility.post(element:", code)
     code = code.replace("NSAccessibilityPriorityLevel.high.rawValue])", "NSAccessibilityPriorityLevel.high.rawValue]) }")
     code = code.replace("    private var pending = 0", "    fileprivate var pending = 0")

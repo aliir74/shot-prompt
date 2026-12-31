@@ -38,12 +38,17 @@ extension T3PasteTests {
 }
 
 final class TraceTests: XCTestCase {
-    func testDisabledTraceSkipsStageAndClock() {
-        func stage() -> String {
-            XCTFail("Evaluated a disabled trace")
-            return ""
-        }
-        trace(stage(), enabled: false)
+    @MainActor
+    func testDisabledTraceWritesNothingAndSkipsClock() throws {
+        let pipe = Pipe()
+        let output = pipe.fileHandleForWriting
+        trace("now", enabled: false, output: output)
+        traceWhenIdle("later", enabled: false, output: output)
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        spin(until: { drained })
+        try output.close()
+        XCTAssertTrue(pipe.fileHandleForReading.readDataToEndOfFile().isEmpty)
         XCTAssertNil(
             watchHitches(
                 enabled: false,
@@ -51,6 +56,20 @@ final class TraceTests: XCTestCase {
                     XCTFail("Read a disabled clock")
                     return 0
                 }))
+    }
+
+    @MainActor
+    func testIdleTraceWaitsForCurrentWork() throws {
+        let pipe = Pipe()
+        let output = pipe.fileHandleForWriting
+        traceWhenIdle("idle", enabled: true, output: output)
+        trace("busy", enabled: true, output: output)
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        spin(until: { drained })
+        try output.close()
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertEqual(text.split(separator: "\n").map { $0.split(separator: " ").last }, ["busy", "idle"])
     }
 
     @MainActor

@@ -7,10 +7,16 @@ let tracing = ProcessInfo.processInfo.environment["SHOT_PROMPT_TRACE"] != nil
 
 private let traceOutput = FileHandle.standardError
 
-func trace(_ stage: @autoclosure () -> String, enabled: Bool = tracing, output: FileHandle = traceOutput) {
+func trace(_ stage: String, enabled: Bool = tracing, output: FileHandle = traceOutput) {
     guard enabled else { return }
     output.write(
-        String(format: "trace %.1f %@\n", CACurrentMediaTime() * 1000, stage()).data(using: .utf8)!)
+        String(format: "trace %.1f %@\n", CACurrentMediaTime() * 1000, stage).data(using: .utf8)!)
+}
+
+// The same mark, once the main thread has finished its current work.
+func traceWhenIdle(_ stage: String, enabled: Bool = tracing, output: FileHandle = traceOutput) {
+    guard enabled else { return }
+    DispatchQueue.main.async { trace(stage, enabled: enabled, output: output) }
 }
 
 // With tracing on, a timer every 8 ms reports each gap over 20 ms between

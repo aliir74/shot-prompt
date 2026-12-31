@@ -1,4 +1,5 @@
-import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 // A fresh folder under the system temp dir, removed when the test ends.
@@ -17,4 +18,17 @@ func spin(until condition: () -> Bool, timeout: TimeInterval = 2) {
     while !condition() && Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
+}
+
+// A tiny opaque image of the given type.
+func writeImage(_ type: UTType, to url: URL, width: Int = 4) {
+    let ctx = CGContext(
+        data: nil, width: width, height: 3, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: 3))
+    let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+    XCTAssertTrue(CGImageDestinationFinalize(dest))
 }

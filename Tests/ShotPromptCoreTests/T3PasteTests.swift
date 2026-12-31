@@ -95,18 +95,6 @@ final class T3PasteTests: XCTestCase {
         XCTAssertNil(find(["window"], in: tree, limit: 3), "the walk stops at the limit")
     }
 
-    func writeImage(_ type: UTType, to url: URL, width: Int = 4) {
-        let ctx = CGContext(
-            data: nil, width: width, height: 3, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: 3))
-        let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
-        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
-        XCTAssertTrue(CGImageDestinationFinalize(dest))
-    }
-
     func size(of data: Data) -> (type: String?, width: Int?) {
         let src = CGImageSourceCreateWithData(data as CFData, nil)!
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]

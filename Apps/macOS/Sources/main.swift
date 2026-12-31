@@ -48,11 +48,6 @@ import ShotPromptPresentation
 // Posted by the settings menu after each change, so an open panel follows it.
 var settingsChangedNotification: Notification.Name { Notification.Name("ShotPromptSettingsChanged") }
 
-let config = Config(
-    environment: ProcessInfo.processInfo.environment,
-    home: FileManager.default.homeDirectoryForCurrentUser,
-    screenshotLocation: UserDefaults(suiteName: "com.apple.screencapture")?.string(forKey: "location"))
-
 // Where Enter sends: read at every use, so a change in the menu applies at once.
 func currentTarget() -> Target {
     currentTarget(
@@ -158,8 +153,9 @@ func defaultFolder(configuration: Config = config, defaults: UserDefaults = .sta
 }
 
 // Screenshots copied for a CLI or chat app to read after the panel is gone; kept a day.
-let stagedRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("ShotPrompt/sent")
+var stagedRoot: URL {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("ShotPrompt/sent")
+}
 
 final class PromptPanel: NSPanel {
     // Off while "✓ Added to" shows, so the keys go back to the app in front,
@@ -477,7 +473,7 @@ final class ActivityView: NSView {
 
     deinit { NSWorkspace.shared.notificationCenter.removeObserver(self) }
 
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { nil }
 
     override var intrinsicContentSize: NSSize {
         NSSize(
@@ -1140,6 +1136,33 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     typealias SettleCompletion = @MainActor (Bool, String) -> Void
+    // What puts a window, a menu or a key in front of you. Tests keep all of it off the screen.
+    struct Display {
+        var icon: (PromptPanel, NSRect, Bool) -> Void
+        var panel: (PromptPanel) -> Void
+        var menu: (NSMenu, CGFloat, NSView) -> Void
+        var forward: (NSEvent) -> Void
+
+        static let system = Self(
+            icon: { p, visible, takesKeys in
+                p.orderFrontRegardless()
+                if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    animateCapture(p, visible: visible)
+                }
+                // With "Type on the icon" off, the keys stay with your app.
+                if takesKeys { p.makeKey() }
+            },
+            panel: { p in
+                p.orderFrontRegardless()
+                p.makeKey()
+            },
+            menu: { menu, gap, view in
+                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + gap), in: view)
+            },
+            forward: { Controller.forward($0) })
+    }
+    var display = Display.system
+
     typealias SettleDispatch = ([String], @escaping SettleCompletion) -> Void
 
     private static func dispatchSettle(_ arguments: [String], completion: @escaping SettleCompletion) {
@@ -1252,7 +1275,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var sent = false
     // The search popup Tab or a chip click opens, and when it last lost the keys.
     private var popup: TargetPopup?
-    private var sparePopup: TargetPopup?
+    private(set) var sparePopup: TargetPopup?
     private var popupObserver: NSObjectProtocol?
     private var popupClosedAt: Date?
     private var menuOpen = false
@@ -1636,7 +1659,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         trace("show start")
         defer {
             trace("show end")
-            if tracing { DispatchQueue.main.async { trace("show runloop free") } }
+            traceWhenIdle("show runloop free")
         }
         captures += 1
         // A drag that made this capture dates it; macOS may save it seconds later.
@@ -2315,7 +2338,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         guard sender === gear else { return }
         let menu = settingsMenu.newMenu()
         menuObservers += holdOpen(while: menu)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        display.menu(menu, 4, sender)
     }
 
     // Builds the context from the window as read with the settings as they are
@@ -2411,12 +2434,14 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    private static func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func axValue(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         try? readAXAttribute(element, name)
     }
 
     // T3's chat composer in its focused window, else in any of its windows.
-    private static func composer(in t3: AXUIElement) -> AXUIElement? {
+    static func composer(
+        in t3: AXUIElement, attribute axValue: (AXUIElement, String) -> CFTypeRef? = axValue
+    ) -> AXUIElement? {
         var roots = axValue(t3, kAXWindowsAttribute) as? [AXUIElement] ?? []
         if let w = axValue(t3, kAXFocusedWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID() {
             roots = [w as! AXUIElement]
@@ -2433,7 +2458,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     }
 
     // Where the caret sits in the composer, or nil when T3 does not say.
-    private static func caret(in composer: AXUIElement) -> Int? {
+    static func caret(
+        in composer: AXUIElement, attribute axValue: (AXUIElement, String) -> CFTypeRef? = axValue
+    ) -> Int? {
         guard let value = axValue(composer, kAXSelectedTextRangeAttribute),
             CFGetTypeID(value) == AXValueGetTypeID()
         else { return nil }
@@ -2553,21 +2580,16 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         return screen
     }
 
-    private func showIcon(_ url: URL) {
+    func showIcon(_ url: URL) {
         let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
         let p = prepareIcon(url, typeToOpen: typeToOpen) { [weak self] in self?.expand() }
         prefetchPicker(for: currentTarget())
         let screen = positionIcon(p, for: url, mouse: NSEvent.mouseLocation)
-        p.orderFrontRegardless()
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            animateCapture(p, visible: screen.visibleFrame)
-        }
-        // With "Type on the icon" off, the keys stay with your app.
-        if typeToOpen { p.makeKey() }
+        display.icon(p, screen.visibleFrame, typeToOpen)
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            return self.handleKey(event, expand: self.expand, forward: Self.forward)
+            return self.handleKey(event, expand: self.expand, forward: self.display.forward)
         }
         fnMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             guard let self, !self.menuOpen else { return event }
@@ -2680,7 +2702,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             expand()
             field?.keyDown(with: event)
             trace("panel shown with key")
-            if tracing { DispatchQueue.main.async { trace("panel runloop free") } }
+            traceWhenIdle("panel runloop free")
             return nil
         case .closePopup:
             closePopup(refocus: true)
@@ -2714,10 +2736,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     // Opens the prompt panel where the icon was.
     private func expand() {
-        expandPanel(destination: currentTarget()) { p in
-            p.orderFrontRegardless()
-            p.makeKey()
-        }
+        expandPanel(destination: currentTarget(), present: display.panel)
     }
 
     func expandPanel(destination: @autoclosure () -> Target, present: (PromptPanel) -> Void) {
@@ -2887,7 +2906,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             bar.present = { [weak self] menu, sender in
                 guard let self else { return }
                 let observers = self.holdOpen(while: menu)
-                menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 3), in: sender)
+                self.display.menu(menu, 3, sender)
                 for observer in observers { NotificationCenter.default.removeObserver(observer) }
             }
             content.addSubview(bar)
@@ -4864,8 +4883,11 @@ final class SettingsMenu: NSObject, NSMenuDelegate {
         self.center = center
     }
 
+    // Reads "NO" as well as false, like the other settings.
+    var showsMenuBarIcon: Bool { settingFlag(defaults.object(forKey: showMenuBarIconKey)) != false }
+
     func start() {
-        if defaults.object(forKey: showMenuBarIconKey) as? Bool == false { return }
+        guard showsMenuBarIcon else { return }
         let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         i.button?.image = NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: "ShotPrompt")
         i.menu = newMenu()
@@ -5539,68 +5561,8 @@ struct MacReceiver {
     }
 }
 
-// build.sh's LaunchAgent starts this app and restarts it; it needs no login item.
-let runByLaunchAgent = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "io.github.aliir74.shot-prompt"
-
+// build.sh's LaunchAgent or a login item starts this app. A second copy leaves at once.
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-// One copy at a time: a login item and the LaunchAgent could both start one.
-if NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-    .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier })
-{
-    NSLog("ShotPrompt is already running")
-    exit(0)
-}
-pruneStaged(in: stagedRoot, now: Date(), maxAge: 24 * 3600)
-let inApplications = isInApplicationsFolder(Bundle.main.bundlePath, home: config.home)
-// Screenshots sent to a CLI or chat app go after a day, also while the app keeps running.
-let pruneTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
-    pruneStaged(in: stagedRoot, now: Date(), maxAge: 24 * 3600)
-}
-configureFirstLaunch(
-    defaults: .standard, launchAgent: runByLaunchAgent, inApplications: inApplications,
-    bundled: Bundle.main.bundleIdentifier != nil, login: .system
-) {
-    // Once the run loop is up, so the alert comes forward like any app's.
-    DispatchQueue.main.async {
-        let alert = NSAlert()
-        alert.messageText = "ShotPrompt is running"
-        alert.informativeText = welcomeText(target: currentTarget(), inApplications: inApplications)
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
-    }
-}
-let controller = Controller(
-    captureDirs: config.captureDirs, initialFolder: defaultFolder(), replyPasteboard: { .general })
-watchHitches()
-let settingsMenu = SettingsMenu()
-// receiverOnly: a stand-in Mac serves the phone and nothing else.
-if !UserDefaults.standard.bool(forKey: receiverOnlyKey) {
-    controller.start()
-    settingsMenu.start()
-}
-let settingsWindow = SettingsWindow()
-
-// The phone receiver (ios/README.md): on only when receiverPort and
-// receiverToken are set. Read once at launch; restart the agent after a change.
-var receiver: ReceiverServer?
-if let endpoint = MacReceiver(
-    config: config, defaults: .standard,
-    imageDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("ShotPrompt-phone"),
-    probe: { probeReceiver($0, token: $1) })
-{
-    do {
-        receiver = try ReceiverServer(
-            port: endpoint.port,
-            onReply: { request, response in
-                NSLog("ShotPrompt receiver: %@", replyLogLine(request, response))
-            },
-            handler: endpoint.respond)
-        receiver?.start { error in
-            NSLog("ShotPrompt receiver on 127.0.0.1:%d: %@", Int(endpoint.port), error ?? "listening")
-        }
-    } catch {
-        NSLog("ShotPrompt receiver could not start: %@", error.localizedDescription)
-    }
-}
+guard let launch = Launch(.system) else { exit(0) }
 app.run()
