@@ -6,7 +6,7 @@ Run `bash .github/check.sh` on macOS with Xcode, an iPhone simulator matching th
 - The Mac release build and the package tests treat compiler warnings as errors.
 - `coverage_gate.py` requires 100% of executable lines and functions in `Sources`, `Shared`, the Mac app and the iOS app and extension. A file with no data fails.
 
-`LiveTests` use the real screen, clipboard, keyboard events, Accessibility and System Settings. They run only on GitHub's throwaway Macs and are skipped on yours, so a local gate lists the lines they cover as missed. GitHub's result decides. Every other test keeps to temporary files, private clipboards and windows that never open.
+`LiveTests` use the real screen, clipboard, keyboard events, Accessibility and System Settings. They run only on GitHub's throwaway Macs and are skipped on yours, so a local gate lists the lines they cover as missed. With Xcode 26 or later it also lists the iOS 26 confirmation in `ShotPromptApp.swift`, which only Shortcuts can finish. GitHub's result decides. Every other test keeps to temporary files, private clipboards and windows that never open.
 
 `PhoneTests` run inside `PhoneTestHost`, an empty app that gives SwiftUI a real screen. It never ships.
 

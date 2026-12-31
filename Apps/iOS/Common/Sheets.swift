@@ -25,6 +25,8 @@ struct ConnectionSheet: View {
     @State private var checking = false
     @State private var problem: String?
 
+    init(composer: Composer) { self.composer = composer }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -135,6 +137,8 @@ struct TargetSheet: View {
     @State private var results: [Destination] = []
     @State private var fetching = false
     @State private var problem: String?
+
+    init(composer: Composer) { self.composer = composer }
 
     var body: some View {
         NavigationStack {
@@ -254,6 +258,9 @@ struct SavedRow: View {
     let file: URL
     @State private var title = ""
     @State private var detail = ""
+
+    init(file: URL) { self.file = file }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).lineLimit(2)

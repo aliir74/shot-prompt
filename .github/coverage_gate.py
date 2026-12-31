@@ -82,6 +82,9 @@ def add_xcode(report: dict, files: dict) -> None:
                     "covered": sum(f["executionCount"] > 0 for f in functions),
                 },
             }
+            gaps = [f for f in functions if f["coveredLines"] < f["executableLines"] or not f["executionCount"]]
+            if gaps:
+                summary["missed"] = "; ".join(f"{f['lineNumber']} {f['name']}" for f in gaps)
             name = str(path.relative_to(ROOT))
             known = files.get(name)
             if known is None:

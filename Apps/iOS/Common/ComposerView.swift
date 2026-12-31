@@ -467,6 +467,12 @@ private struct EffortControl: View {
     @State private var dragged = false
     @GestureState private var pressing: Bool?
 
+    init(stops: [String], standard: Int, stop: Binding<Int>) {
+        self.stops = stops
+        self.standard = standard
+        _stop = stop
+    }
+
     var body: some View {
         Label(stops.indices.contains(stop) ? stops[stop] : "Default", systemImage: "gauge.with.dots.needle.50percent")
             .lineLimit(1).foregroundStyle(.tint).opacity(isEnabled ? 1 : 0.4)

@@ -16,6 +16,10 @@ def summary(lines, functions=(1, 1), branches=(0, 0), regions=(1, 1)):
     return {n: {"covered": c, "count": t} for n, (c, t) in zip(names, (lines, functions, branches, regions))}
 
 
+def function(runs, covered=1):
+    return {"name": "body", "lineNumber": 7, "executionCount": runs, "coveredLines": covered, "executableLines": 1}
+
+
 class GateTests(unittest.TestCase):
     def test_export_and_check_require_every_tracked_file(self):
         with TemporaryDirectory() as folder:
@@ -93,7 +97,7 @@ class GateTests(unittest.TestCase):
         files = {mac: summary((4, 4))}
         def result(path, covered):
             return {"path": str(ROOT / path), "executableLines": 2, "coveredLines": covered,
-                    "functions": [{"executionCount": covered}]}
+                    "functions": [function(covered)]}
 
         add_xcode({"targets": [{"files": [result(app, 1), result(share, 2)]}]}, files)
         add_xcode({"targets": [{"files": [result(app, 2)]}]}, files)
@@ -103,7 +107,7 @@ class GateTests(unittest.TestCase):
 
     def test_xcode_report_cannot_hide_a_missing_target(self):
         def target(covered, runs):
-            functions = [{"executionCount": runs}]
+            functions = [function(runs)]
             path = str(ROOT / "App/A.swift")
             return {"files": [{"path": path, "executableLines": 4, "coveredLines": covered, "functions": functions}]}
 
@@ -111,6 +115,7 @@ class GateTests(unittest.TestCase):
         add_xcode({"targets": [target(3, 1), target(0, 0)]}, files)
         self.assertEqual(files["App/A.swift"]["lines"], {"count": 4, "covered": 0})
         self.assertEqual(files["App/A.swift"]["functions"], {"count": 1, "covered": 0})
+        self.assertEqual(check(files, ["App/A.swift"])[-1], "    uncovered: 7 body")
 
         llvm = summary((4, 4))
         files = {"App/A.swift": llvm}

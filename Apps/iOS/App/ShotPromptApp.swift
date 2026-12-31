@@ -122,17 +122,18 @@ struct CaptureIntent: ForegroundContinuableIntent {
     @MainActor static var source: (id: UUID, bundleID: String)?
 
     // Only Shortcuts can bring the app forward. Tests replace the question and the shared folder.
-    @MainActor static var confirm: (CaptureIntent, IntentDialog) async throws -> Void = { intent, question in
-        #if compiler(>=6.2)
+    typealias Confirm = (CaptureIntent, IntentDialog) async throws -> Void
+    #if compiler(>=6.2)
+        @MainActor static var confirm: Confirm = { intent, question in
             if #available(iOS 26, *) {
                 try await intent.continueInForeground(question, alwaysConfirm: true)
             } else {
                 try await intent.requestToContinueInForeground(question)
             }
-        #else
-            try await intent.requestToContinueInForeground(question)
-        #endif
-    }
+        }
+    #else
+        @MainActor static var confirm: Confirm = { try await $0.requestToContinueInForeground($1) }
+    #endif
     @MainActor static var folder: () throws -> URL = { try Draft.folder }
 
     @MainActor func perform() async throws -> some IntentResult {
