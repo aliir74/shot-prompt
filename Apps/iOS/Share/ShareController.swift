@@ -2,8 +2,8 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-final class ShareController: UIViewController {
-    private let composer = Composer()
+class ShareController: UIViewController {
+    lazy var composer = Composer()
 
     override func viewDidLoad() {
         super.viewDidLoad()

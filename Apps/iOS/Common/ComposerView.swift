@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 import Vision
 
 private enum Sheet: String, Identifiable {
@@ -361,53 +362,24 @@ struct ComposerView: View {
 
     private func importPhotos(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
-        let draftID = composer.draft.id
-        composer.importing = true
-        Task {
-            defer {
-                photos = []
-                composer.importing = false
+        composer.importMedia(
+            items.map { item in
+                MediaSelection(
+                    types: item.supportedContentTypes,
+                    photo: { try await item.loadTransferable(type: Data.self) },
+                    movie: { try await item.loadTransferable(type: Recording.self) })
             }
-            do {
-                for (index, item) in items.enumerated() {
-                    if !item.supportedContentTypes.contains(.livePhoto),
-                        item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) })
-                    {
-                        let slots = Recording.slots(used: images.count, reserving: items.count - index - 1)
-                        guard let recording = try await item.loadTransferable(type: Recording.self)
-                        else { throw Problem("Could not load recording.") }
-                        let frames = try await recording.consume(limit: slots)
-                        guard draftID == composer.draft.id else { return }
-                        composer.draft.images += frames
-                        composer.notice = "Only still frames will be sent. No video or audio."
-                        continue
-                    }
-                    guard let data = try await item.loadTransferable(type: Data.self) else {
-                        throw Problem("Could not load photo.")
-                    }
-                    guard draftID == composer.draft.id else { return }
-                    try composer.draft.addImage(data)
-                }
-            } catch { composer.error = error.localizedDescription }
-        }
+        ) { photos = [] }
     }
 
     private func extract(_ data: Data) {
-        let draftID = composer.draft.id
-        composer.importing = true
-        Task {
-            defer { composer.importing = false }
-            do {
-                let text = try await Task.detached {
-                    let request = VNRecognizeTextRequest()
-                    try VNImageRequestHandler(data: data).perform([request])
-                    return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-                        ?? ""
-                }.value
-                guard draftID == composer.draft.id else { return }
-                if text.isEmpty { throw Problem("No text found in this image.") }
-                composer.draft.context.append(text)
-            } catch { composer.error = error.localizedDescription }
+        composer.extractText {
+            try await Task.detached {
+                let request = VNRecognizeTextRequest()
+                try VNImageRequestHandler(data: data).perform([request])
+                return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+                    ?? ""
+            }.value
         }
     }
 
@@ -535,6 +507,66 @@ private struct PhotoPreview: View {
             let size: CGFloat = expanded ? 2048 : 1024
             let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
             if !Task.isCancelled { thumbnail = preview }
+        }
+    }
+}
+
+struct MediaSelection {
+    let types: [UTType]
+    let photo: @MainActor () async throws -> Data?
+    let movie: @MainActor () async throws -> Recording?
+}
+
+extension Composer {
+    // The picker and text recognition share one lock, including while a draft is replaced.
+    private func runImport(finished: (() -> Void)? = nil, _ operation: @escaping @MainActor (UUID) async throws -> Void)
+        -> Task<Void, Never>
+    {
+        guard !importing else {
+            finished?()
+            error = "An import is in progress. Try again when it finishes."
+            return Task {}
+        }
+        let draftID = draft.id
+        importing = true
+        return Task {
+            defer {
+                finished?()
+                importing = false
+            }
+            do { try await operation(draftID) } catch {
+                if draftID == draft.id { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    @discardableResult
+    func importMedia(_ items: [MediaSelection], finished: @escaping () -> Void) -> Task<Void, Never> {
+        runImport(finished: finished) { [self] draftID in
+            for (index, item) in items.enumerated() {
+                if !item.types.contains(.livePhoto), item.types.contains(where: { $0.conforms(to: .movie) }) {
+                    let slots = Recording.slots(used: draft.images.count, reserving: items.count - index - 1)
+                    guard let recording = try await item.movie() else { throw Problem("Could not load recording.") }
+                    let frames = try await recording.consume(limit: slots)
+                    guard draftID == draft.id else { return }
+                    draft.images += frames
+                    notice = "Only still frames will be sent. No video or audio."
+                } else {
+                    guard let data = try await item.photo() else { throw Problem("Could not load photo.") }
+                    guard draftID == draft.id else { return }
+                    try draft.addImage(data)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func extractText(_ recognize: @escaping @MainActor () async throws -> String) -> Task<Void, Never> {
+        runImport { [self] draftID in
+            let text = try await recognize()
+            guard draftID == draft.id else { return }
+            if text.isEmpty { throw Problem("No text found in this image.") }
+            draft.context.append(text)
         }
     }
 }

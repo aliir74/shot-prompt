@@ -1572,3 +1572,161 @@ extension PhoneTests {
         XCTAssertEqual(try Data(contentsOf: copy.url), try Data(contentsOf: source))
     }
 }
+
+private final class FixtureShareController: ShareController {
+    let request = ShareRequest()
+    override var extensionContext: NSExtensionContext? { request }
+}
+
+private final class ShareRequest: NSExtensionContext {
+    var items: [NSExtensionItem] = []
+    var completed = false
+    override var inputItems: [Any] { items }
+    override func completeRequest(returningItems items: [Any]?, completionHandler: (@Sendable (Bool) -> Void)? = nil) {
+        XCTAssertNil(items)
+        completed = true
+        completionHandler?(false)
+    }
+}
+
+extension PhoneTests {
+    @MainActor func testShareHostImportsAcrossItemsAndCompletesOnlyOnClose() async throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let controller = FixtureShareController()
+        let request = controller.request
+        request.items = ["first", nil, "last"].map { text in
+            let item = NSExtensionItem()
+            item.attachments = text.map { [Self.provider(.plainText, data: Data($0.utf8))] }
+            return item
+        }
+        controller.composer = composer
+        controller.loadViewIfNeeded()
+        XCTAssertTrue(composer.importing)
+        let host = try XCTUnwrap(controller.children.first as? UIHostingController<ComposerView>)
+        XCTAssertTrue(host.rootView.composer === composer)
+        XCTAssertTrue(host.view.superview === controller.view)
+        XCTAssertEqual(host.overrideUserInterfaceStyle, .dark)
+        XCTAssertEqual(host.view.autoresizingMask, [.flexibleWidth, .flexibleHeight])
+        try await waitForSheet(UIWindow()) { !composer.importing }
+        XCTAssertEqual(composer.draft.context, ["first", "last"])
+        XCTAssertNil(composer.error)
+        XCTAssertFalse(request.completed)
+        try XCTUnwrap(host.rootView.close)()
+        XCTAssertTrue(request.completed)
+    }
+
+    @MainActor func testPhotoSelectionReservesLivePhotoAndCleansRecording() async throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        let recording = try Recording.copy(url)
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).pngData { _ in }
+        let movie = MediaSelection(
+            types: [.mpeg4Movie],
+            photo: {
+                XCTFail()
+                return nil
+            }, movie: { recording })
+        let live = MediaSelection(
+            types: [.movie, .livePhoto], photo: { png },
+            movie: {
+                XCTFail()
+                return nil
+            })
+        var finished = 0
+        let task = composer.importMedia([movie, live]) { finished += 1 }
+        XCTAssertTrue(composer.importing)
+        XCTAssertFalse(composer.canSend)
+        await task.value
+        XCTAssertFalse(composer.importing)
+        XCTAssertTrue(composer.canSend)
+        XCTAssertNil(composer.error)
+        XCTAssertEqual(finished, 1)
+        XCTAssertEqual(composer.draft.images.count, 4)
+        XCTAssertEqual(composer.draft.images.last, try Draft.jpeg(png))
+        XCTAssertTrue(composer.notice?.contains("No video or audio") == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recording.url.path))
+    }
+
+    @MainActor func testPhotoSelectionFailuresAndLateResults() async throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        for (type, message) in [(UTType.movie, "Could not load recording."), (.png, "Could not load photo.")] {
+            composer.error = nil
+            let item = MediaSelection(types: [type], photo: { nil }, movie: { nil })
+            await composer.importMedia([item], finished: {}).value
+            XCTAssertEqual(composer.error, message)
+            XCTAssertFalse(composer.importing)
+        }
+        for fails in [true, false] {
+            let item = MediaSelection(
+                types: [.png],
+                photo: {
+                    composer.reset()
+                    composer.error = "Replacement"
+                    if fails { throw Problem("Old photo") }
+                    return Data()
+                }, movie: { nil })
+            await composer.importMedia([item], finished: {}).value
+            XCTAssertEqual(composer.error, "Replacement")
+            XCTAssertTrue(composer.draft.images.isEmpty)
+            XCTAssertFalse(composer.importing)
+        }
+        let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        let movie = MediaSelection(
+            types: [.movie], photo: { nil },
+            movie: {
+                composer.reset()
+                return try Recording.copy(url)
+            })
+        await composer.importMedia([movie], finished: {}).value
+        XCTAssertTrue(composer.draft.images.isEmpty)
+        XCTAssertNil(composer.notice)
+        XCTAssertFalse(composer.importing)
+    }
+
+    @MainActor func testBusyPickerClearsRejectedSelectionWithoutUnlockingRecognition() async throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        var cleared = 0
+        let item = MediaSelection(
+            types: [.png],
+            photo: {
+                XCTFail()
+                return nil
+            },
+            movie: {
+                XCTFail()
+                return nil
+            })
+        await composer.extractText {
+            await composer.importMedia([item], finished: { cleared += 1 }).value
+            XCTAssertTrue(composer.importing)
+            XCTAssertEqual(cleared, 1)
+            XCTAssertEqual(composer.error, "An import is in progress. Try again when it finishes.")
+            return "Original"
+        }.value
+        XCTAssertEqual(cleared, 1)
+        XCTAssertFalse(composer.importing)
+        XCTAssertEqual(composer.draft.context, ["Original"])
+    }
+
+    @MainActor func testTextRecognitionAppliesOnlyToOriginalDraft() async throws {
+        let (composer, _, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        let task = composer.extractText { "line one\nline two" }
+        XCTAssertTrue(composer.importing)
+        await task.value
+        XCTAssertEqual(composer.draft.context, ["line one\nline two"])
+        await composer.extractText { "" }.value
+        XCTAssertEqual(composer.error, "No text found in this image.")
+        XCTAssertEqual(composer.draft.context.count, 1)
+        for fails in [false, true] {
+            await composer.extractText {
+                composer.reset()
+                composer.error = "Replacement"
+                if fails { throw Problem("Old recognition") }
+                return "Stale"
+            }.value
+            XCTAssertEqual(composer.error, "Replacement")
+            XCTAssertTrue(composer.draft.context.isEmpty)
+            XCTAssertFalse(composer.importing)
+        }
+    }
+}
