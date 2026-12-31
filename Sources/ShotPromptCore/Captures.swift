@@ -142,6 +142,8 @@ public final class CaptureWatcher {
     let steadyChecks: Int
     var known = Set<String>()
     private var source: DispatchSourceFileSystemObject?
+    // Directory events and delayed write checks belong to one run, even across a quick restart.
+    private var generation = UUID()
 
     // A capture that is not whole yet is checked every 50 ms, for 3 seconds at most.
     public init(directory: URL, pollInterval: TimeInterval = 0.05, maxTries: Int = 60, steadyChecks: Int = 3) {
@@ -151,18 +153,25 @@ public final class CaptureWatcher {
         self.steadyChecks = steadyChecks
     }
 
+    deinit { stop() }
+
     public func start() throws {
+        stop()
+        let run = generation
         known = Set(listImages(in: directory))
         let fd = open(directory.path, O_EVTONLY)
         guard fd >= 0 else { throw WatchError.cannotOpen(directory.path) }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
-        src.setEventHandler { [weak self] in self?.scan() }
+        src.setEventHandler { [weak self] in
+            if let self, self.generation == run { self.scan() }
+        }
         src.setCancelHandler { close(fd) }
         src.resume()
         source = src
     }
 
     public func stop() {
+        generation = UUID()
         source?.cancel()
         source = nil
     }
@@ -171,7 +180,10 @@ public final class CaptureWatcher {
         let current = Set(listImages(in: directory))
         let added = newImages(current: current, known: known)
         known = current
+        let run = generation
         for name in added {
+            // An earlier callback can stop or restart monitoring synchronously.
+            guard generation == run else { return }
             waitUntilWritten(directory.appendingPathComponent(name), lastSize: -1, tries: 0, steady: 0)
         }
     }
@@ -192,7 +204,9 @@ public final class CaptureWatcher {
         case .giveUp:
             return
         case .retry:
-            DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) {
+            let run = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) { [weak self] in
+                guard let self, self.generation == run else { return }
                 self.waitUntilWritten(url, lastSize: size, tries: tries + 1, steady: steady)
             }
         }

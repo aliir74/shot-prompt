@@ -1311,7 +1311,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private var lastApp: NSRunningApplication?
     // The apps that came forward and when, to find the one in front at the capture.
     private var appHistory: [(app: NSRunningApplication, since: Date)] = []
-    private var lastAppObserver: NSObjectProtocol?
+    private var lastAppObserver: (center: NotificationCenter, token: NSObjectProtocol)?
     private var settingsObserver: NSObjectProtocol?
     // Counts captures, so a paste still waiting for T3 gives way to a newer one.
     private var captures = 0
@@ -1407,18 +1407,53 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         s.setAccessibilityValue(spokenStatus(text))
     }
 
-    func start() {
+    struct CaptureInput {
+        let activations: NotificationCenter
+        let frontmost: () -> NSRunningApplication?
+        let pasteEnabled: () -> Bool
+        let paste: (Controller, URL, NSRunningApplication) -> Void
+        let present: (Controller, URL, NSRunningApplication?) -> Void
+
+        static var system: Self {
+            Self(
+                activations: NSWorkspace.shared.notificationCenter,
+                frontmost: { NSWorkspace.shared.frontmostApplication },
+                pasteEnabled: { UserDefaults.standard.bool(forKey: pasteIntoT3Key) },
+                paste: { $0.paste($1, into: $2) },
+                present: { controller, url, app in
+                    controller.showIcon(url)
+                    controller.readContext(app, image: url)
+                })
+        }
+    }
+
+    deinit {
+        stopWatching()
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+    }
+
+    func stopWatching() {
+        if let observer = lastAppObserver { observer.center.removeObserver(observer.token) }
+        lastAppObserver = nil
+        lastApp = nil
+        appHistory = []
+        for watcher in watchers { watcher.stop() }
+    }
+
+    func startWatching(_ input: CaptureInput) {
+        stopWatching()
         for watcher in watchers {
             watcher.onCapture = { [weak self] url in
                 trace("file written")
-                self?.show(url)
+                self?.show(url, input: input)
             }
             // A folder that is missing, or that macOS keeps from this app, is skipped.
             do { try watcher.start() } catch { NSLog("ShotPrompt: cannot watch %@", watcher.directory.path) }
         }
-        lastApp = NSWorkspace.shared.frontmostApplication.flatMap { Self.bystander($0) ? nil : $0 }
+        lastApp = input.frontmost().flatMap { Self.bystander($0) ? nil : $0 }
         if let a = lastApp { appHistory = [(a, .distantPast)] }
-        lastAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        let token = input.activations.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -1428,6 +1463,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             self.lastApp = app
             self.appHistory = Array((self.appHistory + [(app, Date())]).suffix(appHistoryLimit))
         }
+        lastAppObserver = (input.activations, token)
+    }
+
+    func start() {
+        startWatching(.system)
         settingsObserver = NotificationCenter.default.addObserver(
             forName: settingsChangedNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.refreshContext() }
@@ -1592,7 +1632,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
 
     private var hasText: Bool { !(field?.string.isEmpty ?? true) }
 
-    private func show(_ url: URL) {
+    private func show(_ url: URL, input: CaptureInput = .system) {
         trace("show start")
         defer {
             trace("show end")
@@ -1606,18 +1646,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         let app =
             appInFront(at: moment, history: appHistory)
             ?? capturedApp(
-                front: NSWorkspace.shared.frontmostApplication, previous: lastApp,
+                front: input.frontmost(), previous: lastApp,
                 isBystander: Self.bystander)
         let toT3 = pastesIntoT3(
-            enabled: UserDefaults.standard.bool(forKey: pasteIntoT3Key),
+            enabled: input.pasteEnabled(),
             capturedBundleID: app?.bundleIdentifier)
         routeCapture(
             url, pasteIntoT3: toT3,
-            paste: { if let app { paste(url, into: app) } },
-            present: {
-                showIcon(url)
-                readContext(app, image: url)
-            })
+            paste: { if let app { input.paste(self, url, app) } },
+            present: { input.present(self, url, app) })
     }
 
     func routeCapture(_ url: URL, pasteIntoT3 toT3: Bool, paste: () -> Void, present: () -> Void) {

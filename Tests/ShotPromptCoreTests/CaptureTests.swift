@@ -293,3 +293,43 @@ final class CaptureWatcherTests: XCTestCase {
         XCTAssertFalse(called, "a stopped watcher reports nothing")
     }
 }
+
+extension CaptureWatcherTests {
+    func testStopDuringDeliveryCancelsRemainderOfScan() throws {
+        let dir = try makeTempDir(self)
+        let watcher = CaptureWatcher(directory: dir)
+        try watcher.start()
+        var seen: [String] = []
+        watcher.onCapture = { [weak watcher] url in
+            seen.append(url.lastPathComponent)
+            watcher?.stop()
+        }
+        for name in ["SCR-a.png", "SCR-b.png"] {
+            try Data(pngEnd).write(to: dir.appendingPathComponent(name))
+        }
+        watcher.scan()
+        XCTAssertEqual(seen, ["SCR-a.png"])
+    }
+
+    func testQueuedWriteCheckCannotOutliveStopOrCrossRestart() throws {
+        for restart in [false, true] {
+            let dir = try makeTempDir(self)
+            let watcher = CaptureWatcher(directory: dir, pollInterval: 0.01)
+            var seen: [URL] = []
+            watcher.onCapture = { seen.append($0) }
+            try watcher.start()
+            defer { watcher.stop() }
+            let pending = dir.appendingPathComponent("SCR-pending.png")
+            try Data().write(to: pending)
+            watcher.scan()  // Schedule a retry before the file is complete.
+            watcher.stop()
+            try Data(pngEnd).write(to: pending)
+            if restart { try watcher.start() }
+            var drained = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { drained = true }
+            spin { drained }
+            XCTAssertTrue(drained)
+            XCTAssertTrue(seen.isEmpty, "Retired capture reported after restart=\(restart): \(seen)")
+        }
+    }
+}

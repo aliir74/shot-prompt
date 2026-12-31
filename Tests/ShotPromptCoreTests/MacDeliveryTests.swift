@@ -2203,3 +2203,65 @@ extension T3PasteTests {
         XCTAssertFalse(panel.isVisible)
     }
 }
+
+extension T3PasteTests {
+    @MainActor func testOffscreenWatchedCaptureJoinsDraftAcrossFolderRestart() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let missing = root.appendingPathComponent("missing")
+        let old = root.appendingPathComponent("SCR-old.png")
+        writeImage(.png, to: old)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [missing, root], initialFolder: root.path, replyPasteboard: { board },
+            resetFolder: { root.path })
+        defer {
+            owner.stopWatching()
+            owner.closeMirror()
+        }
+        let center = NotificationCenter()
+        var presented: [URL] = []
+        var checks = 0
+        let input = Controller.CaptureInput(
+            activations: center, frontmost: { .current },
+            pasteEnabled: {
+                checks += 1
+                return true
+            },
+            paste: { _, _, _ in XCTFail("A capture of this process must not paste") },
+            present: { _, url, app in
+                XCTAssertNil(app)
+                presented.append(url)
+            })
+        owner.startWatching(input)
+        center.post(
+            name: NSWorkspace.didActivateApplicationNotification, object: nil,
+            userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        let first = root.appendingPathComponent("SCR-first.png")
+        writeImage(.png, to: first)
+        spin(until: { !presented.isEmpty }, timeout: 5)
+        XCTAssertEqual(presented, [first])
+        let (panel, field) = owner.buildPromptPanel(
+            capture: first, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .clipboard,
+            modelConfiguration: nil
+        ) { _ in }
+        panel.keyable = false
+        field.string = "Keep this prompt"
+        owner.stopWatching()
+        writeImage(.png, to: root.appendingPathComponent("SCR-stopped.png"))
+        owner.startWatching(input)
+        let next = root.appendingPathComponent("SCR-next.png")
+        writeImage(.png, to: next)
+        let content = try XCTUnwrap(panel.contentView)
+        func chips() -> [ChipButton] { content.subviews.compactMap { $0 as? ChipButton } }
+        spin(until: { !chips().isEmpty }, timeout: 5)
+        XCTAssertEqual(chips().count, 1)
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(presented, [first])
+        XCTAssertEqual(field.string, "Keep this prompt")
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(board.string(forType: .string))
+    }
+}
