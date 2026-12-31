@@ -13,6 +13,8 @@ let runByLaunchAgent = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] =
 
 let controller = Controller(
     captureDirs: config.captureDirs, initialFolder: defaultFolder(), replyPasteboard: { .general })
+// Reduce Motion, read each time. Tests set both values.
+var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 let settingsMenu = SettingsMenu()
 let settingsWindow = SettingsWindow()
 
@@ -29,6 +31,7 @@ struct LaunchServices {
     var welcome: (String) -> Void
     var watchCaptures: () -> Void
     var openServer: (MacReceiver) throws -> ReceiverServer
+    var probe: (String, String) -> Bool = { probeReceiver($0, token: $1) }
 
     static var system: Self {
         Self(
@@ -88,7 +91,7 @@ final class Launch {
         guard
             let endpoint = MacReceiver(
                 config: services.configuration, defaults: services.defaults,
-                imageDirectory: services.phoneImages, probe: { probeReceiver($0, token: $1) })
+                imageDirectory: services.phoneImages, probe: services.probe)
         else { return nil }
         do {
             let server = try services.openServer(endpoint)

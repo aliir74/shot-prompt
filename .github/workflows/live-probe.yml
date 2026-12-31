@@ -1,0 +1,24 @@
+# Temporary: Mac tests with coverage on both runner types. Removed before merge.
+name: Live probe
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build --build-tests --enable-code-coverage -Xswiftc -warnings-as-errors
+      - run: swift test --skip-build --enable-code-coverage
+      - if: ${{ !cancelled() }}
+        run: cp "$(swift test --show-codecov-path)" codecov.json
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: codecov-${{ matrix.os }}
+          path: codecov.json

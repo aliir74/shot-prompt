@@ -147,7 +147,14 @@ final class LaunchTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(1500))
         XCTAssertTrue(first.isRunning)
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        XCTAssertFalse(windows.contains { $0[kCGWindowOwnerPID as String] as? Int32 == first.processIdentifier })
+        // AppKit can hold an empty, fully transparent window. Only one with a size and some opacity shows.
+        let shown = windows.filter { window in
+            let size = (window[kCGWindowBounds as String] as? NSDictionary)
+                .flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+            return window[kCGWindowOwnerPID as String] as? Int32 == first.processIdentifier
+                && size?.isEmpty == false && window[kCGWindowAlpha as String] as? Double != 0
+        }
+        XCTAssertTrue(shown.isEmpty, "\(shown)")
         try await app.quit(first)
     }
 

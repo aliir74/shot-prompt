@@ -20,6 +20,70 @@ final class TargetPopupTests: XCTestCase {
     }
 
     @MainActor
+    func testClickBesideTheRowsPicksNothingAndTheWellFollowsTheAppearance() throws {
+        _ = NSApplication.shared
+        let popup = TargetPopup()
+        popup.onPick = { _ in XCTFail("Picked without a row") }
+        let table = try table(in: popup)
+        XCTAssertTrue(table.sendAction(table.action, to: table.target))
+        let well = try XCTUnwrap(popup.search.superview?.layer)
+        popup.window.appearance = NSAppearance(named: .aqua)
+        var drained = false
+        DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+        spin(until: { drained })
+        let light = well.backgroundColor
+        popup.window.appearance = NSAppearance(named: .darkAqua)
+        spin(until: { well.backgroundColor != light })
+        XCTAssertNotEqual(well.backgroundColor, light)
+    }
+
+    // Each part of a search can finish late, fail or belong to an earlier query.
+    @MainActor
+    func testSearchPartsArriveInAnyOrder() throws {
+        _ = NSApplication.shared
+        let titles = TitleLookup(databasePath: NSTemporaryDirectory() + "missing-\(UUID().uuidString).db")
+        let popup = TargetPopup()
+        popup.listingComplete = true
+        defer { popup.cancelSearch() }
+        let remote = OpenThread(
+            id: "far", title: "Garden", project: "Demo", environment: LinkedEnvironment(id: "e", label: "Other"))
+        func settle(_ seconds: TimeInterval) { spin(until: { false }, timeout: seconds) }
+
+        // Only titles: linked threads already listed still match.
+        popup.searchT3("garden", recent: [remote], lookup: titles, supportsSearch: false) { _, _ in (false, "") }
+        spin(until: { popup.pending == 0 })
+        XCTAssertEqual(popup.results?.map(\.id), ["far"])
+
+        // The titles finish after the search was cancelled.
+        popup.searchT3("garden", recent: [], lookup: titles, supportsSearch: false) { _, _ in (false, "") }
+        Thread.sleep(forTimeInterval: 0.05)
+        titles.worker.sync {}
+        popup.cancelSearch()
+        let shown = popup.results
+        settle(0.05)
+        XCTAssertEqual(popup.results, shown)
+
+        // Both dispatcher parts fail while the titles are still busy, and the later timeout changes nothing.
+        let hold = DispatchSemaphore(value: 0)
+        titles.worker.async { hold.wait() }
+        popup.searchT3("garden", recent: [], lookup: titles, supportsSearch: true, searchTimeout: 0.3) { _, _ in
+            (false, "")
+        }
+        settle(0.35)
+        hold.signal()
+        settle(0.4)
+        XCTAssertEqual(popup.pending, 0)
+
+        // Cancelled between the titles and the dispatcher's debounce.
+        popup.searchT3("garden", recent: [], lookup: titles, supportsSearch: true) { _, _ in
+            XCTFail("Dispatched a cancelled search")
+            return (false, "")
+        }
+        popup.cancelSearch()
+        settle(0.25)
+    }
+
+    @MainActor
     func testRefreshNeverSubstitutesAnotherThread() throws {
         _ = NSApplication.shared
         let popup = TargetPopup()
