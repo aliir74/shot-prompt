@@ -1730,3 +1730,153 @@ extension PhoneTests {
         }
     }
 }
+
+extension PhoneTests {
+    @MainActor func testDiscoveryCachesPeersOnlyForTheCurrentCredential() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = try Receiver(address: "home.example.ts.net", token: "fixture")
+        let replacement = try Receiver(address: "home.example.ts.net", token: "replacement")
+        let peer = try Receiver(address: "work-mac.example.ts.net", token: "fixture")
+        let peers = [peer.url.absoluteString]
+        var cached = home
+        cached.peers = peers
+        for scenario in ["current", "replaced", "locked", "offline", "empty"] {
+            let composer = Composer(defaults: defaults, connection: home) { request in
+                let url = try XCTUnwrap(request.url)
+                XCTAssertEqual(url.path, PhoneRoute.environments.rawValue)
+                XCTAssertEqual(url.host, home.url.host)
+                if scenario == "offline" { throw URLError(.timedOut) }
+                let body = try JSONEncoder().encode(scenario == "empty" ? [] : peers)
+                return (
+                    body, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                )
+            }
+            var writes: [Receiver] = []
+            await composer.discover(
+                loadConnection: { scenario == "replaced" ? replacement : home },
+                saveConnection: {
+                    writes.append($0)
+                    if scenario == "locked" { throw Problem("Locked") }
+                })
+            let found = scenario != "offline" && scenario != "empty"
+            XCTAssertEqual(writes, found && scenario != "replaced" ? [cached] : [], scenario)
+            XCTAssertEqual(composer.connection, scenario == "current" ? cached : home, scenario)
+            XCTAssertEqual(composer.error, scenario == "locked" ? "Locked" : nil, scenario)
+            XCTAssertEqual(composer.environments, found ? [cached, peer] : [home], scenario)
+            XCTAssertEqual(composer.receiver?.url, found ? peer.url : home.url, scenario)
+        }
+    }
+
+    @MainActor func testDiscoveryIgnoresResponseAfterReconnect() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = try Receiver(address: "home.example.ts.net", token: "fixture")
+        let replacement = try Receiver(address: "other.example.ts.net", token: "new")
+        weak var active: Composer?
+        let composer = Composer(defaults: defaults, connection: home) { request in
+            await MainActor.run { [weak active] in active?.connect(replacement) }
+            let url = try XCTUnwrap(request.url)
+            let body = try JSONEncoder().encode(["https://work-mac.example.ts.net"])
+            return (
+                body, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            )
+        }
+        active = composer
+        await composer.discover(
+            loadConnection: {
+                XCTFail("Stale discovery read credentials")
+                return home
+            },
+            saveConnection: { _ in XCTFail("Stale discovery wrote credentials") })
+        XCTAssertEqual(composer.connection, replacement)
+        XCTAssertTrue(composer.environments.isEmpty)
+        XCTAssertNil(composer.receiver)
+    }
+
+    @MainActor func testPendingSubmissionStaysSavedAfterPollingLimit() async throws {
+        var submissions: [UUID] = []
+        var polls: [UUID] = []
+        let (composer, folder, defaults) = try sendingComposer { request in
+            let data = try XCTUnwrap(request.httpBody)
+            if request.url?.path == PhoneRoute.status.rawValue {
+                polls.append(try JSONDecoder().decode(UUID.self, from: data))
+            } else {
+                XCTAssertEqual(request.url?.path, PhoneRoute.send.rawValue)
+                submissions.append(try JSONDecoder().decode(PhoneShot.self, from: data).id)
+            }
+            return try Self.reply(request, .pending)
+        }
+        let id = composer.draft.id
+        await composer.send()
+        XCTAssertEqual(submissions, [id])
+        XCTAssertEqual(polls, Array(repeating: id, count: 10))
+        XCTAssertFalse(composer.busy)
+        XCTAssertNil(composer.receipt)
+        XCTAssertNil(composer.error)
+        XCTAssertNil(defaults.object(forKey: "recent"))
+        XCTAssertEqual(composer.notice, "The Mac has your request. Check again here or in Saved.")
+        let saved = try Draft.read(XCTUnwrap(Draft.saved(in: folder).first))
+        XCTAssertEqual(saved.id, id)
+        XCTAssertEqual(saved.submittedTo, composer.receiver?.url)
+        XCTAssertEqual(composer.draft.submittedTo, saved.submittedTo)
+    }
+
+    @MainActor func testRejectionReportsFailureToRetireLockedCopy() async throws {
+        var original: URL?
+        let (composer, folder, _) = try sendingComposer { request in
+            let file = try XCTUnwrap(original)
+            try FileManager.default.moveItem(at: file, to: file.appendingPathExtension("backup"))
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            return try Self.reply(request, .failed)
+        }
+        let file = composer.draft.file(in: folder)
+        original = file
+        await composer.send()
+        XCTAssertTrue(composer.error?.hasPrefix("response Could not update Saved. ") == true)
+        XCTAssertFalse(composer.busy)
+        XCTAssertNil(composer.draft.submittedTo)
+        XCTAssertTrue(try file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+        let saved = try Draft.read(XCTUnwrap(Draft.saved(in: folder).first))
+        XCTAssertEqual(saved.id, composer.draft.id)
+        XCTAssertEqual(saved.prompt, "  Hello  ")
+        XCTAssertNil(saved.submittedTo)
+    }
+
+    @MainActor func testCaptureCleanupFailureLeavesBothSavedCopies() throws {
+        let (composer, folder, _) = try sendingComposer { _ in throw URLError(.badURL) }
+        var incoming = Draft()
+        incoming.images = [Data([1, 2])]
+        try incoming.save(in: folder)
+        let url = incoming.file(in: folder)
+        let combined = composer.draft.file(in: folder)
+        try composer.receiveCapture(
+            url,
+            removeCapture: { file in
+                XCTAssertEqual(file, url)
+                XCTAssertEqual(try Draft.read(combined).images, incoming.images)
+                throw POSIXError(.EACCES)
+            })
+        XCTAssertEqual(composer.notice, "A separate copy of this capture remains in Saved.")
+        XCTAssertEqual(try Draft.read(combined).prompt, "  Hello  ")
+        XCTAssertEqual(try Draft.read(url).images, incoming.images)
+        XCTAssertEqual(composer.draft.images, incoming.images)
+    }
+
+    func testOversizeEncodedBodyNeverReachesTransport() async throws {
+        let receiver = try Receiver(address: "fixture.invalid", token: "fixture")
+        // Base64 and JSON quotes take the encoded body over the limit.
+        let input = Data(count: PhoneShot.maxBytes * 3 / 4)
+        do {
+            let _: PhoneReceipt = try await receiver.call(.send, input) { _ in
+                XCTFail("Oversize body reached transport")
+                throw URLError(.badURL)
+            }
+            XCTFail("Expected a local rejection")
+        } catch let rejection as Rejection {
+            XCTAssertEqual(rejection.message, "Remove an attachment to fit the 25 MB request limit.")
+        }
+    }
+}

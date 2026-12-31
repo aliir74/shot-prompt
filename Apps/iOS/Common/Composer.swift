@@ -88,7 +88,10 @@ final class Composer: ObservableObject {
         }
     }
 
-    func discover() async {
+    func discover(
+        loadConnection: () -> Receiver? = Receiver.load,
+        saveConnection: (Receiver) throws -> Void = { try $0.save() }
+    ) async {
         guard let connection else { return }
         let revision = discovery
         // Older receivers have no peer list and still work as a single Mac.
@@ -98,9 +101,9 @@ final class Composer: ObservableObject {
             guard !Task.isCancelled, revision == discovery else { return }
             if let peers, !peers.isEmpty {
                 directory.peers = peers
-                if Receiver.load() == connection {
+                if loadConnection() == connection {
                     do {
-                        try directory.save()
+                        try saveConnection(directory)
                         self.connection = directory
                     } catch { self.error = error.localizedDescription }
                 }
@@ -252,7 +255,10 @@ final class Composer: ObservableObject {
 
     // The intent opens the app before its capture is ready. Never
     // replace text entered while waiting. The intent already saved the file.
-    func receiveCapture(_ url: URL, returnApp: String? = nil) throws {
+    func receiveCapture(
+        _ url: URL, returnApp: String? = nil,
+        removeCapture: (URL) throws -> Void = { try Draft.removeFile($0) }
+    ) throws {
         cancelReturn()
         if receipt != nil || draft.isEmpty {
             try load(url)
@@ -271,7 +277,7 @@ final class Composer: ObservableObject {
         try merged.save(in: url.deletingLastPathComponent())
         draft = merged
         rememberSource(returnApp, images: incoming.images)
-        do { try Draft.removeFile(url) } catch {
+        do { try removeCapture(url) } catch {
             notice = "A separate copy of this capture remains in Saved."
         }
     }
