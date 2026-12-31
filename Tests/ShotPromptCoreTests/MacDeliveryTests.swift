@@ -2044,3 +2044,162 @@ extension ReceiverHandleTests {
             args, ["--cwd", (project.path as NSString).standardizingPath, "--image", expectedImage.path, "explain"])
     }
 }
+
+extension T3PasteTests {
+    @MainActor
+    private func press(_ code: UInt16, on view: NSView, text: String = "") throws {
+        let window = try XCTUnwrap(view.window)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertTrue(window.firstResponder === view)
+        let event = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        view.keyDown(with: event)
+    }
+
+    @MainActor
+    func testCaptureKeysRestoreFocusOnlyToCurrentPreviewOrigin() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let urls = ["main", "window", "extra"].map { root.appendingPathComponent($0 + ".png") }
+        for url in urls { writeImage(.png, to: url) }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var presented: (NSPopover, NSView)?
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board }, resetFolder: { root.path },
+            presentPreview: { presented = ($0, $1) })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: urls[0], anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .clipboard,
+            modelConfiguration: nil
+        ) { _ in }
+        panel.keyable = false
+        let content = try XCTUnwrap(panel.contentView)
+        let thumb = try XCTUnwrap(content.subviews.compactMap { $0 as? ThumbView }.first)
+        owner.replaceAttachments(context: CaptureContext(windowShot: urls[1]), images: [urls[2]])
+        let chips = content.subviews.compactMap { $0 as? ChipButton }
+        let whole = try XCTUnwrap(chips.first)
+        let extra = try XCTUnwrap(chips.last)
+        XCTAssertEqual(chips.count, 2)
+        XCTAssertEqual(whole.identifier?.rawValue, "windowShot")
+        func closePreview(from origin: NSView, returningTo expected: NSView) throws {
+            let (pop, anchor) = try XCTUnwrap(presented)
+            presented = nil
+            XCTAssertTrue(anchor === origin)
+            XCTAssertFalse(pop.isShown)
+            let box = try XCTUnwrap(pop.contentViewController?.view)
+            XCTAssertEqual(box.subviews.compactMap { ($0 as? NSButton)?.title }, origin === thumb ? [] : ["Remove"])
+            XCTAssertTrue(panel.makeFirstResponder(field))
+            owner.popoverDidClose(Notification(name: NSPopover.didCloseNotification, object: pop))
+            XCTAssertTrue(panel.firstResponder === expected)
+        }
+        field.string = "draft"
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        XCTAssertFalse(owner.textView(field, doCommandBy: #selector(NSResponder.moveLeft(_:))))
+        XCTAssertTrue(owner.textView(field, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+        try press(123, on: thumb)
+        try press(49, on: thumb)
+        try closePreview(from: thumb, returningTo: thumb)
+        try press(124, on: thumb)
+        try press(49, on: whole)
+        try closePreview(from: whole, returningTo: whole)
+        try press(124, on: whole)
+        try press(124, on: extra)
+        try press(123, on: extra)
+        try press(123, on: whole)
+        try press(48, on: thumb)
+        XCTAssertTrue(panel.firstResponder === field)
+        XCTAssertTrue(thumb.accessibilityPerformPress())
+        try closePreview(from: thumb, returningTo: field)
+        XCTAssertTrue(panel.makeFirstResponder(extra))
+        try press(36, on: extra)
+        XCTAssertTrue(panel.firstResponder === field)
+        field.setSelectedRange(NSRange(location: field.string.utf16.count, length: 0))
+        XCTAssertTrue(panel.makeFirstResponder(thumb))
+        try press(7, on: thumb, text: "x")
+        XCTAssertTrue(panel.firstResponder === field)
+        XCTAssertEqual(field.string, "draftx")
+        XCTAssertTrue(panel.makeFirstResponder(whole))
+        try press(8, on: whole, text: "c")
+        XCTAssertTrue(panel.firstResponder === field)
+        XCTAssertEqual(field.string, "draftxc")
+        XCTAssertTrue(panel.makeFirstResponder(extra))
+        try press(49, on: extra)
+        owner.replaceAttachments(context: CaptureContext(), images: [urls[2]])
+        XCTAssertNil(extra.window)
+        try closePreview(from: extra, returningTo: field)
+        XCTAssertEqual(field.string, "draftxc")
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isKeyWindow)
+    }
+
+    @MainActor
+    func testWrappedThreadReservesSpaceForFailureAndRestoresCompactFooter() throws {
+        _ = NSApplication.shared
+        let root = try makeTempDir(self)
+        let url = root.appendingPathComponent("capture.png")
+        writeImage(.png, to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = Controller(
+            captureDirs: [], initialFolder: root.path, replyPasteboard: { board },
+            resetFolder: { root.path }, validateLocalThread: { _ in .current })
+        defer { owner.closeMirror() }
+        let (panel, field) = owner.buildPromptPanel(
+            capture: url, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: .command,
+            modelConfiguration: nil
+        ) { _ in }
+        panel.keyable = false
+        let content = try XCTUnwrap(panel.contentView)
+        let folder = Project(title: "Demo", root: root.appendingPathComponent("Demo").path)
+        let thread = OpenThread(
+            id: "review", title: "Review notes", project: String(repeating: "Design team ", count: 12) + "West")
+        owner.pickerDataArrived(projects: [folder], threads: [thread], for: field)
+        field.string = "Draft notes"
+        // Leave too little room beside the hint even for the shortest project label.
+        panel.setContentSize(NSSize(width: 270, height: content.frame.height))
+        owner.replaceAttachments(context: CaptureContext(windowShot: url), images: [])
+        let attachment = try XCTUnwrap(content.subviews.compactMap { $0 as? ChipButton }.first)
+        let divider = try XCTUnwrap(content.subviews.compactMap { $0 as? NSBox }.first)
+        let baseline = attachment.frame
+        let compact = divider.frame
+        let picker = try XCTUnwrap(owner.preparePopup())
+        picker.onPick(.target(thread.target))
+        XCTAssertEqual(owner.target, thread.target)
+        let destination = try XCTUnwrap(
+            content.subviews.compactMap { $0 as? NSButton }.first { $0.toolTip?.contains(thread.title) == true })
+        XCTAssertTrue(destination.attributedTitle.string.contains(thread.project))
+        XCTAssertTrue(destination.cell?.wraps == true)
+        XCTAssertEqual(destination.frame.minY, PanelMetrics.footerHeight)
+        XCTAssertLessThan(destination.frame.maxY, divider.frame.minY)
+        XCTAssertGreaterThan(attachment.frame.minY, divider.frame.maxY)
+        XCTAssertEqual(attachment.frame.minY - baseline.minY, divider.frame.minY - compact.minY)
+        let error = "Fixture dispatch failed"
+        owner.showFailureAction(sendFailure(output: error), output: error)
+        let failure = try XCTUnwrap(content.subviews.compactMap { $0 as? ChipButton }.first { $0.toolTip == error })
+        XCTAssertLessThanOrEqual(failure.frame.maxY, destination.frame.minY)
+        XCTAssertTrue(owner.textView(field, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+        try press(51, on: failure)
+        XCTAssertNil(board.string(forType: .string))
+        try press(124, on: failure)
+        XCTAssertTrue(panel.firstResponder is ThumbView)
+        XCTAssertTrue(owner.textView(field, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+        try press(49, on: failure)
+        XCTAssertEqual(board.string(forType: .string), error)
+        XCTAssertNil(failure.superview)
+        XCTAssertTrue(panel.firstResponder === field)
+        let next = try XCTUnwrap(owner.preparePopup())
+        next.onPick(.target(.newThread(root: folder.root)))
+        XCTAssertEqual(owner.target, .newThread(root: folder.root))
+        XCTAssertFalse(destination.cell?.wraps ?? true)
+        XCTAssertEqual(divider.frame, compact)
+        XCTAssertEqual(attachment.frame, baseline)
+        XCTAssertEqual(field.string, "Draft notes")
+        XCTAssertFalse(panel.isVisible)
+    }
+}
