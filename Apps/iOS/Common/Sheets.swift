@@ -1,35 +1,63 @@
 import SwiftUI
 
+struct ConnectionFields {
+    private let saved: Receiver?
+    var token: String
+    var address: String {
+        didSet {
+            if let saved, saved.url.absoluteString != address, token == saved.token {
+                token = ""
+            }
+        }
+    }
+
+    init(_ saved: Receiver?) {
+        self.saved = saved
+        address = saved?.url.absoluteString ?? ""
+        token = saved?.token ?? ""
+    }
+}
+
 struct ConnectionSheet: View {
     @ObservedObject var composer: Composer
     @Environment(\.dismiss) var dismiss
-    @State private var address = ""
-    @State private var token = ""
+    @State private var fields = ConnectionFields(nil)
     @State private var checking = false
     @State private var problem: String?
+
+    init(composer: Composer) { self.composer = composer }
 
     var body: some View {
         NavigationStack {
             Form {
                 if let current = composer.defaultReceiver, composer.environments.count > 1 {
                     Section("New prompts") {
-                        Picker("Default environment", selection: Binding(get: { current.url }, set: { url in
-                            if let next = composer.environments.first(where: { $0.url == url }) { composer.setDefault(next) }
-                        })) {
+                        Picker(
+                            "Default environment",
+                            selection: Binding(
+                                get: { current.url },
+                                set: { url in
+                                    if let next = composer.environments.first(where: { $0.url == url }) {
+                                        composer.setDefault(next)
+                                    }
+                                })
+                        ) {
                             ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
                         }
                     }
                 }
                 Section {
-                    TextField("https://your-mac.ts.net:8444", text: $address)
+                    TextField("https://your-mac.ts.net:8444", text: $fields.address)
                         .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
                         .autocorrectionDisabled().accessibilityLabel("Receiver URL")
-                    SecureField("Receiver token", text: $token)
+                    SecureField("Receiver token", text: $fields.token)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 } header: {
                     Text("Mac receiver")
                 } footer: {
-                    Text("Use the HTTPS address and token from ShotPrompt on your Mac. Keep Tailscale connected on both devices.")
+                    Text(
+                        "Use the HTTPS address and token from ShotPrompt on your Mac. Keep Tailscale connected on both devices."
+                    )
                 }
                 if let problem { Text(problem).foregroundStyle(.red) }
                 Button {
@@ -38,18 +66,17 @@ struct ConnectionSheet: View {
                     Task {
                         defer { checking = false }
                         do {
-                            let client = try Receiver(address: address, token: token)
-                            _ = try await client.destinations()
+                            let client = try Receiver(address: fields.address, token: fields.token)
+                            _ = try await composer.destinations(on: client)
                             try client.save()
                             composer.connect(client)
                             dismiss()
                         } catch { problem = error.localizedDescription }
                     }
                 } label: {
-                    if checking { ProgressView("Checking connection…") }
-                    else { Text("Test and connect").bold() }
+                    if checking { ProgressView("Checking connection…") } else { Text("Test and connect").bold() }
                 }
-                .disabled(address.isEmpty || token.isEmpty || checking)
+                .disabled(fields.address.isEmpty || fields.token.isEmpty || checking)
                 if composer.connection != nil {
                     Button("Disconnect", role: .destructive) {
                         do {
@@ -59,20 +86,16 @@ struct ConnectionSheet: View {
                         } catch { problem = error.localizedDescription }
                     }
                 }
-                Link("Mac setup guide", destination: URL(string: "https://github.com/aliir74/shot-prompt/tree/main/ios")!)
+                Link(
+                    "Mac setup guide", destination: URL(string: "https://github.com/aliir74/shot-prompt/tree/main/ios")!
+                )
             }
             .disabled(checking)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.disabled(checking) }
             .interactiveDismissDisabled(checking)
-            .onAppear {
-                address = composer.connection?.url.absoluteString ?? ""
-                token = composer.connection?.token ?? ""
-            }
-            .onChange(of: address) { _, new in
-                if let old = composer.connection, old.url.absoluteString != new && token == old.token { token = "" }
-            }
+            .onAppear { fields = ConnectionFields(composer.connection) }
         }
     }
 }
@@ -94,6 +117,19 @@ struct TargetLabel: View {
     }
 }
 
+struct DestinationGroups {
+    let recent: [Destination]
+    let projects: [Destination]
+    let more: [Destination]
+
+    init(_ rows: [Destination]) {
+        let threads = rows.filter { $0.thread != nil }
+        recent = Array(threads.prefix(5))
+        projects = rows.filter { $0.thread == nil }
+        more = Array(threads.dropFirst(5))
+    }
+}
+
 struct TargetSheet: View {
     @ObservedObject var composer: Composer
     @Environment(\.dismiss) var dismiss
@@ -101,6 +137,8 @@ struct TargetSheet: View {
     @State private var results: [Destination] = []
     @State private var fetching = false
     @State private var problem: String?
+
+    init(composer: Composer) { self.composer = composer }
 
     var body: some View {
         NavigationStack {
@@ -111,10 +149,10 @@ struct TargetSheet: View {
                 if rows.isEmpty && !fetching && problem == nil {
                     ContentUnavailableView.search(text: query)
                 }
-                let threads = rows.filter { $0.thread != nil }
-                section("Continue a thread", Array(threads.prefix(5)))
-                section("New thread in", rows.filter { $0.thread == nil })
-                section("More threads", Array(threads.dropFirst(5)))
+                let groups = DestinationGroups(rows)
+                section("Continue a thread", groups.recent)
+                section("New thread in", groups.projects)
+                section("More threads", groups.more)
             }
             .navigationTitle("Send to")
             .navigationBarTitleDisplayMode(.inline)
@@ -123,12 +161,15 @@ struct TargetSheet: View {
             .task(id: query) {
                 problem = nil
                 results = []
-                guard !query.isEmpty, let receiver = composer.receiver else { fetching = false; return }
+                guard !query.isEmpty, let receiver = composer.receiver else {
+                    fetching = false
+                    return
+                }
                 fetching = true
                 defer { if !Task.isCancelled { fetching = false } }
                 do {
                     try await Task.sleep(for: .milliseconds(300))
-                    let matches = try await receiver.destinations(query)
+                    let matches = try await composer.destinations(on: receiver, query: query)
                     if !Task.isCancelled { results = matches }
                 } catch { if !Task.isCancelled { problem = error.localizedDescription } }
             }
@@ -161,6 +202,21 @@ struct SavedSheet: View {
     @Environment(\.dismiss) var dismiss
     @State private var problem: String?
 
+    static func open(_ url: URL, in composer: Composer, problem: Binding<String?>, dismiss: () -> Void) {
+        do {
+            try composer.load(url)
+            dismiss()
+        } catch { problem.wrappedValue = error.localizedDescription }
+    }
+
+    static func delete(_ url: URL, in composer: Composer, problem: Binding<String?>) {
+        do {
+            try Draft.removeFile(url)
+            composer.loadFiles()
+            problem.wrappedValue = nil
+        } catch { problem.wrappedValue = error.localizedDescription }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -168,16 +224,14 @@ struct SavedSheet: View {
                 if composer.files.isEmpty { ContentUnavailableView("No saved prompts", systemImage: "tray") }
                 ForEach(composer.files, id: \.self) { url in
                     Button {
-                        do { try composer.load(url); dismiss() }
-                        catch { problem = error.localizedDescription }
+                        Self.open(url, in: composer, problem: $problem) { dismiss() }
                     } label: {
                         SavedRow(file: url)
                     }
                     .buttonStyle(.plain)
                     .swipeActions {
                         Button("Delete", role: .destructive) {
-                            do { try FileManager.default.removeItem(at: url); composer.loadFiles() }
-                            catch { problem = error.localizedDescription }
+                            Self.delete(url, in: composer, problem: $problem)
                         }
                     }
                 }
@@ -189,22 +243,31 @@ struct SavedSheet: View {
     }
 }
 
-private struct SavedRow: View {
+struct SavedRow: View {
+    nonisolated static func summary(_ file: URL) -> (title: String, detail: String) {
+        guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
+        let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
+        let detail = [
+            draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
+            file.modified.formatted(date: .abbreviated, time: .shortened),
+        ]
+        .compactMap { $0 }.joined(separator: " · ")
+        return (title, detail)
+    }
+
     let file: URL
     @State private var title = ""
     @State private var detail = ""
+
+    init(file: URL) { self.file = file }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).lineLimit(2)
             Text(detail).font(.caption).foregroundStyle(.secondary)
         }.task {
             let summary = await Task.detached(priority: .utility) { [file] in
-                guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
-                let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
-                let detail = [draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,
-                              file.modified.formatted(date: .abbreviated, time: .shortened)]
-                    .compactMap { $0 }.joined(separator: " · ")
-                return (title, detail)
+                SavedRow.summary(file)
             }.value
             if !Task.isCancelled { (title, detail) = summary }
         }

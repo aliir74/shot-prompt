@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import statistics
@@ -98,6 +99,29 @@ esac
     return hashlib.sha256(png).hexdigest()
 
 
+def without_panel_ordering(code):
+    # Only rewrite standalone calls on local variables. Refuse unfamiliar
+    # expressions rather than accidentally ordering a benchmark window in.
+    code = re.sub(r"(?m)^([ \t]*)\w+\.orderFrontRegardless\(\)[ \t]*$", r"\1()", code)
+    if "orderFrontRegardless" in code:
+        raise ValueError("benchmark still contains orderFrontRegardless")
+    return code
+
+
+def simulate_key_focus(code):
+    # Preserve both the inline monitor in older revisions and the extracted handler.
+    substitutions = (
+        (r"NSEvent\.addLocalMonitorForEvents\(matching: \.keyDown\)", "recordKeyMonitor"),
+        (r"\b(?:p\.isKeyWindow|display\.hasKeys\(p\))(?=, let f = (?:self\.)?field\b)", "testHasKeys"),
+        (r"\b(?:pop\.window\.isKeyWindow|display\.hasKeys\(pop\.window\))(?=, let editor\b)", "testHasKeys"),
+    )
+    for pattern, replacement in substitutions:
+        code, count = re.subn(pattern, replacement, code)
+        if count != 1:
+            raise ValueError(f"expected one benchmark key handler match for {pattern}, got {count}")
+    return code
+
+
 def build(folder, revision):
     folder.mkdir()
     paths = ["Package.swift", "Shared", "Sources", "Tests", "Apps/macOS/Sources"]
@@ -114,35 +138,48 @@ def build(folder, revision):
     main = folder / "Apps/macOS/Sources/main.swift"
     code, marker, _ = main.read_text().partition("// build.sh's LaunchAgent")
     assert marker
-    code = code[:code.index("let config = Config")] + """
+    # Newer revisions keep the startup globals in Launch.swift. The driver has its own.
+    launch = folder / "Apps/macOS/Sources/Launch.swift"
+    settings = code.index("// Where Enter sends:")
+    before = code[:settings if launch.exists() else code.index("let config = Config")]
+    launch.unlink(missing_ok=True)
+    code = before + """
 let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
 let config = Config(environment: ProcessInfo.processInfo.environment, home: home,
                     screenshotLocation: home.appendingPathComponent("captures").path)
-""" + code[code.index("// Where Enter sends:"):]
-    code = code[:code.index("        let app = appInFront(")] + """
+""" + code[settings:]
+    code = code[:re.search(r" {8}let app =\s+appInFront\(", code).start()] + """
         let app: NSRunningApplication? = nil
 """ + code[code.index("        let toT3 = pastesIntoT3"):]
-    code = code.replace("p.orderFrontRegardless()", "()").replace("p.makeKey()", "()")
+    code = code.replace("p.makeKey()", "()")
     code = code.replace("self.panel?.makeKey()", "()").replace("panel?.makeKey()", "()").replace("pop.window.makeKey()", "()")
     code = code.replace("p.addChildWindow(pop.window, ordered: .above)", "()")
     code = code.replace("let moment = captureMoment(", "_ = captureMoment(")
-    code = code.replace("guard let p = panel, chip != nil", "guard panel != nil, chip != nil")
+    # Removing addChildWindow leaves the panel binding unused in both picker versions.
+    for condition in ("chip != nil", "let pop = preparePopup()"):
+        code = code.replace(f"guard let p = panel, {condition}", f"guard panel != nil, {condition}")
     code = code.replace("panel?.removeChildWindow(pop.window)", "()")
-    code = code.replace("animateCapture(p, visible: screen.visibleFrame)", "()")
-    code = code.replace("NSAccessibility.post(element:", "if false { NSAccessibility.post(element:")
+    code = re.sub(r"animateCapture\(p, visible: (\w+)(?:\.visibleFrame)?\)", r"_ = \1", code)
+    code = re.sub(r"NSAccessibility\.post\(\s*element:", "if false { NSAccessibility.post(element:", code)
     code = code.replace("NSAccessibilityPriorityLevel.high.rawValue])", "NSAccessibilityPriorityLevel.high.rawValue]) }")
     code = code.replace("    private var pending = 0", "    fileprivate var pending = 0")
     code = code.replace("    private var selected: Int?", "    fileprivate var selected: Int?")
-    assert "p.orderFrontRegardless()" not in code and "let app = appInFront" not in code
+    assert not re.search(r"let app =\s+appInFront", code)
     driver = (HERE / "Driver.swift").read_text()
+    # Older revisions construct the controller without arguments. Keep the
+    # benchmark on its fixture directories and a private pasteboard on newer ones.
+    if re.search(r"init\(\s*captureDirs:", code):
+        original = "let controller = Controller()"
+        assert driver.count(original) == 1
+        driver = driver.replace(original, """
+let benchmarkBoard = NSPasteboard.withUniqueName()
+defer { benchmarkBoard.releaseGlobally() }
+let controller = Controller(captureDirs: config.captureDirs, initialFolder: defaultFolder(),
+                            replyPasteboard: { benchmarkBoard })""")
     if "private weak var retiredIcon" in code:
         # Only in this unordered test process, record the real key handler
         # and give its hidden composer simulated key-window ownership.
-        monitor = "NSEvent.addLocalMonitorForEvents(matching: .keyDown)"
-        assert code.count(monitor) == 1
-        code = code.replace(monitor, "recordKeyMonitor")
-        code = code.replace("p.isKeyWindow, let f = self.field", "testHasKeys, let f = self.field")
-        code = code.replace("pop.window.isKeyWindow, let editor", "testHasKeys, let editor")
+        code = simulate_key_focus(code)
         code = code.replace("    private var pending: Int", "    fileprivate var pending: Int")
         driver = driver.replace("// CHECK_HANDOFF", "try checkHandoff()\n        try checkRenamedDestination()")
         driver = driver.replace("// CHECK_QUEUED", "precondition(popup == nil)")
@@ -151,7 +188,7 @@ let config = Config(environment: ProcessInfo.processInfo.environment, home: home
     if "func decodeThenShow(" not in code:
         driver = driver.replace("decodeThenShow(", "show(")
         code = code.replace("decodeThenShow(", "show(")
-    main.write_text(code + driver)
+    main.write_text(without_panel_ordering(code + driver))
     dispatch = folder / "Sources/ShotPromptCore/Dispatch.swift"
     anchor = "else { try task.run() }"
     assert dispatch.read_text().count(anchor) == 1

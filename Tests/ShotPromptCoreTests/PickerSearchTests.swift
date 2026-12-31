@@ -1,16 +1,26 @@
 import XCTest
+
 @testable import ShotPromptCore
 
 final class PickerSearchTests: XCTestCase {
     let typo = OpenThread(id: "guess", title: "Marigold", project: "Shop")
     let message = OpenThread(id: "hit", title: "Notes", project: "Shop", state: .settled)
-    let peer = OpenThread(id: "hit", title: "Mariglod", project: "Shop",
-                          environment: LinkedEnvironment(id: "mini", label: "Mini"))
+    let peer = OpenThread(
+        id: "hit", title: "Mariglod", project: "Shop",
+        environment: LinkedEnvironment(id: "mini", label: "Mini"))
+
+    func testRemoteMetadataTakesPrecedenceWhenPresent() {
+        let fresh = OpenThread(
+            id: peer.id, title: "Fresh", project: "New project", updatedAt: Date(),
+            environment: peer.environment, state: .settled)
+        XCTAssertEqual(combinedSearchResults(local: [], remote: [fresh], cachedLinked: [peer]), [fresh])
+        XCTAssertNil(PickerSearch().selection(in: [.header("Recent"), .addFolder], current: nil))
+    }
 
     func testBothCompletionOrdersAndEmptyResults() {
         for order: [PickerSearch.Source] in [
             [.titles, .messages, .linked], [.titles, .linked, .messages],
-            [.messages, .linked, .titles], [.linked, .titles, .messages]
+            [.messages, .linked, .titles], [.linked, .titles, .messages],
         ] {
             var search = PickerSearch(live: true)
             search.requestPick()
@@ -92,9 +102,9 @@ final class PickerSearchTests: XCTestCase {
     func testRetainMissingChoiceWithoutOverwritingARefreshedTitle() {
         let renamed = OpenThread(id: peer.id, title: "New title", project: peer.project, environment: peer.environment)
         var rows = [renamed]
-        retainDestination(message, in: &rows) // Same ID on a different Mac.
+        retainDestination(message, in: &rows)  // Same ID on a different Mac.
         retainDestination(nil, in: &rows)
-        retainDestination(peer, in: &rows) // A successful send from an older draft.
+        retainDestination(peer, in: &rows)  // A successful send from an older draft.
         XCTAssertEqual(rows, [renamed, message])
         var empty: [OpenThread] = []
         retainDestination(peer, in: &empty)
@@ -102,20 +112,25 @@ final class PickerSearchTests: XCTestCase {
     }
 
     func testLinkedMetadataNeverAddsAnUnreturnedHitOrChangesItsTitle() {
-        let old = OpenThread(id: peer.id, title: "Old", project: "Invoices", updatedAt: Date(),
-                             environment: peer.environment, state: .snoozed)
+        let old = OpenThread(
+            id: peer.id, title: "Old", project: "Invoices", updatedAt: Date(),
+            environment: peer.environment, state: .snoozed)
         let fresh = OpenThread(id: peer.id, title: "New", project: "", environment: peer.environment)
         let rows = combinedSearchResults(local: [message], remote: [fresh], cachedLinked: [old])
         XCTAssertEqual(rows.first, message)
-        XCTAssertEqual(rows.last, OpenThread(id: peer.id, title: fresh.title, project: old.project,
-                                             updatedAt: old.updatedAt, environment: peer.environment, state: old.state))
+        XCTAssertEqual(
+            rows.last,
+            OpenThread(
+                id: peer.id, title: fresh.title, project: old.project,
+                updatedAt: old.updatedAt, environment: peer.environment, state: old.state))
         XCTAssertEqual(combinedSearchResults(local: [], remote: [], cachedLinked: [old]), [])
     }
 
     func testManualChoiceIsBoundToEnvironmentEvenWhenRowsDisappear() {
         func rows(_ threads: [OpenThread]) -> [PopupRow] {
-            popupRows(threads: threads, entries: [], detectedRoot: nil, current: message.target,
-                      query: "", now: Date())
+            popupRows(
+                threads: threads, entries: [], detectedRoot: nil, current: message.target,
+                query: "", now: Date())
         }
         let both = recentDestinations(local: [message], linked: [peer, peer])
         XCTAssertEqual(both, [message, peer])
@@ -138,7 +153,9 @@ final class PickerSearchTests: XCTestCase {
         let next = PickerSearch()
         XCTAssertNil(next.selection(in: rows([message]), current: peer.target))
         XCTAssertEqual(next.selection(in: rows(both), current: peer.target), 2)
-        XCTAssertNil(rememberedTarget(LastTarget(target: peer.target, at: Date()), minutes: 10, now: Date(),
-                                      threads: [message], entries: []))
+        XCTAssertNil(
+            rememberedTarget(
+                LastTarget(target: peer.target, at: Date()), minutes: 10, now: Date(),
+                threads: [message], entries: []))
     }
 }

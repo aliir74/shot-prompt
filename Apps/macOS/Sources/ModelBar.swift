@@ -1,6 +1,6 @@
-import ShotPromptKit
 import AppKit
 import ShotPromptCore
+import ShotPromptKit
 
 // Scoped to one compose panel. No model preference is written back to T3.
 final class ModelBar: NSView {
@@ -15,7 +15,22 @@ final class ModelBar: NSView {
     var enabled = true { didSet { render() } }
     var choice: [String: String]? { catalog?.selection }
 
-    init(width: CGFloat) {
+    typealias Fetch = @Sendable (String, SearchRequest) -> (ok: Bool, output: String)
+    private let fetch: Fetch
+
+    convenience init(width: CGFloat, configuration: Config) {
+        let executable = configuration.dispatchBin
+        let environment = configuration.environment
+        let home = configuration.home
+        self.init(width: width) { folder, request in
+            runDispatcher(
+                executable: executable, arguments: ["--list-models", "--cwd", folder],
+                environment: environment, home: home, search: request)
+        }
+    }
+
+    init(width: CGFloat, fetch: @escaping Fetch) {
+        self.fetch = fetch
         super.init(frame: NSRect(x: 14, y: PanelMetrics.footerHeight, width: width - 28, height: 38))
         for button in [model, effort, reset] {
             button.isBordered = false
@@ -63,9 +78,8 @@ final class ModelBar: NSView {
         loadError = nil
         lookup = request
         render()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let response = runDispatcher(executable: config.dispatchBin, arguments: ["--list-models", "--cwd", folder],
-                                         environment: config.environment, home: config.home, search: request)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, fetch] in
+            let response = fetch(folder, request)
             let json = response.output.split(separator: "\n").last { $0.hasPrefix("{") } ?? ""
             let parsed = response.ok ? try? JSONDecoder().decode(ThreadModels.self, from: Data(json.utf8)) : nil
             DispatchQueue.main.async {
@@ -76,7 +90,9 @@ final class ModelBar: NSView {
                     refreshed.restore(self.catalog?.selection)
                     self.catalog = refreshed
                 } else {
-                    self.loadError = response.ok || response.output.isEmpty ? "Check T3 and update t3-dispatch." : String(response.output.suffix(300))
+                    self.loadError =
+                        response.ok || response.output.isEmpty
+                        ? "Check T3 and update t3-dispatch." : String(response.output.suffix(300))
                 }
                 self.render()
             }
@@ -104,7 +120,8 @@ final class ModelBar: NSView {
         effort.setAccessibilityLabel("Reasoning effort, " + level)
         effort.toolTip = "Reasoning effort"
         reset.title = automatic ? (selected == nil ? "" : "T3 default") : " Reset"
-        reset.image = automatic ? nil : NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
+        reset.image =
+            automatic ? nil : NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
         reset.font = .systemFont(ofSize: 11)
         reset.contentTintColor = automatic ? .secondaryLabelColor : .controlAccentColor
         reset.isEnabled = enabled && !automatic && lookup == nil
@@ -129,6 +146,10 @@ final class ModelBar: NSView {
             if let root { load(root) }
             return
         }
+        present?(modelMenu(catalog, sectionHeaders: true), model)
+    }
+
+    func modelMenu(_ catalog: ThreadModels, sectionHeaders: Bool) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(item("Use T3 default", #selector(useDefault), -1, choice?.isEmpty != false))
         menu.addItem(item("Refresh models", #selector(refreshModels), -1, false))
@@ -137,23 +158,28 @@ final class ModelBar: NSView {
             if provider != entry.instance {
                 provider = entry.instance
                 menu.addItem(.separator())
-                if #available(macOS 14, *) {
+                if #available(macOS 14, *), sectionHeaders {
                     menu.addItem(.sectionHeader(title: entry.provider))
                 } else {
                     menu.addItem(withTitle: entry.provider, action: nil, keyEquivalent: "")
                 }
             }
-            let checked = !catalog.selection.isEmpty && catalog.current?.instance == entry.instance && catalog.current?.id == entry.id
+            let checked =
+                !catalog.selection.isEmpty && catalog.current?.instance == entry.instance
+                && catalog.current?.id == entry.id
             menu.addItem(item(entry.name, #selector(selectModel(_:)), i, checked))
         }
-        present?(menu, model)
+        return menu
     }
 
     @objc private func showEfforts() {
         guard let catalog, let selected = catalog.current else { return }
         let menu = NSMenu()
         let level = selected.efforts.first { $0.id == selected.effort }
-        menu.addItem(item(level.map { "Model default · " + $0.label } ?? "Model default", #selector(selectEffort(_:)), -1, catalog.overrideEffort == nil))
+        menu.addItem(
+            item(
+                level.map { "Model default · " + $0.label } ?? "Model default", #selector(selectEffort(_:)), -1,
+                catalog.overrideEffort == nil))
         menu.addItem(.separator())
         for (i, level) in selected.efforts.enumerated() {
             menu.addItem(item(level.label, #selector(selectEffort(_:)), i, catalog.overrideEffort == level.id))
@@ -178,7 +204,9 @@ final class ModelBar: NSView {
     }
 
     @objc private func selectEffort(_ item: NSMenuItem) {
-        guard let levels = catalog?.current?.efforts, item.tag == -1 || levels.indices.contains(item.tag) else { return }
+        guard let levels = catalog?.current?.efforts, item.tag == -1 || levels.indices.contains(item.tag) else {
+            return
+        }
         let value = item.tag < 0 ? nil : levels[item.tag].id
         catalog?.chooseEffort(value)
         render()

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import ShotPromptCore
 
 let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
@@ -26,11 +27,15 @@ final class ReceiverParseTests: XCTestCase {
 
     func testParseRequest() {
         let raw = Data("POST /shot?x=1 HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\nX-Up:  v \r\n\r\nabcEXTRA".utf8)
-        XCTAssertEqual(parseRequest(raw), .done(HTTPRequest(
-            method: "POST", path: "/shot",
-            headers: ["host": "a", "content-length": "3", "x-up": "v"], body: Data("abc".utf8))))
-        XCTAssertEqual(parseRequest(Data("GET /projects HTTP/1.1\r\n\r\n".utf8)),
-                       .done(HTTPRequest(method: "GET", path: "/projects")))
+        XCTAssertEqual(
+            parseRequest(raw),
+            .done(
+                HTTPRequest(
+                    method: "POST", path: "/shot",
+                    headers: ["host": "a", "content-length": "3", "x-up": "v"], body: Data("abc".utf8))))
+        XCTAssertEqual(
+            parseRequest(Data("GET /projects HTTP/1.1\r\n\r\n".utf8)),
+            .done(HTTPRequest(method: "GET", path: "/projects")))
     }
 
     func testParseIncompleteBadAndTooLarge() {
@@ -42,29 +47,36 @@ final class ReceiverParseTests: XCTestCase {
         XCTAssertEqual(parseRequest(Data("GET / HTTP/1.1\r\nnocolon\r\n\r\n".utf8)), .bad)
         XCTAssertEqual(parseRequest(Data("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".utf8)), .bad)
         XCTAssertEqual(parseRequest(Data("POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n".utf8)), .bad)
-        XCTAssertEqual(parseRequest(Data("POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n".utf8), maxBody: 10),
-                       .tooLarge)
+        XCTAssertEqual(
+            parseRequest(Data("POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n".utf8), maxBody: 10),
+            .tooLarge)
     }
 
     func testSerialized() {
         let text = String(decoding: HTTPResponse(status: 401, text: "no").serialized(), as: UTF8.self)
-        XCTAssertEqual(text, "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\n"
-                       + "Content-Length: 2\r\nConnection: close\r\n\r\nno")
+        XCTAssertEqual(
+            text,
+            "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                + "Content-Length: 2\r\nConnection: close\r\n\r\nno")
         let odd = String(decoding: HTTPResponse(status: 500, json: Data("[]".utf8)).serialized(), as: UTF8.self)
         XCTAssertTrue(odd.hasPrefix("HTTP/1.1 500 Error\r\nContent-Type: application/json\r\n"))
     }
 
     func testMultipart() {
         let body = form([("prompt", nil, Data("fix this".utf8)), ("image", "s.png", png)])
-        XCTAssertEqual(parseMultipart(body: body, contentType: "multipart/form-data; boundary=\"Bnd\""), [
-            FormPart(name: "prompt", filename: nil, data: Data("fix this".utf8)),
-            FormPart(name: "image", filename: "s.png", data: png),
-        ])
+        XCTAssertEqual(
+            parseMultipart(body: body, contentType: "multipart/form-data; boundary=\"Bnd\""),
+            [
+                FormPart(name: "prompt", filename: nil, data: Data("fix this".utf8)),
+                FormPart(name: "image", filename: "s.png", data: png),
+            ])
         // A part with no name, an empty value, and a field with no '=' are handled.
-        let odd = Data("--B\r\nContent-Disposition: form-data; x; name=\"a\"; size=1\r\n\r\n\r\n".utf8)
+        let odd =
+            Data("--B\r\nContent-Disposition: form-data; x; name=\"a\"; size=1\r\n\r\n\r\n".utf8)
             + Data("--B\r\nContent-Type: text/plain\r\n\r\nv\r\n--B--".utf8)
-        XCTAssertEqual(parseMultipart(body: odd, contentType: "multipart/form-data; boundary=B"),
-                       [FormPart(name: "a", filename: nil, data: Data())])
+        XCTAssertEqual(
+            parseMultipart(body: odd, contentType: "multipart/form-data; boundary=B"),
+            [FormPart(name: "a", filename: nil, data: Data())])
         let nameless = Data("--B\r\nContent-Disposition: form-data\r\n\r\nv\r\n--B--".utf8)
         XCTAssertEqual(parseMultipart(body: nameless, contentType: "multipart/form-data; boundary=B"), [])
     }
@@ -76,10 +88,14 @@ final class ReceiverParseTests: XCTestCase {
         XCTAssertNil(parseMultipart(body: ok, contentType: "multipart/form-data; boundary=\"\""))
         XCTAssertNil(parseMultipart(body: Data("nothing".utf8), contentType: "multipart/form-data; boundary=Bnd"))
         XCTAssertNil(parseMultipart(body: Data("--BndXX".utf8), contentType: "multipart/form-data; boundary=Bnd"))
-        XCTAssertNil(parseMultipart(body: Data("--Bnd\r\nunterminated".utf8),
-                                    contentType: "multipart/form-data; boundary=Bnd"))
-        XCTAssertNil(parseMultipart(body: Data("--Bnd\r\nno blank line\r\n--Bnd--".utf8),
-                                    contentType: "multipart/form-data; boundary=Bnd"))
+        XCTAssertNil(
+            parseMultipart(
+                body: Data("--Bnd\r\nunterminated".utf8),
+                contentType: "multipart/form-data; boundary=Bnd"))
+        XCTAssertNil(
+            parseMultipart(
+                body: Data("--Bnd\r\nno blank line\r\n--Bnd--".utf8),
+                contentType: "multipart/form-data; boundary=Bnd"))
     }
 
     func testImageExtension() {
@@ -127,11 +143,16 @@ final class ReceiverHandleTests: XCTestCase {
                 if let e = self.saveError { throw e }
                 return URL(fileURLWithPath: "/tmp/img.\(ext)")
             },
-            dispatch: { p, i, c in self.dispatched.append((p, i, c)); return self.dispatchResult })
+            dispatch: { p, i, c in
+                self.dispatched.append((p, i, c))
+                return self.dispatchResult
+            })
     }
 
-    func request(_ method: String = "POST", _ path: String = "/shot", token: String? = "secret",
-                 body: Data = Data(), contentType: String = "multipart/form-data; boundary=Bnd") -> HTTPRequest {
+    func request(
+        _ method: String = "POST", _ path: String = "/shot", token: String? = "secret",
+        body: Data = Data(), contentType: String = "multipart/form-data; boundary=Bnd"
+    ) -> HTTPRequest {
         var headers = ["content-type": contentType]
         if let token { headers["authorization"] = "Bearer \(token)" }
         return HTTPRequest(method: method, path: path, headers: headers, body: body)
@@ -153,11 +174,18 @@ final class ReceiverHandleTests: XCTestCase {
         XCTAssertEqual(handle(request("GET", "/shot"), context()).status, 405)
     }
 
-    func routeContext(peers: [String], live: Set<String>, probed: @escaping (String) -> Void = { _ in }) -> ReceiverContext {
-        ReceiverContext(token: "secret", defaultRoot: "/s", projects: { self.projects },
-                        saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
-                        dispatch: { _, _, _ in (true, "") },
-                        peers: peers, probe: { probed($0); return live.contains($0) })
+    func routeContext(peers: [String], live: Set<String>, probed: @escaping (String) -> Void = { _ in })
+        -> ReceiverContext
+    {
+        ReceiverContext(
+            token: "secret", defaultRoot: "/s", projects: { self.projects },
+            saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
+            dispatch: { _, _, _ in (true, "") },
+            peers: peers,
+            probe: {
+                probed($0)
+                return live.contains($0)
+            })
     }
 
     func testRouteNeedsTokenAndGet() {
@@ -168,8 +196,9 @@ final class ReceiverHandleTests: XCTestCase {
 
     func testRoutePicksFirstLivePeerInOrder() {
         var probed: [String] = []
-        let ctx = routeContext(peers: ["https://work", "https://home", "https://office"],
-                               live: ["https://home", "https://office"], probed: { probed.append($0) })
+        let ctx = routeContext(
+            peers: ["https://work", "https://home", "https://office"],
+            live: ["https://home", "https://office"], probed: { probed.append($0) })
         let r = handle(request("GET", "/route"), ctx)
         XCTAssertEqual(r.status, 200)
         XCTAssertEqual(json(r)["url"], "https://home")
@@ -185,8 +214,9 @@ final class ReceiverHandleTests: XCTestCase {
 
     func testRouteWithoutPeersNamesThisReceiver() {
         var req = request("GET", "/route")
-        req = HTTPRequest(method: req.method, path: req.path,
-                          headers: req.headers.merging(["host": "work-mac.t.ts.net:8444"]) { $1 })
+        req = HTTPRequest(
+            method: req.method, path: req.path,
+            headers: req.headers.merging(["host": "work-mac.t.ts.net:8444"]) { $1 })
         let r = handle(req, routeContext(peers: [], live: []))
         XCTAssertEqual(r.status, 200)
         XCTAssertEqual(json(r)["url"], "https://work-mac.t.ts.net:8444")
@@ -203,31 +233,40 @@ final class ReceiverHandleTests: XCTestCase {
         let r = handle(request(body: form([("prompt", nil, Data(" why? ".utf8)), ("image", "a.png", png)])), context())
         XCTAssertEqual(r.status, 200)
         XCTAssertEqual(text(r), "Started a T3 thread in shot-prompt.")
-        XCTAssertEqual(json(r), ["ok": true, "message": "Started a T3 thread in shot-prompt.", "project": "shot-prompt"])
+        XCTAssertEqual(
+            json(r), ["ok": true, "message": "Started a T3 thread in shot-prompt.", "project": "shot-prompt"])
         XCTAssertEqual(dispatched.map(\.0), ["why?"])
         XCTAssertEqual(dispatched.map(\.1.path), ["/tmp/img.png"])
         XCTAssertEqual(dispatched.map(\.2), ["/s"])
     }
 
     func testShotPickedProject() {
-        let body = form([("prompt", nil, Data("p".utf8)), ("project", nil, Data("Vault26\n".utf8)),
-                         ("image", "a.png", png)])
+        let body = form([
+            ("prompt", nil, Data("p".utf8)), ("project", nil, Data("Vault26\n".utf8)),
+            ("image", "a.png", png),
+        ])
         XCTAssertEqual(handle(request(body: body), context()).status, 200)
         XCTAssertEqual(dispatched.map(\.2), ["/v"])
     }
 
     func testShotRejects() {
         let c = context()
-        XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/shot", headers: ["authorization": "Bearer secret"]),
-                              c).status, 400)
-        XCTAssertEqual(text(handle(request(contentType: "text/plain"), c)),
-                       "send JSON (prompt, image as base64, project) or a multipart form")
+        XCTAssertEqual(
+            handle(
+                HTTPRequest(method: "POST", path: "/shot", headers: ["authorization": "Bearer secret"]),
+                c
+            ).status, 400)
+        XCTAssertEqual(
+            text(handle(request(contentType: "text/plain"), c)),
+            "send JSON (prompt, image as base64, project) or a multipart form")
         XCTAssertEqual(text(handle(request(body: form([("image", "a.png", png)])), c)), "empty prompt")
         XCTAssertEqual(text(handle(request(body: form([("prompt", nil, Data("p".utf8))])), c)), "no image")
         let heic = form([("prompt", nil, Data("p".utf8)), ("image", "a.heic", Data("xxxxftypheic".utf8))])
         XCTAssertEqual(handle(request(body: heic), c).status, 415)
-        let unknown = form([("prompt", nil, Data("p".utf8)), ("project", nil, Data("Gone".utf8)),
-                            ("image", "a.png", png)])
+        let unknown = form([
+            ("prompt", nil, Data("p".utf8)), ("project", nil, Data("Gone".utf8)),
+            ("image", "a.png", png),
+        ])
         XCTAssertEqual(text(handle(request(body: unknown), c)), "unknown project: Gone")
         XCTAssertTrue(dispatched.isEmpty)
     }
@@ -264,27 +303,34 @@ final class ReceiverHandleTests: XCTestCase {
 }
 
 final class ReceiverShotTests: XCTestCase {
-    let entries = pickerEntries(projects: [Project(title: "ovou-platform", root: "/a/ovou/ovou-platform"),
-                                           Project(title: "ovou-platform", root: "/a/Coding/ovou-platform"),
-                                           Project(title: "Vault26", root: "/v")], defaultRoot: "/v")
+    let entries = pickerEntries(
+        projects: [
+            Project(title: "ovou-platform", root: "/a/ovou/ovou-platform"),
+            Project(title: "ovou-platform", root: "/a/Coding/ovou-platform"),
+            Project(title: "Vault26", root: "/v"),
+        ], defaultRoot: "/v")
 
     func testParseShotJSON() throws {
         let body = try JSONSerialization.data(withJSONObject: [
             "prompt": "چرا؟", "project": "Vault26",
             // Shortcuts' Base64 Encode can wrap lines; those are ignored.
-            "image": png.base64EncodedString(options: .lineLength64Characters) + "\r\n"])
-        XCTAssertEqual(parseShot(body: body, contentType: "application/json; charset=utf-8"),
-                       Shot(prompt: "چرا؟", project: "Vault26", image: png))
-        XCTAssertEqual(parseShot(body: Data("{}".utf8), contentType: "application/json"),
-                       Shot(prompt: "", project: "", image: nil))
+            "image": png.base64EncodedString(options: .lineLength64Characters) + "\r\n",
+        ])
+        XCTAssertEqual(
+            parseShot(body: body, contentType: "application/json; charset=utf-8"),
+            Shot(prompt: "چرا؟", project: "Vault26", image: png))
+        XCTAssertEqual(
+            parseShot(body: Data("{}".utf8), contentType: "application/json"),
+            Shot(prompt: "", project: "", image: nil))
         XCTAssertNil(parseShot(body: Data("[1]".utf8), contentType: "application/json"))
         XCTAssertNil(parseShot(body: Data("nope".utf8), contentType: "application/json"))
     }
 
     func testParseShotMultipart() {
         let body = form([("prompt", nil, Data("p".utf8)), ("image", "a.png", png)])
-        XCTAssertEqual(parseShot(body: body, contentType: "multipart/form-data; boundary=Bnd"),
-                       Shot(prompt: "p", project: "", image: png))
+        XCTAssertEqual(
+            parseShot(body: body, contentType: "multipart/form-data; boundary=Bnd"),
+            Shot(prompt: "p", project: "", image: png))
         XCTAssertNil(parseShot(body: body, contentType: "text/plain"))
     }
 
@@ -297,13 +343,17 @@ final class ReceiverShotTests: XCTestCase {
         XCTAssertEqual(vault?.1, " why is this red?")
         // A shared title matches its first project in picker order.
         XCTAssertEqual(projectPrefix("@OVOU-platform fix", entries: entries)?.0.root, "/a/ovou/ovou-platform")
-        XCTAssertEqual(projectPrefix("@ovou-platform · coding fix", entries: entries)?.0.root,
-                       "/a/Coding/ovou-platform")
+        XCTAssertEqual(
+            projectPrefix("@ovou-platform · coding fix", entries: entries)?.0.root,
+            "/a/Coding/ovou-platform")
         XCTAssertNil(projectPrefix("@vault2 x", entries: entries))
         XCTAssertNil(projectPrefix("@vault26x", entries: entries))
-        let spaced = pickerEntries(projects: [Project(title: "My", root: "/m"),
-                                              Project(title: "My Project", root: "/mp"),
-                                              Project(title: "", root: "/e")], defaultRoot: "/m")
+        let spaced = pickerEntries(
+            projects: [
+                Project(title: "My", root: "/m"),
+                Project(title: "My Project", root: "/mp"),
+                Project(title: "", root: "/e"),
+            ], defaultRoot: "/m")
         let picked = projectPrefix("@my project fix it", entries: spaced)
         XCTAssertEqual(picked?.0.root, "/mp")
         XCTAssertEqual(picked?.1, " fix it")
@@ -316,11 +366,16 @@ final class ReceiverShotTests: XCTestCase {
             token: "t", defaultRoot: "/v",
             projects: { [Project(title: "shot-prompt", root: "/s"), Project(title: "Vault26", root: "/v")] },
             saveImage: { _, ext in URL(fileURLWithPath: "/tmp/x.\(ext)") },
-            dispatch: { p, _, c in sent.append((p, c)); return (true, "") })
+            dispatch: { p, _, c in
+                sent.append((p, c))
+                return (true, "")
+            })
         func post(_ object: [String: String]) throws -> HTTPResponse {
-            handle(HTTPRequest(method: "POST", path: "/shot",
-                               headers: ["authorization": "Bearer t", "content-type": "application/json"],
-                               body: try JSONSerialization.data(withJSONObject: object)), ctx)
+            handle(
+                HTTPRequest(
+                    method: "POST", path: "/shot",
+                    headers: ["authorization": "Bearer t", "content-type": "application/json"],
+                    body: try JSONSerialization.data(withJSONObject: object)), ctx)
         }
         let image = png.base64EncodedString()
         XCTAssertEqual(try post(["prompt": "@shot-prompt  fix the icon", "image": image]).status, 200)
@@ -341,13 +396,21 @@ final class ReceiverShotTests: XCTestCase {
         let ctx = ReceiverContext(
             token: "t", defaultRoot: "/v", projects: { [Project(title: "Vault26", root: "/v")] },
             saveImage: { _, ext in URL(fileURLWithPath: "/tmp/x.\(ext)") },
-            dispatch: { _, _, _ in release.wait(); return (true, "http://h/env/thread") },
+            dispatch: { _, _, _ in
+                release.wait()
+                return (true, "http://h/env/thread")
+            },
             dispatchWait: 0.2,
-            onLateDispatch: { late = ($0, $1); finished.fulfill() })
-        let response = handle(HTTPRequest(method: "POST", path: "/shot",
-                                          headers: ["authorization": "Bearer t", "content-type": "application/json"],
-                                          body: try JSONSerialization.data(withJSONObject:
-                                              ["prompt": "p", "image": png.base64EncodedString()])), ctx)
+            onLateDispatch: {
+                late = ($0, $1)
+                finished.fulfill()
+            })
+        let response = handle(
+            HTTPRequest(
+                method: "POST", path: "/shot",
+                headers: ["authorization": "Bearer t", "content-type": "application/json"],
+                body: try JSONSerialization.data(withJSONObject: ["prompt": "p", "image": png.base64EncodedString()])),
+            ctx)
         XCTAssertEqual(response.status, 202)
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: response.body) as? [String: Any])
         XCTAssertEqual(json["ok"] as? Bool, true)
@@ -367,23 +430,35 @@ final class ReceiverShotTests: XCTestCase {
         XCTAssertFalse(late)
         let gate = DispatchSemaphore(value: 0)
         let reported = expectation(description: "late")
-        XCTAssertNil(waitBounded(0.05, { () -> Int in gate.wait(); return 8 }, late: { XCTAssertEqual($0, 8); reported.fulfill() }))
+        XCTAssertNil(
+            waitBounded(
+                0.05,
+                { () -> Int in
+                    gate.wait()
+                    return 8
+                },
+                late: {
+                    XCTAssertEqual($0, 8)
+                    reported.fulfill()
+                }))
         gate.signal()
         wait(for: [reported], timeout: 5)
     }
 
     func testRouteWithoutPeersOrHostIs503() {
-        let ctx = ReceiverContext(token: "t", defaultRoot: "/v", projects: { [] },
-                                  saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
-                                  dispatch: { _, _, _ in (true, "") })
+        let ctx = ReceiverContext(
+            token: "t", defaultRoot: "/v", projects: { [] },
+            saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
+            dispatch: { _, _, _ in (true, "") })
         let r = handle(HTTPRequest(method: "GET", path: "/route", headers: ["authorization": "Bearer t"]), ctx)
         XCTAssertEqual(r.status, 503)
     }
 
     func testContextDefaults() {
-        let ctx = ReceiverContext(token: "t", defaultRoot: "/v", projects: { [] },
-                                  saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
-                                  dispatch: { _, _, _ in (true, "") })
+        let ctx = ReceiverContext(
+            token: "t", defaultRoot: "/v", projects: { [] },
+            saveImage: { _, _ in URL(fileURLWithPath: "/tmp/x") },
+            dispatch: { _, _, _ in (true, "") })
         XCTAssertFalse(ctx.probe("https://w"), "no peers to probe unless the app gives a probe")
         XCTAssertEqual(ctx.dispatchWait, defaultDispatchWait)
         ctx.onLateDispatch(true, "ignored")

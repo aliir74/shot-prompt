@@ -1,4 +1,3 @@
-
 // Appended only to disposable copies of main.swift. No menu, agent, receiver,
 // global monitors, system input, Accessibility client or visible window.
 let runByLaunchAgent = true
@@ -9,9 +8,12 @@ let settingsWindow = SettingsWindow()
 let frames = config.environment["FRAMES"].map { URL(fileURLWithPath: $0) }
 app.appearance = NSAppearance(named: config.environment["APPEARANCE"] == "darkAqua" ? .darkAqua : .aqua)
 UserDefaults.standard.removeVolatileDomain(forName: UserDefaults.argumentDomain)
-UserDefaults.standard.setVolatileDomain([targetKey: Target.command.rawValue,
-    mirrorRepliesKey: false, pasteIntoT3Key: false, recentFoldersKey: [String](),
-    typeToOpenKey: true, lastTargetMinutesKey: 15], forName: UserDefaults.argumentDomain)
+UserDefaults.standard.setVolatileDomain(
+    [
+        targetKey: Target.command.rawValue,
+        mirrorRepliesKey: false, pasteIntoT3Key: false, recentFoldersKey: [String](),
+        typeToOpenKey: true, lastTargetMinutesKey: 15,
+    ], forName: UserDefaults.argumentDomain)
 precondition(currentTarget() == .command && config.dispatchBin == home.appendingPathComponent("t3-dispatch").path)
 precondition(config.captureDirs.count == 1 && config.captureDir.deletingLastPathComponent().path == home.path)
 
@@ -217,12 +219,12 @@ extension Controller {
         precondition(target == .newThread(root: home.appendingPathComponent("Atlas 001").path))
         precondition(textView(f, doCommandBy: NSSelectorFromString("insertTab:")))
         type("checkout")
-        type("checkuot") // The typo must wait for a higher-ranked message hit.
+        type("checkuot")  // The typo must wait for a higher-ranked message hit.
         key("insertNewline:")
         precondition(popup != nil)
         pump { self.popup == nil || self.popup?.pending == 0 }
         // CHECK_QUEUED
-        if let pop = popup { // Older builds only highlight after the lookup.
+        if let pop = popup {  // Older builds only highlight after the lookup.
             precondition(popupTarget(pop.rows, at: pop.selected) == .thread(id: "demo-6"))
         } else {
             precondition(target == .thread(id: "demo-6") && f.string == text && f.isEditable)
@@ -239,8 +241,11 @@ extension Controller {
         let after = try Data(contentsOf: calls)
         precondition(after.count == count + "sent\n".utf8.count)
         let expectedPrompt = promptWithContext(text, CaptureContext(), captures: 2)
-        precondition(args == ["--thread", "linked", "--environment", "peer", "--cwd", config.threadCwd,
-                              "--image", first.path, "--image", second.path, "--", expectedPrompt])
+        precondition(
+            args == [
+                "--thread", "linked", "--environment", "peer", "--cwd", config.threadCwd,
+                "--image", first.path, "--image", second.path, "--", expectedPrompt,
+            ])
         dismiss()
         // CHECK_FAILED_LISTING
     }

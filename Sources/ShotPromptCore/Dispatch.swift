@@ -15,9 +15,11 @@ public func sendablePrompt(_ text: String) -> String? {
 // and waits. `thread` sends into that existing thread instead of a new one;
 // `threadEnvironment` says it is on another Mac linked to T3.
 // Returns whether it exited 0, and its trimmed stdout and stderr.
-public func dispatch(executable: String, prompt: String, images: [URL], cwd: String,
-                     environment: [String: String], home: URL, thread: String? = nil,
-                     threadEnvironment: String? = nil, modelChoice: [String: String]? = nil) -> (ok: Bool, output: String) {
+public func dispatch(
+    executable: String, prompt: String, images: [URL], cwd: String,
+    environment: [String: String], home: URL, thread: String? = nil,
+    threadEnvironment: String? = nil, modelChoice: [String: String]? = nil
+) -> (ok: Bool, output: String) {
     var arguments = modelArguments(modelChoice, thread: thread, executable: executable)
     arguments += threadArguments(thread: thread, environment: threadEnvironment)
     arguments += ["--cwd", cwd]
@@ -83,8 +85,10 @@ public func runAndDrain(_ task: Process, output: Pipe? = nil, search: SearchRequ
 
 // Runs the dispatch command with these arguments and waits. Returns whether
 // it exited 0, and its trimmed stdout and stderr.
-public func runDispatcher(executable: String, arguments: [String], environment: [String: String],
-                          home: URL, search: SearchRequest? = nil) -> (ok: Bool, output: String) {
+public func runDispatcher(
+    executable: String, arguments: [String], environment: [String: String],
+    home: URL, search: SearchRequest? = nil
+) -> (ok: Bool, output: String) {
     let task = Process()
     task.executableURL = URL(fileURLWithPath: executable)
     task.arguments = arguments
@@ -100,8 +104,9 @@ public func runDispatcher(executable: String, arguments: [String], environment: 
         task.standardError = pipe
     }
     let data: Data
-    do { data = try runAndDrain(task, output: pipe, search: search) }
-    catch { return (false, error.localizedDescription) }
+    do { data = try runAndDrain(task, output: pipe, search: search) } catch {
+        return (false, error.localizedDescription)
+    }
     let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     return (task.terminationStatus == 0, out)
 }

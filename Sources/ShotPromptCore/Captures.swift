@@ -19,10 +19,15 @@ public func isImageName(_ name: String) -> Bool {
 
 // The value of an extended attribute, or nil when the file has none.
 public func extendedAttribute(_ name: String, of url: URL) -> Data? {
-    let size = getxattr(url.path, name, nil, 0, 0, 0)
+    readAttribute { buffer, count in getxattr(url.path, name, buffer, count, 0, 0) }
+}
+
+// An attribute may change between the size query and the read.
+func readAttribute(_ readBytes: (UnsafeMutableRawPointer?, Int) -> Int) -> Data? {
+    let size = readBytes(nil, 0)
     guard size >= 0 else { return nil }
     var data = Data(count: size)
-    let read = data.withUnsafeMutableBytes { getxattr(url.path, name, $0.baseAddress, size, 0, 0) }
+    let read = data.withUnsafeMutableBytes { readBytes($0.baseAddress, size) }
     return read == size ? data : nil
 }
 
@@ -37,8 +42,9 @@ public func isCapture(_ url: URL) -> Bool {
 // Where a macOS capture was, from its rect attribute; nil for other tools.
 public func captureRect(attribute data: Data?) -> CGRect? {
     guard let data,
-          let v = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [Double],
-          v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
+        let v = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [Double],
+        v.count == 4, v[2] > 0, v[3] > 0
+    else { return nil }
     return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
 }
 
@@ -87,8 +93,10 @@ public enum WriteCheck: Equatable {
 // size is non-zero and has held for `needed` checks in a row (`steady`
 // counts them, this one included). After maxTries it is taken as it is,
 // or dropped if still empty.
-public func writeCheck(size: Int, lastSize: Int, tries: Int, maxTries: Int, complete: Bool = false,
-                       steady: Int = 1, needed: Int = 1) -> WriteCheck {
+public func writeCheck(
+    size: Int, lastSize: Int, tries: Int, maxTries: Int, complete: Bool = false,
+    steady: Int = 1, needed: Int = 1
+) -> WriteCheck {
     let settled = size == lastSize && steady >= needed
     guard size > 0 && (complete || settled) || tries > maxTries else { return .retry }
     return size > 0 ? .ready : .giveUp
@@ -134,6 +142,8 @@ public final class CaptureWatcher {
     let steadyChecks: Int
     var known = Set<String>()
     private var source: DispatchSourceFileSystemObject?
+    // Directory events and delayed write checks belong to one run, even across a quick restart.
+    private var generation = UUID()
 
     // A capture that is not whole yet is checked every 50 ms, for 3 seconds at most.
     public init(directory: URL, pollInterval: TimeInterval = 0.05, maxTries: Int = 60, steadyChecks: Int = 3) {
@@ -143,18 +153,25 @@ public final class CaptureWatcher {
         self.steadyChecks = steadyChecks
     }
 
+    deinit { stop() }
+
     public func start() throws {
+        stop()
+        let run = generation
         known = Set(listImages(in: directory))
         let fd = open(directory.path, O_EVTONLY)
         guard fd >= 0 else { throw WatchError.cannotOpen(directory.path) }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
-        src.setEventHandler { [weak self] in self?.scan() }
+        src.setEventHandler { [weak self] in
+            if let self, self.generation == run { self.scan() }
+        }
         src.setCancelHandler { close(fd) }
         src.resume()
         source = src
     }
 
     public func stop() {
+        generation = UUID()
         source?.cancel()
         source = nil
     }
@@ -163,7 +180,10 @@ public final class CaptureWatcher {
         let current = Set(listImages(in: directory))
         let added = newImages(current: current, known: known)
         known = current
+        let run = generation
         for name in added {
+            // An earlier callback can stop or restart monitoring synchronously.
+            guard generation == run else { return }
             waitUntilWritten(directory.appendingPathComponent(name), lastSize: -1, tries: 0, steady: 0)
         }
     }
@@ -174,15 +194,19 @@ public final class CaptureWatcher {
         // A whole image goes at once, unless it is not tagged as a capture
         // yet: a tool may tag it after the bytes land, so that one waits as before.
         let complete = endsImage(fileTail(url)) && isCapture(url)
-        switch writeCheck(size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete,
-                          steady: steady, needed: steadyChecks) {
+        switch writeCheck(
+            size: size, lastSize: lastSize, tries: tries, maxTries: maxTries, complete: complete,
+            steady: steady, needed: steadyChecks)
+        {
         case .ready:
             // Checked once written: a tool may tag the file after the bytes land.
             if isCapture(url) && isFresh(created: creationDate(url), now: Date()) { onCapture(url) }
         case .giveUp:
             return
         case .retry:
-            DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) {
+            let run = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval) { [weak self] in
+                guard let self, self.generation == run else { return }
                 self.waitUntilWritten(url, lastSize: size, tries: tries + 1, steady: steady)
             }
         }

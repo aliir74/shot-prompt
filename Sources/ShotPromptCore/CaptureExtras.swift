@@ -10,15 +10,19 @@ import UniformTypeIdentifiers
 // Shottr does not say where a capture was, so it comes from the drag: the
 // last mouse down and up. A drag whose size does not match the image (a
 // window or fullscreen capture, which is a click or no mouse at all) gives nil.
-public func captureRegion(down: CGPoint?, up: CGPoint?, upAge: TimeInterval,
-                          imagePixels: CGSize, scale: CGFloat) -> CGRect? {
+public func captureRegion(
+    down: CGPoint?, up: CGPoint?, upAge: TimeInterval,
+    imagePixels: CGSize, scale: CGFloat
+) -> CGRect? {
     guard let down, let up, upAge >= 0, upAge < captureRegionMaxAge, scale > 0 else { return nil }
-    let rect = CGRect(x: min(down.x, up.x), y: min(down.y, up.y),
-                      width: abs(up.x - down.x), height: abs(up.y - down.y))
+    let rect = CGRect(
+        x: min(down.x, up.x), y: min(down.y, up.y),
+        width: abs(up.x - down.x), height: abs(up.y - down.y))
     let tolerance = 2 * scale + 2
     guard rect.width >= 1, rect.height >= 1,
-          abs(rect.width * scale - imagePixels.width) <= tolerance,
-          abs(rect.height * scale - imagePixels.height) <= tolerance else { return nil }
+        abs(rect.width * scale - imagePixels.width) <= tolerance,
+        abs(rect.height * scale - imagePixels.height) <= tolerance
+    else { return nil }
     return rect
 }
 
@@ -43,8 +47,10 @@ public struct ElementInfo: Equatable {
     public var domID: String?
     public var classes: [String]
 
-    public init(role: String? = nil, subrole: String? = nil, title: String? = nil, label: String? = nil,
-                value: String? = nil, domID: String? = nil, classes: [String] = []) {
+    public init(
+        role: String? = nil, subrole: String? = nil, title: String? = nil, label: String? = nil,
+        value: String? = nil, domID: String? = nil, classes: [String] = []
+    ) {
         self.role = role
         self.subrole = subrole
         self.title = title
@@ -77,7 +83,9 @@ public struct ElementInfo: Equatable {
 // element first, then its ancestors, nearest first. Nil when the hit says nothing.
 public func describeElement(_ nodes: [ElementInfo]) -> String? {
     guard let hit = nodes.first, let first = hit.summary else { return nil }
-    let named = nodes.dropFirst().first { $0.name != nil && !["AXWindow", "AXWebArea", "AXApplication"].contains($0.role) }
+    let named = nodes.dropFirst().first {
+        $0.name != nil && !["AXWindow", "AXWebArea", "AXApplication"].contains($0.role)
+    }
     guard let parent = named?.summary else { return first }
     return first + " in " + parent
 }
@@ -86,9 +94,11 @@ public func describeElement(_ nodes: [ElementInfo]) -> String? {
 // origin). Nil when the capture is not inside the window.
 public func outlineRect(region: CGRect, window: CGRect, shotPixels: CGSize) -> CGRect? {
     guard window.width > 0, window.height > 0, window.insetBy(dx: -2, dy: -2).contains(region) else { return nil }
-    let sx = shotPixels.width / window.width, sy = shotPixels.height / window.height
-    return CGRect(x: (region.minX - window.minX) * sx, y: (region.minY - window.minY) * sy,
-                  width: region.width * sx, height: region.height * sy)
+    let sx = shotPixels.width / window.width
+    let sy = shotPixels.height / window.height
+    return CGRect(
+        x: (region.minX - window.minX) * sx, y: (region.minY - window.minY) * sy,
+        width: region.width * sx, height: region.height * sy)
 }
 
 // A window shot adds nothing when the capture already is the whole window
@@ -104,23 +114,27 @@ public func windowShotAdds(capturePixels: CGSize, shotPixels: CGSize) -> Bool {
 // long side is capped, so a very wide capture is not decoded at full size.
 public func captureThumbnail(of url: URL, shortSide: Int = 160, maxSide: Int = 1600) -> CGImage? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
-          w > 0, h > 0 else { return nil }
-    let long = max(w, h), short = min(w, h)
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+        w > 0, h > 0
+    else { return nil }
+    let long = max(w, h)
+    let short = min(w, h)
     let side = min(long, maxSide, Int((Double(shortSide) * Double(long) / Double(short)).rounded(.up)))
-    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: side,
-        kCGImageSourceShouldCacheImmediately: true,
-    ] as CFDictionary)
+    return CGImageSourceCreateThumbnailAtIndex(
+        source, 0,
+        [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: side,
+            kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary)
 }
 
 public func pixelSize(of url: URL) -> CGSize? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-          let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int
     else { return nil }
     return CGSize(width: w, height: h)
 }
@@ -129,20 +143,29 @@ public func pixelSize(of url: URL) -> CGSize? {
 // it back as PNG. False when the image cannot be read or written.
 @discardableResult
 public func drawOutline(on url: URL, rect: CGRect) -> Bool {
+    drawOutline(on: url, rect: rect) { target in
+        CGImageDestinationCreateWithURL(target as CFURL, UTType.png.identifier as CFString, 1, nil)
+    }
+}
+
+func drawOutline(on url: URL, rect: CGRect, destination: (URL) -> CGImageDestination?) -> Bool {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-          let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
-                              bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        let ctx = CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return false }
     let h = CGFloat(image.height)
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     let line = max(3, (h / 300).rounded())
     ctx.setStrokeColor(CGColor(srgbRed: 1, green: 0.15, blue: 0.1, alpha: 1))
     ctx.setLineWidth(line)
-    ctx.stroke(CGRect(x: rect.minX, y: h - rect.maxY, width: rect.width, height: rect.height)
-        .insetBy(dx: -line / 2, dy: -line / 2))
+    ctx.stroke(
+        CGRect(x: rect.minX, y: h - rect.maxY, width: rect.width, height: rect.height)
+            .insetBy(dx: -line / 2, dy: -line / 2))
     guard let out = ctx.makeImage(),
-          let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        let dest = destination(url)
     else { return false }
     CGImageDestinationAddImage(dest, out, nil)
     return CGImageDestinationFinalize(dest)
@@ -163,7 +186,8 @@ public func imageGuide(captures: Int, windowShot: Bool) -> String? {
     }
     if captures > 1 {
         let last = next + captures - 2
-        parts.append(last == next ? "\(next) is another capture" : "\(next) to \(last) are more captures, in the order taken")
+        parts.append(
+            last == next ? "\(next) is another capture" : "\(next) to \(last) are more captures, in the order taken")
     }
     return "Images: " + parts.joined(separator: "; ") + "."
 }

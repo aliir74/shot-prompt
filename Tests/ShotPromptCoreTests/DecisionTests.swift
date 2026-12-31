@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import ShotPromptCore
 
 final class DecisionTests: XCTestCase {
@@ -8,8 +9,9 @@ final class DecisionTests: XCTestCase {
         XCTAssertEqual(captureAction(hasText: true, editable: true), .addImage)
         XCTAssertEqual(captureAction(hasText: true, editable: false), .ignore, "a send is running")
         XCTAssertEqual(captureAction(hasText: false, editable: true, pasteIntoT3: true), .pasteIntoT3)
-        XCTAssertEqual(captureAction(hasText: true, editable: true, pasteIntoT3: true), .addImage,
-                       "you already chose the panel")
+        XCTAssertEqual(
+            captureAction(hasText: true, editable: true, pasteIntoT3: true), .addImage,
+            "you already chose the panel")
         XCTAssertEqual(captureAction(hasText: true, editable: false, pasteIntoT3: true), .ignore)
         XCTAssertEqual(captureAction(hasText: true, editable: true, count: maxCaptures - 1), .addImage)
         XCTAssertEqual(captureAction(hasText: true, editable: true, count: maxCaptures), .full)
@@ -17,13 +19,16 @@ final class DecisionTests: XCTestCase {
 
     func testMirrorTakesInput() {
         XCTAssertTrue(mirrorTakesInput(mirroring: true, noticeShowing: false))
-        XCTAssertFalse(mirrorTakesInput(mirroring: true, noticeShowing: true),
-                       "a follow-up that did not mirror shows Added to, then the panel closes")
+        XCTAssertFalse(
+            mirrorTakesInput(mirroring: true, noticeShowing: true),
+            "a follow-up that did not mirror shows Added to, then the panel closes")
         XCTAssertFalse(mirrorTakesInput(mirroring: false, noticeShowing: false))
         XCTAssertFalse(mirrorTakesInput(mirroring: false, noticeShowing: true))
         // A capture during that notice replaces the panel, as after any other send.
-        XCTAssertEqual(captureAction(hasText: false, editable: false,
-                                     mirroring: mirrorTakesInput(mirroring: true, noticeShowing: true)), .showIcon)
+        XCTAssertEqual(
+            captureAction(
+                hasText: false, editable: false,
+                mirroring: mirrorTakesInput(mirroring: true, noticeShowing: true)), .showIcon)
     }
 
     func key(ours: Bool = true, esc: Bool = false, cmd: Bool = false, icon: Bool = false) -> KeyAction {
@@ -40,8 +45,10 @@ final class DecisionTests: XCTestCase {
         XCTAssertEqual(key(), .pass, "plain keys in the panel type")
     }
 
-    func edit(_ chars: String?, _ code: UInt16 = 99, cmd: Bool = true, shift: Bool = false,
-              option: Bool = false, control: Bool = false) -> String? {
+    func edit(
+        _ chars: String?, _ code: UInt16 = 99, cmd: Bool = true, shift: Bool = false,
+        option: Bool = false, control: Bool = false
+    ) -> String? {
         editCommand(characters: chars, keyCode: code, command: cmd, shift: shift, option: option, control: control)
     }
 
@@ -76,10 +83,13 @@ final class DecisionTests: XCTestCase {
         let now = Date()
         XCTAssertTrue(dictationHolds(active: true, endedAt: nil, now: now))
         XCTAssertFalse(dictationHolds(active: false, endedAt: nil, now: now))
-        XCTAssertTrue(dictationHolds(active: false, endedAt: now.addingTimeInterval(-2), now: now),
-                      "the words arrive after dictation ends")
-        XCTAssertFalse(dictationHolds(active: false, endedAt: now.addingTimeInterval(-dictationGraceSeconds),
-                                      now: now))
+        XCTAssertTrue(
+            dictationHolds(active: false, endedAt: now.addingTimeInterval(-2), now: now),
+            "the words arrive after dictation ends")
+        XCTAssertFalse(
+            dictationHolds(
+                active: false, endedAt: now.addingTimeInterval(-dictationGraceSeconds),
+                now: now))
     }
 
     func testDictationApps() {
@@ -92,10 +102,13 @@ final class DecisionTests: XCTestCase {
         XCTAssertFalse(expandsForDictation(micLive: false, onIcon: true))
     }
 
-    func act(pid: Int32? = 50, bundle: String? = "com.other", returnTo: Int32? = nil, panel: Bool = false,
-             icon: Bool = false, left: TimeInterval = 20, dictating: Bool = false) -> ActivationAction {
-        activationAction(activatedPID: pid, activatedBundleID: bundle, ownPID: 1, returnToPID: returnTo,
-                         panelOpen: panel, iconOpen: icon, iconTimeLeft: left, dictating: dictating)
+    func act(
+        pid: Int32? = 50, bundle: String? = "com.other", returnTo: Int32? = nil, panel: Bool = false,
+        icon: Bool = false, left: TimeInterval = 20, dictating: Bool = false
+    ) -> ActivationAction {
+        activationAction(
+            activatedPID: pid, activatedBundleID: bundle, ownPID: 1, returnToPID: returnTo,
+            panelOpen: panel, iconOpen: icon, iconTimeLeft: left, dictating: dictating)
     }
 
     func testActivationAction() {
@@ -113,12 +126,14 @@ final class DecisionTests: XCTestCase {
     }
 
     func testActivationReturnTo() {
-        XCTAssertEqual(act(pid: 50, returnTo: 50, panel: true), .clearReturn, "the folder dialog handing the front back")
+        XCTAssertEqual(
+            act(pid: 50, returnTo: 50, panel: true), .clearReturn, "the folder dialog handing the front back")
         XCTAssertEqual(act(pid: 50, returnTo: 50, icon: true), .clearReturn)
         XCTAssertEqual(act(pid: 51, returnTo: 50, panel: true), .dismissIfEmpty, "a different app is a switch")
         XCTAssertEqual(act(pid: nil, returnTo: 50, panel: true), .dismissIfEmpty, "unknown app")
-        XCTAssertEqual(act(pid: 50, returnTo: 50, panel: true, dictating: true), .clearReturn,
-                       "cleared even while dictating, so a later switch to it still counts")
+        XCTAssertEqual(
+            act(pid: 50, returnTo: 50, panel: true, dictating: true), .clearReturn,
+            "cleared even while dictating, so a later switch to it still counts")
         XCTAssertEqual(act(pid: 1, returnTo: 1, panel: true), .none, "this app coming forward")
     }
 
@@ -145,14 +160,18 @@ final class DecisionTests: XCTestCase {
     }
 
     func testKeyActionWithPopup() {
-        XCTAssertEqual(keyAction(isOurs: true, isEscape: true, commandOrControl: false, onIcon: false, popupOpen: true),
-                       .closePopup, "the first Esc closes only the popup")
-        XCTAssertEqual(keyAction(isOurs: true, isEscape: true, commandOrControl: false, onIcon: false, popupOpen: false),
-                       .dismiss)
-        XCTAssertEqual(keyAction(isOurs: true, isEscape: false, commandOrControl: false, onIcon: false, popupOpen: true),
-                       .pass)
-        XCTAssertEqual(keyAction(isOurs: true, isEscape: false, commandOrControl: true, onIcon: false, popupOpen: true),
-                       .pass)
+        XCTAssertEqual(
+            keyAction(isOurs: true, isEscape: true, commandOrControl: false, onIcon: false, popupOpen: true),
+            .closePopup, "the first Esc closes only the popup")
+        XCTAssertEqual(
+            keyAction(isOurs: true, isEscape: true, commandOrControl: false, onIcon: false, popupOpen: false),
+            .dismiss)
+        XCTAssertEqual(
+            keyAction(isOurs: true, isEscape: false, commandOrControl: false, onIcon: false, popupOpen: true),
+            .pass)
+        XCTAssertEqual(
+            keyAction(isOurs: true, isEscape: false, commandOrControl: true, onIcon: false, popupOpen: true),
+            .pass)
     }
 }
 
@@ -162,23 +181,32 @@ extension DecisionTests {
         XCTAssertEqual(captureAction(hasText: false, editable: true, count: 0, mirroring: true), .addImage)
         XCTAssertEqual(captureAction(hasText: false, editable: true, count: 3, mirroring: true), .addImage)
         XCTAssertEqual(captureAction(hasText: false, editable: true, count: 4, mirroring: true), .full)
-        XCTAssertEqual(captureAction(hasText: false, editable: true, count: 0, pasteIntoT3: true, mirroring: true), .addImage,
-                       "the open reply panel wins over the paste into T3 and over a new icon")
-        XCTAssertEqual(captureAction(hasText: true, editable: false, count: 0, mirroring: true), .ignore,
-                       "a follow-up is being sent")
+        XCTAssertEqual(
+            captureAction(hasText: false, editable: true, count: 0, pasteIntoT3: true, mirroring: true), .addImage,
+            "the open reply panel wins over the paste into T3 and over a new icon")
+        XCTAssertEqual(
+            captureAction(hasText: true, editable: false, count: 0, mirroring: true), .ignore,
+            "a follow-up is being sent")
     }
 
     func testEmptyPanelCloses() {
-        XCTAssertTrue(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: false, mirroring: false))
-        XCTAssertFalse(emptyPanelCloses(hasText: true, menuOpen: false, popupOpen: false, sent: false, mirroring: false))
-        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: true, popupOpen: false, sent: false, mirroring: false))
-        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: true, sent: false, mirroring: false))
-        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: true, mirroring: false))
-        XCTAssertFalse(emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: false, mirroring: true))
+        XCTAssertTrue(
+            emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: false, mirroring: false))
+        XCTAssertFalse(
+            emptyPanelCloses(hasText: true, menuOpen: false, popupOpen: false, sent: false, mirroring: false))
+        XCTAssertFalse(
+            emptyPanelCloses(hasText: false, menuOpen: true, popupOpen: false, sent: false, mirroring: false))
+        XCTAssertFalse(
+            emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: true, sent: false, mirroring: false))
+        XCTAssertFalse(
+            emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: true, mirroring: false))
+        XCTAssertFalse(
+            emptyPanelCloses(hasText: false, menuOpen: false, popupOpen: false, sent: false, mirroring: true))
     }
 
     func testTextCommandWhileMirroring() {
-        XCTAssertEqual(textCommand("insertTab:", hasPicker: true, mirroring: true), .none, "the target is fixed to the thread")
+        XCTAssertEqual(
+            textCommand("insertTab:", hasPicker: true, mirroring: true), .none, "the target is fixed to the thread")
         XCTAssertEqual(textCommand("insertNewline:", hasPicker: true, mirroring: true), .send)
         XCTAssertEqual(textCommand("cancelOperation:", hasPicker: false, mirroring: true), .dismiss)
     }
@@ -200,9 +228,12 @@ extension DecisionTests {
     }
 
     func testSettleShortcut() {
-        func k(_ chars: String?, _ code: UInt16 = 1, cmd: Bool = true, shift: Bool = true,
-               option: Bool = false, control: Bool = false) -> Bool {
-            settleShortcut(characters: chars, keyCode: code, command: cmd, shift: shift, option: option, control: control)
+        func k(
+            _ chars: String?, _ code: UInt16 = 1, cmd: Bool = true, shift: Bool = true,
+            option: Bool = false, control: Bool = false
+        ) -> Bool {
+            settleShortcut(
+                characters: chars, keyCode: code, command: cmd, shift: shift, option: option, control: control)
         }
         XCTAssertTrue(k("s"))
         XCTAssertTrue(k("S"))
@@ -221,13 +252,13 @@ extension DecisionTests {
     func testChipKeys() {
         XCTAssertEqual(textCommand("insertBacktab:", hasPicker: true), .focusChips)
         XCTAssertEqual(textCommand("insertBacktab:", hasPicker: false, mirroring: true), .focusChips)
-        XCTAssertEqual(chipKey(keyCode: 51), .remove)   // Delete
+        XCTAssertEqual(chipKey(keyCode: 51), .remove)  // Delete
         XCTAssertEqual(chipKey(keyCode: 117), .remove)  // Forward Delete
-        XCTAssertEqual(chipKey(keyCode: 49), .remove)   // Space
+        XCTAssertEqual(chipKey(keyCode: 49), .remove)  // Space
         XCTAssertEqual(chipKey(keyCode: 123), .previous)
         XCTAssertEqual(chipKey(keyCode: 124), .next)
-        XCTAssertEqual(chipKey(keyCode: 48), .back)     // Tab
-        XCTAssertEqual(chipKey(keyCode: 36), .back)     // Return
+        XCTAssertEqual(chipKey(keyCode: 48), .back)  // Tab
+        XCTAssertEqual(chipKey(keyCode: 36), .back)  // Return
         XCTAssertEqual(chipKey(keyCode: 0), .backAndType)
     }
 

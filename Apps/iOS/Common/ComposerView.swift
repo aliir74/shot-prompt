@@ -1,5 +1,6 @@
-import SwiftUI
 import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
 import Vision
 
 private enum Sheet: String, Identifiable {
@@ -7,20 +8,26 @@ private enum Sheet: String, Identifiable {
     var id: String { rawValue }
 }
 
+private let canvas = Color(red: 0.067, green: 0.071, blue: 0.075)
+private let lime = Color(red: 0.8, green: 0.984, blue: 0.376)
+
 struct ComposerView: View {
     @ObservedObject var composer: Composer
     var close: (() -> Void)?
     @Environment(\.openURL) var openURL
     @State private var sheet: Sheet?
-    @State private var photos: [PhotosPickerItem] = []
     @State private var page = 0
     @State private var typing = false
-    @ScaledMetric(relativeTo: .body) private var editorHeight = 86
+    @ScaledMetric private var editorHeight: CGFloat
+
+    init(composer: Composer, close: (() -> Void)? = nil) {
+        self.composer = composer
+        self.close = close
+        _editorHeight = ScaledMetric(wrappedValue: 86, relativeTo: .body)
+    }
 
     private var locked: Bool { composer.busy || composer.importing || composer.draft.submittedTo != nil }
     private var images: [Data] { composer.draft.images }
-    private let canvas = Color(red: 0.067, green: 0.071, blue: 0.075)
-    private let lime = Color(red: 0.8, green: 0.984, blue: 0.376)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -73,7 +80,7 @@ struct ComposerView: View {
         .onChange(of: composer.draft.gallery) { old, gallery in
             page = gallery.page(after: old, current: page)
         }
-        .onChange(of: photos) { _, items in importPhotos(items) }
+        .onChange(of: composer.picked) { _, items in composer.importPhotos(items) }
     }
 
     private var header: some View {
@@ -89,17 +96,27 @@ struct ComposerView: View {
             if let current = composer.receiver {
                 Menu {
                     if composer.environments.count > 1 {
-                        Picker("Environment", selection: Binding(get: { current.url }, set: { url in
-                            if let next = composer.environments.first(where: { $0.url == url }) { composer.choose(next) }
-                        })) {
+                        Picker(
+                            "Environment",
+                            selection: Binding(
+                                get: { current.url },
+                                set: { url in
+                                    if let next = composer.environments.first(where: { $0.url == url }) {
+                                        composer.choose(next)
+                                    }
+                                })
+                        ) {
                             ForEach(composer.environments, id: \.url) { Text($0.name).tag($0.url) }
                         }.disabled(locked || composer.receipt != nil)
                     }
                     Button("Settings", systemImage: "gearshape") { sheet = .connection }
                 } label: {
                     HStack(spacing: 7) {
-                        if composer.loading { ProgressView().controlSize(.small) }
-                        else { Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7) }
+                        if composer.loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7)
+                        }
                         Text(current.name).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                     }.frame(minHeight: 44).contentShape(Rectangle())
@@ -138,11 +155,15 @@ struct ComposerView: View {
 
     private var gallery: some View {
         ZStack(alignment: .trailing) {
-            RadialGradient(colors: [.orange.opacity(0.12), .clear], center: .center,
-                           startRadius: 0, endRadius: 200).allowsHitTesting(false)
+            RadialGradient(
+                colors: [.orange.opacity(0.12), .clear], center: .center,
+                startRadius: 0, endRadius: 200
+            ).allowsHitTesting(false)
             TabView(selection: $page) {
                 ForEach(Array(images.enumerated()), id: \.offset) { index, data in
-                    Button { sheet = .preview } label: {
+                    Button {
+                        sheet = .preview
+                    } label: {
                         PhotoPreview(data: data).padding(.horizontal, 48).padding(.vertical, 8)
                     }
                     .buttonStyle(.plain).tag(index)
@@ -209,7 +230,12 @@ struct ComposerView: View {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                 .font(.callout).textSelection(.enabled)
             if composer.draft.target == nil && composer.receiver != nil {
-                Button("Reload destinations") { Task { composer.error = nil; await composer.refresh() } }
+                Button("Reload destinations") {
+                    Task {
+                        composer.error = nil
+                        await composer.refresh()
+                    }
+                }
             }
         }
         if let notice = composer.notice {
@@ -230,9 +256,12 @@ struct ComposerView: View {
             actions
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
-        .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.115)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 32))
+        .background(
+            LinearGradient(
+                colors: [Color(white: 0.16), Color(white: 0.115)],
+                startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 32)
+        )
         .overlay(RoundedRectangle(cornerRadius: 32).strokeBorder(.white.opacity(0.1)))
     }
 
@@ -253,7 +282,9 @@ struct ComposerView: View {
                     }
                 } else if composer.loading {
                     ProgressView("Finding destinations…")
-                } else { Text("Choose destination") }
+                } else {
+                    Text("Choose destination")
+                }
                 Spacer()
                 Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
             }.frame(minHeight: 44).contentShape(Rectangle())
@@ -278,8 +309,9 @@ struct ComposerView: View {
             if images.count < PhoneShot.maxImages {
                 addPhotos(symbol: "photo").circleControl().disabled(locked)
             }
-            if composer.importing { ProgressView() }
-            else if !typing {
+            if composer.importing {
+                ProgressView()
+            } else if !typing {
                 Text("\(images.count) / \(PhoneShot.maxImages)").monospacedDigit()
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -293,8 +325,12 @@ struct ComposerView: View {
             } else if !composer.draft.isEmpty && !locked {
                 Button("Save for later", systemImage: "bookmark") {
                     if composer.store() {
-                        if let close { close() }
-                        else { composer.reset(); composer.notice = "Draft saved on this iPhone." }
+                        if let close {
+                            close()
+                        } else {
+                            composer.reset()
+                            composer.notice = "Draft saved on this iPhone."
+                        }
                     }
                 }.circleControl()
             }
@@ -303,66 +339,41 @@ struct ComposerView: View {
                 Task { await composer.send() }
             } label: {
                 Group {
-                    if composer.busy { ProgressView().tint(.black) }
-                    else { Image(systemName: composer.draft.submittedTo == nil ? "arrow.up" : "arrow.clockwise") }
+                    if composer.busy {
+                        ProgressView().tint(.black)
+                    } else {
+                        Image(systemName: composer.draft.submittedTo == nil ? "arrow.up" : "arrow.clockwise")
+                    }
                 }.font(.title3.bold()).foregroundStyle(.black)
                     .frame(width: 48, height: 48).background(lime, in: Circle())
             }
-            .accessibilityLabel(composer.busy ? "Sending" : composer.draft.submittedTo != nil
-                                ? "Check or retry" : composer.draft.target?.thread == nil ? "Start thread" : "Add to thread")
+            .accessibilityLabel(
+                composer.busy
+                    ? "Sending"
+                    : composer.draft.submittedTo != nil
+                        ? "Check or retry" : composer.draft.target?.thread == nil ? "Start thread" : "Add to thread"
+            )
             .buttonStyle(.plain).disabled(!composer.canSend).opacity(composer.canSend || composer.busy ? 1 : 0.4)
         }
     }
 
     private func addPhotos(symbol: String) -> some View {
-        PhotosPicker(selection: $photos, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
-                     selectionBehavior: .ordered, matching: .any(of: [.images, .videos])) {
+        PhotosPicker(
+            selection: $composer.picked, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
+            selectionBehavior: .ordered, matching: .any(of: [.images, .videos])
+        ) {
             Label("Add photos or recordings", systemImage: symbol)
         }
     }
 
-    private func importPhotos(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        let draftID = composer.draft.id
-        composer.importing = true
-        Task {
-            defer { photos = []; composer.importing = false }
-            do {
-                for (index, item) in items.enumerated() {
-                    if !item.supportedContentTypes.contains(.livePhoto),
-                       item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                        let slots = Recording.slots(used: images.count, reserving: items.count - index - 1)
-                        guard let recording = try await item.loadTransferable(type: Recording.self)
-                        else { throw Problem("Could not load recording.") }
-                        let frames = try await recording.consume(limit: slots)
-                        guard draftID == composer.draft.id else { return }
-                        composer.draft.images += frames
-                        composer.notice = "Only still frames will be sent. No video or audio."
-                        continue
-                    }
-                    guard let data = try await item.loadTransferable(type: Data.self) else { throw Problem("Could not load photo.") }
-                    guard draftID == composer.draft.id else { return }
-                    try composer.draft.addImage(data)
-                }
-            } catch { composer.error = error.localizedDescription }
-        }
-    }
-
     private func extract(_ data: Data) {
-        let draftID = composer.draft.id
-        composer.importing = true
-        Task {
-            defer { composer.importing = false }
-            do {
-                let text = try await Task.detached {
-                    let request = VNRecognizeTextRequest()
-                    try VNImageRequestHandler(data: data).perform([request])
-                    return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n") ?? ""
-                }.value
-                guard draftID == composer.draft.id else { return }
-                if text.isEmpty { throw Problem("No text found in this image.") }
-                composer.draft.context.append(text)
-            } catch { composer.error = error.localizedDescription }
+        composer.extractText {
+            try await Task.detached {
+                let request = VNRecognizeTextRequest()
+                try VNImageRequestHandler(data: data).perform([request])
+                guard let lines = request.results else { return "" }
+                return lines.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            }.value
         }
     }
 
@@ -370,7 +381,10 @@ struct ComposerView: View {
         if let catalog = composer.models {
             HStack {
                 Menu {
-                    Button("Project default") { composer.models?.chooseModel(nil); composer.draft.model = nil }
+                    Button("Project default") {
+                        composer.models?.chooseModel(nil)
+                        composer.draft.model = nil
+                    }
                     ForEach(catalog.models.indices, id: \.self) { i in
                         let model = catalog.models[i]
                         Button("\(model.provider) · \(model.name)") {
@@ -378,20 +392,30 @@ struct ComposerView: View {
                             composer.draft.model = composer.models?.selection
                         }
                     }
-                } label: { Label(catalog.current?.name ?? "Project default", systemImage: "cpu").lineLimit(1) }
+                } label: {
+                    Label(catalog.current?.name ?? "Project default", systemImage: "cpu").lineLimit(1)
+                }
                 Spacer()
                 if !catalog.effortStops.isEmpty {
-                    EffortControl(stops: catalog.effortStops, standard: catalog.defaultStop, stop: Binding(
-                        get: { composer.models?.effortStop ?? 0 },
-                        set: { stop in
-                            composer.models?.chooseEffort(stop: stop)
-                            composer.draft.model = composer.models?.selection
-                        }))
+                    EffortControl(
+                        stops: catalog.effortStops, standard: catalog.defaultStop,
+                        stop: Binding(
+                            get: { composer.models?.effortStop ?? 0 },
+                            set: { stop in
+                                composer.models?.chooseEffort(stop: stop)
+                                composer.draft.model = composer.models?.selection
+                            }))
                 }
             }.font(.subheadline)
         } else if let modelError = composer.modelError {
             Button(modelError + " Retry") { Task { await composer.loadModels() } }.font(.footnote)
-        } else { HStack { Text("Project default").foregroundStyle(.secondary); Spacer(); ProgressView() } }
+        } else {
+            HStack {
+                Text("Project default").foregroundStyle(.secondary)
+                Spacer()
+                ProgressView()
+            }
+        }
     }
 
     private func sent(_ receipt: PhoneReceipt) -> some View {
@@ -441,7 +465,13 @@ private struct EffortControl: View {
     @State private var open = false
     @State private var start: Int?
     @State private var dragged = false
-    @GestureState private var pressing = false
+    @GestureState private var pressing: Bool?
+
+    init(stops: [String], standard: Int, stop: Binding<Int>) {
+        self.stops = stops
+        self.standard = standard
+        _stop = stop
+    }
 
     var body: some View {
         Label(stops.indices.contains(stop) ? stops[stop] : "Default", systemImage: "gauge.with.dots.needle.50percent")
@@ -451,7 +481,7 @@ private struct EffortControl: View {
             // Keep the 44-point target without making the dock taller.
             .padding(.vertical, -12)
             // A cancelled touch gets no onEnded, but it does reset the gesture state.
-            .onChange(of: pressing) { _, down in if !down { finish() } }
+            .onChange(of: pressing) { _, down in if down == nil { finish() } }
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 EffortSlider(stops: stops, standard: standard, stop: $stop)
                     .presentationCompactAdaptation(.popover)
@@ -469,7 +499,10 @@ private struct EffortControl: View {
             .updating($pressing) { _, down, _ in down = true }
             .onChanged { value in
                 let from = start ?? stop
-                if start == nil { start = from; open = true }
+                if start == nil {
+                    start = from
+                    open = true
+                }
                 if abs(value.translation.height) > 10 { dragged = true }
                 guard dragged else { return }
                 let next = min(max(from - Int((value.translation.height / 30).rounded()), 0), stops.count - 1)
@@ -511,10 +544,11 @@ private struct EffortSlider: View {
                 }
             }
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                let next = min(max(Int((space.size.height - value.location.y) / row), 0), stops.count - 1)
-                if next != stop { stop = next }
-            })
+            .gesture(
+                DragGesture(minimumDistance: 0).onChanged { value in
+                    let next = min(max(Int((space.size.height - value.location.y) / row), 0), stops.count - 1)
+                    if next != stop { stop = next }
+                })
         }
         .font(.subheadline).dynamicTypeSize(...DynamicTypeSize.xLarge)
         .animation(.snappy(duration: 0.15), value: stop)
@@ -526,8 +560,8 @@ private struct EffortSlider: View {
     }
 }
 
-private extension View {
-    func effortAccessibility(stops: [String], stop: Binding<Int>) -> some View {
+extension View {
+    fileprivate func effortAccessibility(stops: [String], stop: Binding<Int>) -> some View {
         accessibilityLabel("Reasoning effort")
             .accessibilityValue(stops.indices.contains(stop.wrappedValue) ? stops[stop.wrappedValue] : "Default")
             .accessibilityAdjustableAction { direction in
@@ -550,8 +584,8 @@ private struct CircleControl: ButtonStyle {
     }
 }
 
-private extension View {
-    func circleControl() -> some View {
+extension View {
+    fileprivate func circleControl() -> some View {
         labelStyle(.iconOnly).buttonStyle(CircleControl())
     }
 }
@@ -569,12 +603,95 @@ private struct PhotoPreview: View {
                     .clipShape(shape)
                     .overlay(shape.strokeBorder(.white.opacity(0.15)))
                     .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
-            } else { ProgressView() }
+            } else {
+                ProgressView()
+            }
         }.task(id: data) {
             thumbnail = nil
             let size: CGFloat = expanded ? 2048 : 1024
             let preview = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
             if !Task.isCancelled { thumbnail = preview }
+        }
+    }
+}
+
+// What the importer needs from a picked photo or recording.
+protocol PickedMedia {
+    var supportedContentTypes: [UTType] { get }
+    func loadTransferable<T: Transferable>(type: T.Type) async throws -> T?
+}
+
+extension PhotosPickerItem: PickedMedia {}
+
+struct MediaSelection {
+    let types: [UTType]
+    let photo: @MainActor () async throws -> Data?
+    let movie: @MainActor () async throws -> Recording?
+}
+
+extension Composer {
+    // The picker and text recognition share one lock, including while a draft is replaced.
+    private func runImport(finished: (() -> Void)? = nil, _ operation: @escaping @MainActor (UUID) async throws -> Void)
+        -> Task<Void, Never>
+    {
+        guard !importing else {
+            finished?()
+            error = "An import is in progress. Try again when it finishes."
+            return Task {}
+        }
+        let draftID = draft.id
+        importing = true
+        return Task {
+            defer {
+                finished?()
+                importing = false
+            }
+            do { try await operation(draftID) } catch {
+                if draftID == draft.id { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    @discardableResult
+    func importPhotos(_ items: [some PickedMedia]) -> Task<Void, Never>? {
+        guard !items.isEmpty else { return nil }
+        return importMedia(
+            items.map { item in
+                MediaSelection(
+                    types: item.supportedContentTypes,
+                    photo: { try await item.loadTransferable(type: Data.self) },
+                    movie: { try await item.loadTransferable(type: Recording.self) })
+            }
+        ) { self.picked = [] }
+    }
+
+    @discardableResult
+    func importMedia(_ items: [MediaSelection], finished: @escaping () -> Void) -> Task<Void, Never> {
+        runImport(finished: finished) { [self] draftID in
+            for (index, item) in items.enumerated() {
+                if !item.types.contains(.livePhoto), item.types.contains(where: { $0.conforms(to: .movie) }) {
+                    let slots = Recording.slots(used: draft.images.count, reserving: items.count - index - 1)
+                    guard let recording = try await item.movie() else { throw Problem("Could not load recording.") }
+                    let frames = try await recording.consume(limit: slots)
+                    guard draftID == draft.id else { return }
+                    draft.images += frames
+                    notice = "Only still frames will be sent. No video or audio."
+                } else {
+                    guard let data = try await item.photo() else { throw Problem("Could not load photo.") }
+                    guard draftID == draft.id else { return }
+                    try draft.addImage(data)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func extractText(_ recognize: @escaping @MainActor () async throws -> String) -> Task<Void, Never> {
+        runImport { [self] draftID in
+            let text = try await recognize()
+            guard draftID == draft.id else { return }
+            if text.isEmpty { throw Problem("No text found in this image.") }
+            draft.context.append(text)
         }
     }
 }

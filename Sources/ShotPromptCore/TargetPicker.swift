@@ -4,6 +4,10 @@ import Foundation
 // else (a bare date, an empty string) gives nil.
 public func parseT3Date(_ text: String) -> Date? {
     if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text) { return date }
+    return parseT3DateFallback(text)
+}
+
+func parseT3DateFallback(_ text: String) -> Date? {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     if let d = f.date(from: text) { return d }
@@ -94,9 +98,13 @@ private struct SearchText {
         if t.count >= 4, words.contains(where: { matchesWithOneEdit(t, $0) }) { return 40 }
         if t.count >= 2 {
             if words.contains(where: { isWordSubsequence(t, of: $0) }) { return 30 }
-            if words.count >= t.count, (0...words.count - t.count).contains(where: { start in
-                t.indices.allSatisfy { words[start + $0].first == t[$0] }
-            }) { return 30 }
+            if words.count >= t.count,
+                (0...words.count - t.count).contains(where: { start in
+                    t.indices.allSatisfy { words[start + $0].first == t[$0] }
+                })
+            {
+                return 30
+            }
         }
         return nil
     }
@@ -146,7 +154,8 @@ public struct ThreadSearchIndex {
 
     public init(_ threads: [OpenThread]) {
         rows = threads.map { ($0, SearchText([$0.title, $0.project])) }
-        byID = Dictionary(threads.filter { $0.environment == nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        byID = Dictionary(
+            threads.filter { $0.environment == nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     public func search(_ query: String) -> ThreadMatches {
@@ -183,8 +192,10 @@ public func localSearchResults(query: String, catalog: [OpenThread], ids: [Strin
 }
 
 // Interleave the two sources so a full page of local results can't hide a linked Mac.
-public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], query: String = "",
-                                  cachedLinked: [OpenThread] = []) -> [OpenThread] {
+public func combinedSearchResults(
+    local: [OpenThread], remote: [OpenThread], query: String = "",
+    cachedLinked: [OpenThread] = []
+) -> [OpenThread] {
     var seen = Set<SendTarget>()
     var results: [OpenThread] = []
     // The linked search response can omit project, activity and state.
@@ -195,9 +206,11 @@ public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], que
         for batch in [local, remote] where i < batch.count && seen.insert(batch[i].target).inserted {
             let row = batch[i]
             if let cached = known[row.target], row.environment != nil {
-                results.append(OpenThread(id: row.id, title: row.title, project: row.project.isEmpty ? cached.project : row.project,
-                                          updatedAt: row.updatedAt ?? cached.updatedAt, environment: row.environment,
-                                          state: row.state == .active ? cached.state : row.state))
+                results.append(
+                    OpenThread(
+                        id: row.id, title: row.title, project: row.project.isEmpty ? cached.project : row.project,
+                        updatedAt: row.updatedAt ?? cached.updatedAt, environment: row.environment,
+                        state: row.state == .active ? cached.state : row.state))
             } else {
                 results.append(known[row.target] ?? row)
             }
@@ -205,7 +218,8 @@ public func combinedSearchResults(local: [OpenThread], remote: [OpenThread], que
     }
     // Interleave within each tier so linked message hits never bury a title.
     let matches = directMatch(query)
-    var direct: [OpenThread] = [], other: [OpenThread] = []
+    var direct: [OpenThread] = []
+    var other: [OpenThread] = []
     for row in results {
         if matches(row) { direct.append(row) } else { other.append(row) }
     }
@@ -266,18 +280,23 @@ public let maxPopupProjects = 5
 // target's and then the rest, cut to maxPopupProjects. Typing searches all
 // threads and projects fuzzily, best match first, then in that same order; it
 // shows up to 50 matches, including T3 message results. A section with no rows has no header.
-public func popupRows(threads: [OpenThread], entries: [PickerEntry], detectedRoot: String?,
-                      current: SendTarget, query: String, now: Date, app: Target = .command,
-                      results: [OpenThread]? = nil) -> [PopupRow] {
+public func popupRows(
+    threads: [OpenThread], entries: [PickerEntry], detectedRoot: String?,
+    current: SendTarget, query: String, now: Date, app: Target = .command,
+    results: [OpenThread]? = nil
+) -> [PopupRow] {
     let blank = query.allSatisfy(\.isWhitespace)
     var shownThreads = results ?? (blank ? threads : rankedMatches(threads, query: query) { [$0.title, $0.project] })
     if blank, case .thread = current,
-       let index = shownThreads.firstIndex(where: { $0.target == current }), index >= maxThreads {
+        let index = shownThreads.firstIndex(where: { $0.target == current }), index >= maxThreads
+    {
         shownThreads.insert(shownThreads.remove(at: index), at: 0)
     }
     let threadRows = shownThreads.prefix(blank ? maxThreads : 50).map {
-        PopupRow.item(PopupItem(target: $0.target, title: $0.title, detail: threadDetail($0, now: now),
-                                toolTip: "\($0.title) · \($0.project)", state: $0.state, linked: $0.environment != nil))
+        PopupRow.item(
+            PopupItem(
+                target: $0.target, title: $0.title, detail: threadDetail($0, now: now),
+                toolTip: "\($0.title) · \($0.project)", state: $0.state, linked: $0.environment != nil))
     }
     var currentRoot: String?
     if case .newThread(let root) = current { currentRoot = root }
@@ -341,7 +360,8 @@ public func popupChoice(_ rows: [PopupRow], at index: Int?) -> PopupChoice? {
 // list it, or nil when you chose none (the target stays as it was).
 public func addedFolderTarget(_ added: [String], entries: [PickerEntry]) -> SendTarget? {
     guard let first = added.first.map({ ($0 as NSString).standardizingPath }),
-          let entry = entries.first(where: { ($0.root as NSString).standardizingPath == first }) else { return nil }
+        let entry = entries.first(where: { ($0.root as NSString).standardizingPath == first })
+    else { return nil }
     return .newThread(root: entry.root)
 }
 
@@ -410,8 +430,10 @@ public struct LastTarget: Equatable {
 
 // The last target, while it is younger than `minutes` and its thread is still
 // open or its project still listed.
-public func rememberedTarget(_ last: LastTarget?, minutes: Int, now: Date, threads: [OpenThread],
-                             entries: [PickerEntry]) -> SendTarget? {
+public func rememberedTarget(
+    _ last: LastTarget?, minutes: Int, now: Date, threads: [OpenThread],
+    entries: [PickerEntry]
+) -> SendTarget? {
     guard let last, now.timeIntervalSince(last.at) < Double(minutes * 60) else { return nil }
     switch last.target {
     case .thread: return threads.contains { $0.target == last.target } ? last.target : nil
@@ -421,8 +443,10 @@ public func rememberedTarget(_ last: LastTarget?, minutes: Int, now: Date, threa
 
 // The target the panel starts on: what you picked, else the remembered
 // target, else the detected project, else the default folder.
-public func resolveTarget(picked: SendTarget?, remembered: SendTarget?, detectedRoot: String?,
-                          entries: [PickerEntry], defaultRoot: String) -> SendTarget {
+public func resolveTarget(
+    picked: SendTarget?, remembered: SendTarget?, detectedRoot: String?,
+    entries: [PickerEntry], defaultRoot: String
+) -> SendTarget {
     picked ?? remembered ?? .newThread(root: detectedRoot ?? entries.first?.root ?? defaultRoot)
 }
 
@@ -450,7 +474,10 @@ public let threadChipMinTitleChars = 8
 public struct ChipName: Equatable {
     public let title: String
     public let project: String
-    public init(title: String, project: String) { self.title = title; self.project = project }
+    public init(title: String, project: String) {
+        self.title = title
+        self.project = project
+    }
 }
 
 // A title cut to about `chars` that still tells it apart from the other
@@ -475,7 +502,8 @@ public func distinctCut(_ title: String, to chars: Int, siblings: [String] = [])
     if split - start >= room - 1 { start = max(split - room / 2, 0) }
     if start <= 3 { return plain }
     let rest = String(t[start...])
-    let window = rest.count > room
+    let window =
+        rest.count > room
         ? String(rest.prefix(room)).trimmingCharacters(in: .whitespaces) + "…" : rest
     return String(t.prefix(3)) + "…" + window
 }
@@ -499,17 +527,25 @@ func differingParts(_ name: String, clashing: [String]) -> String? {
     guard differing >= 2 else { return nil }
     // Rebuild with the name's own separators between kept neighbours.
     let chars = Array(name)
-    var pieces: [String] = [], current = "", index = 0, lastKept = -2, sepBefore = ""
+    var pieces: [String] = []
+    var current = ""
+    var index = 0
+    var lastKept = -2
+    var sepBefore = ""
     var i = 0
     while i <= chars.count {
         if i == chars.count || seps.contains(chars[i].unicodeScalars.first!) {
             if keep.contains(index) {
-                if lastKept == index - 1, !pieces.isEmpty { pieces[pieces.count - 1] += sepBefore + current }
-                else { pieces.append(current) }
+                if lastKept == index - 1, !pieces.isEmpty {
+                    pieces[pieces.count - 1] += sepBefore + current
+                } else {
+                    pieces.append(current)
+                }
                 lastKept = index
             }
             if i < chars.count { sepBefore = String(chars[i]) }
-            current = ""; index += 1
+            current = ""
+            index += 1
         } else {
             current.append(chars[i])
         }
@@ -563,34 +599,42 @@ private struct ChipNames {
 // `projectChars` (nil: whole), each keeping the part that tells it apart.
 // `others` are the other open threads: when the label still reads like one
 // of theirs at the same sizes, the whole title and project show instead.
-public func threadChipLabel(title: String, project: String, chars: Int = threadChipTitleChars,
-                            projectChars: Int? = nil, others: [ChipName] = []) -> String {
+public func threadChipLabel(
+    title: String, project: String, chars: Int = threadChipTitleChars,
+    projectChars: Int? = nil, others: [ChipName] = []
+) -> String {
     ChipNames(title: title, project: project, others: others).label(chars: chars, projectChars: projectChars)
 }
 
 // The smallest label the chip shows; the footer makes room for it.
 public func minThreadChipLabel(title: String, project: String, others: [ChipName] = []) -> String {
-    threadChipLabel(title: title, project: project, chars: threadChipMinTitleChars,
-                    projectChars: threadChipProjectSteps[threadChipProjectSteps.count - 1], others: others)
+    threadChipLabel(
+        title: title, project: project, chars: threadChipMinTitleChars,
+        projectChars: threadChipProjectSteps[threadChipProjectSteps.count - 1], others: others)
 }
 
 // A thread chip with less room than its label: the title gives up characters
 // first, down to `threadChipMinTitleChars`, then the project; every step keeps
 // the characters that tell this thread from the others.
-public func fitThreadChipLabel(title: String, project: String, others: [ChipName] = [],
-                               maxTitleChars: Int = threadChipTitleChars, fits: (String) -> Bool) -> String {
+public func fitThreadChipLabel(
+    title: String, project: String, others: [ChipName] = [],
+    maxTitleChars: Int = threadChipTitleChars, fits: (String) -> Bool
+) -> String {
     distinctThreadChipLabel(title: title, project: project, others: others, maxTitleChars: maxTitleChars, fits: fits)
         ?? minThreadChipLabel(title: title, project: project, others: others)
 }
 
 // The longest label that fits and names only this thread, or nil when none
 // does: then the destination needs its own row.
-public func distinctThreadChipLabel(title: String, project: String, others: [ChipName] = [],
-                                    maxTitleChars: Int = threadChipTitleChars,
-                                    fits: (String) -> Bool) -> String? {
+public func distinctThreadChipLabel(
+    title: String, project: String, others: [ChipName] = [],
+    maxTitleChars: Int = threadChipTitleChars,
+    fits: (String) -> Bool
+) -> String? {
     let names = ChipNames(title: title, project: project, others: others)
     for pc in threadChipProjectSteps {
-        for chars in stride(from: max(maxTitleChars, threadChipMinTitleChars), through: threadChipMinTitleChars, by: -1) {
+        for chars in stride(from: max(maxTitleChars, threadChipMinTitleChars), through: threadChipMinTitleChars, by: -1)
+        {
             let label = names.label(chars: chars, projectChars: pc)
             if fits(label) { return label }
         }
@@ -604,8 +648,10 @@ public func lateMatchKeepsTarget(hasText: Bool, picked: Bool) -> Bool {
     hasText && !picked
 }
 
-public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [PickerEntry],
-                       app: Target = .command) -> TargetChip {
+public func targetChip(
+    _ target: SendTarget, threads: [OpenThread], entries: [PickerEntry],
+    app: Target = .command
+) -> TargetChip {
     switch target {
     case .thread:
         guard let t = threads.first(where: { $0.target == target }) else {
@@ -614,8 +660,9 @@ public func targetChip(_ target: SendTarget, threads: [OpenThread], entries: [Pi
         // The project too, so the chip alone says where it goes.
         let others = threads.filter { $0.target != t.target }.map { ChipName(title: $0.title, project: $0.project) }
         let mac = t.environment.map { " on \($0.label)" } ?? ""
-        return TargetChip(label: threadChipLabel(title: t.title, project: t.project, others: others), toThread: true,
-                          toolTip: "Adds to: \(t.title) · \(t.project)\(mac) (Tab to change)")
+        return TargetChip(
+            label: threadChipLabel(title: t.title, project: t.project, others: others), toThread: true,
+            toolTip: "Adds to: \(t.title) · \(t.project)\(mac) (Tab to change)")
     case .newThread(let root):
         let entry = entries.first { $0.root == root }
         let name = entry?.name ?? (root as NSString).lastPathComponent
@@ -704,8 +751,9 @@ public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure
     }
     // Short, so "↩ retry" and the button fit beside the target chip.
     if output.hasSuffix(" is not installed") {
-        return SendFailure(message: output.replacingOccurrences(of: " is not installed", with: " isn\u{2019}t installed"),
-                           action: .copyError)
+        return SendFailure(
+            message: output.replacingOccurrences(of: " is not installed", with: " isn\u{2019}t installed"),
+            action: .copyError)
     }
     if output == "cannot read the screenshot" {
         return SendFailure(message: "Can\u{2019}t read the capture" + retry, action: .copyError)
@@ -719,18 +767,24 @@ public func sendFailure(output: String, t3Installed: Bool = true) -> SendFailure
 // A thread named for a one-line status: "title · project" whole when short,
 // else shortened so it still names only this thread among the open ones.
 // `fits` gets the name alone; the caller measures it in place (default: 48 characters).
-public func threadName(_ t: OpenThread, threads: [OpenThread],
-                       fits: (String) -> Bool = { $0.count <= 48 }) -> String {
+public func threadName(
+    _ t: OpenThread, threads: [OpenThread],
+    fits: (String) -> Bool = { $0.count <= 48 }
+) -> String {
     let full = "\(t.title) \u{00B7} \(t.project)"
     if fits(full) { return full }
     let others = threads.filter { $0.target != t.target }.map { ChipName(title: $0.title, project: $0.project) }
-    let label = fitThreadChipLabel(title: t.title, project: t.project, others: others,
-                                   maxTitleChars: t.title.count) { fits(String($0.dropFirst(2))) }
+    let label = fitThreadChipLabel(
+        title: t.title, project: t.project, others: others,
+        maxTitleChars: t.title.count
+    ) { fits(String($0.dropFirst(2))) }
     return String(label.dropFirst(2))
 }
 
-public func sendOutcome(ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
-                        t3Installed: Bool = true) -> SendOutcome {
+public func sendOutcome(
+    ok: Bool, output: String, target: SendTarget, threads: [OpenThread],
+    t3Installed: Bool = true
+) -> SendOutcome {
     guard ok else { return .failure(sendFailure(output: output, t3Installed: t3Installed)) }
     guard case .thread = target else { return .close }
     guard let t = threads.first(where: { $0.target == target }) else { return .notice("✓ Added to thread") }

@@ -29,8 +29,10 @@ public enum CaptureAction: Equatable {
 // Text in the panel means you already chose the panel, so a new capture joins
 // its screenshots, even when it was taken in T3. `count` is how many it has.
 // A panel showing a reply is chosen too: the capture joins the next follow-up.
-public func captureAction(hasText: Bool, editable: Bool, count: Int = 1, pasteIntoT3: Bool = false,
-                          mirroring: Bool = false) -> CaptureAction {
+public func captureAction(
+    hasText: Bool, editable: Bool, count: Int = 1, pasteIntoT3: Bool = false,
+    mirroring: Bool = false
+) -> CaptureAction {
     if mirroring { return editable ? (count < maxCaptures ? .addImage : .full) : .ignore }
     guard hasText else { return pasteIntoT3 ? .pasteIntoT3 : .showIcon }
     guard editable else { return .ignore }
@@ -60,8 +62,10 @@ public enum KeyAction: Equatable {
 // typing. Keys for other windows, or while the gear menu is open, pass.
 // The target popup counts as ours; while it is open, Esc closes only the
 // popup, and a second Esc closes the panel.
-public func keyAction(isOurs: Bool, isEscape: Bool, commandOrControl: Bool, onIcon: Bool,
-                      popupOpen: Bool = false) -> KeyAction {
+public func keyAction(
+    isOurs: Bool, isEscape: Bool, commandOrControl: Bool, onIcon: Bool,
+    popupOpen: Bool = false
+) -> KeyAction {
     guard isOurs else { return .pass }
     if isEscape { return popupOpen ? .closePopup : .dismiss }
     guard onIcon else { return .pass }
@@ -71,8 +75,10 @@ public func keyAction(isOurs: Bool, isEscape: Bool, commandOrControl: Bool, onIc
 // The standard edit shortcuts. This app has no menu bar, which is what maps
 // them to actions in other apps, so the panel maps them itself. A non-Latin
 // layout (Persian) can report its own letter, so the key's position decides then.
-public func editCommand(characters: String?, keyCode: UInt16, command: Bool, shift: Bool,
-                        option: Bool, control: Bool) -> String? {
+public func editCommand(
+    characters: String?, keyCode: UInt16, command: Bool, shift: Bool,
+    option: Bool, control: Bool
+) -> String? {
     guard command, !option, !control else { return nil }
     let positions: [UInt16: String] = [0: "a", 8: "c", 9: "v", 7: "x", 6: "z"]
     var key = characters?.lowercased() ?? ""
@@ -90,8 +96,10 @@ public func editCommand(characters: String?, keyCode: UInt16, command: Bool, shi
 
 // Cmd+Shift+S settles the reply panel's thread, the same keys as T3's own
 // Settle. Like the edit shortcuts, a non-Latin layout goes by the key's position.
-public func settleShortcut(characters: String?, keyCode: UInt16, command: Bool, shift: Bool,
-                           option: Bool, control: Bool) -> Bool {
+public func settleShortcut(
+    characters: String?, keyCode: UInt16, command: Bool, shift: Bool,
+    option: Bool, control: Bool
+) -> Bool {
     guard command, shift, !option, !control else { return false }
     let key = characters?.lowercased() ?? ""
     if key.count == 1 && key.first!.isASCII && key.first!.isLetter { return key == "s" }
@@ -157,9 +165,11 @@ public enum ActivationAction: Equatable {
 // empty prompt closes and the icon leaves soon after, unless you are
 // dictating. This app coming forward, the folder dialog handing the front
 // back, and a capture tool coming forward around a capture are not switches.
-public func activationAction(activatedPID: Int32?, activatedBundleID: String?, ownPID: Int32,
-                             returnToPID: Int32? = nil, panelOpen: Bool, iconOpen: Bool,
-                             iconTimeLeft: TimeInterval, dictating: Bool = false) -> ActivationAction {
+public func activationAction(
+    activatedPID: Int32?, activatedBundleID: String?, ownPID: Int32,
+    returnToPID: Int32? = nil, panelOpen: Bool, iconOpen: Bool,
+    iconTimeLeft: TimeInterval, dictating: Bool = false
+) -> ActivationAction {
     if activatedPID == ownPID { return .none }
     if let r = returnToPID, activatedPID == r { return .clearReturn }
     if dictating { return .none }

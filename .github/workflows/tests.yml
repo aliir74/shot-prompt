@@ -1,45 +1,56 @@
 name: Tests
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
+  # PRs use the Intel pool to avoid ARM runner shortages. Main runs natively on ARM.
   test:
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
-      - name: Tests and 100% line coverage of ShotPromptCore and ShotPromptKit
+      - name: Swift Format
+        run: bash .github/check.sh lint
+      - name: Tests and 100% line coverage of ShotPromptCore, ShotPromptKit and ShotPromptPresentation
         run: scripts/coverage.sh
+      - name: Export coverage for the quality gate
+        run: python3 .github/coverage_gate.py export coverage-summary.json
       - name: Release build of the Mac app
         run: |
-          swift build -c release --product ShotPrompt
+          swift build -c release --product ShotPrompt -Xswiftc -warnings-as-errors
           scripts/write-mac-info.sh "$RUNNER_TEMP/Info.plist"
           scripts/write-mac-info.sh "$RUNNER_TEMP/Info.plist" 1.2.3
           test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/Info.plist")" = 1.2.3
-      - name: Build the iPhone app and Share Extension
-        run: |
-          xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme ShotPrompt \
-            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-      - name: Test the iPhone composer and share inputs
-        shell: bash
-        run: |
-          swift scripts/check-share.swift
-          # Hosts can have runtimes for several Xcode versions. Use the selected SDK's iOS family.
-          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          simulator=$(xcrun simctl list devices available --json | jq -r --arg major "${sdk%%.*}" '
-            [.devices | to_entries[]
-             | select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-\($major)-"))
-             | .value[] | select(.deviceTypeIdentifier | contains(".iPhone-"))]
-            | sort_by(.state != "Booted") | .[0].udid // empty')
-          if [[ -z "$simulator" ]]; then
-            echo "::error::No available iPhone simulator for the iOS $sdk SDK"
-            xcrun simctl list devices available
-            exit 1
-          fi
-          echo "Running PhoneTests on $simulator with the iOS $sdk SDK"
-          xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme PhoneTests \
-            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$simulator" \
-            -parallel-testing-enabled NO test
+      - name: Build the iPhone app and extension and test share inputs and composer
+        run: bash .github/phone.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-summary
+          path: coverage-summary.json
+          if-no-files-found: error
+
+  # Reads the report from the test job, so nothing is built twice.
+  quality:
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/test_coverage_gate.py
+      - run: python3 -B -m unittest discover -s scripts/mac-bench
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage-summary
+      - name: Every production file at 100% of lines and functions
+        run: python3 .github/coverage_gate.py check coverage-summary.json

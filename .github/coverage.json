@@ -1,0 +1,4 @@
+{
+  "app": "ShotPrompt",
+  "sources": ["Sources", "Shared", "Apps/macOS/Sources", "Apps/iOS/App", "Apps/iOS/Common", "Apps/iOS/Share"]
+}

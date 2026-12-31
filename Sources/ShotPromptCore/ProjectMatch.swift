@@ -11,8 +11,10 @@ import Foundation
 // 2. A GitHub or GitLab address: the repository name is a project's folder name.
 // 3. The title: one of its parts ("Config.swift — shot-prompt") is a
 //    project's folder name or T3 title.
-public func matchProject(_ w: WindowInfo, serverFolder: String?, projects: [Project],
-                         home: String = NSHomeDirectory()) -> String? {
+public func matchProject(
+    _ w: WindowInfo, serverFolder: String?, projects: [Project],
+    home: String = NSHomeDirectory()
+) -> String? {
     let steps: [() -> Set<String>] = [
         { matchByPath(paths(w, serverFolder: serverFolder, home: home), projects) },
         { matchByRepo(w.document ?? w.webURL, projects) },
@@ -65,7 +67,8 @@ private func matchByPath(_ paths: [String], _ projects: [Project]) -> Set<String
 
 private func matchByRepo(_ address: String?, _ projects: [Project]) -> Set<String> {
     guard let address, let c = URLComponents(string: address),
-          let host = c.host?.lowercased(), host == "github.com" || host == "gitlab.com" else { return [] }
+        let host = c.host?.lowercased(), host == "github.com" || host == "gitlab.com"
+    else { return [] }
     var parts = c.path.split(separator: "/")
     // GitLab nests groups (group/subgroup/repo) and starts its pages with "-":
     // the repository is the last part before that.
@@ -82,16 +85,19 @@ let titleSeparators = [" — ", " – ", " - ", " · ", " | ", " / ", " • "]
 private func matchByTitle(_ title: String?, _ projects: [Project]) -> Set<String> {
     guard var rest = title else { return [] }
     for s in titleSeparators { rest = rest.replacingOccurrences(of: s, with: "\u{0}") }
-    let parts = Set(rest.split(separator: "\u{0}").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        .filter { $0.count >= 3 })
-    return Set(projects.filter { parts.contains(folderName($0.root)) || parts.contains($0.title.lowercased()) }
-        .map(\.root))
+    let parts = Set(
+        rest.split(separator: "\u{0}").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .filter { $0.count >= 3 })
+    return Set(
+        projects.filter { parts.contains(folderName($0.root)) || parts.contains($0.title.lowercased()) }
+            .map(\.root))
 }
 
 // The port of a page served from this Mac, whose server's folder can name the project.
 public func localPort(_ address: String?) -> Int? {
     guard let address, let c = URLComponents(string: address), let host = c.host?.lowercased(),
-          ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].contains(host) else { return nil }
+        ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"].contains(host)
+    else { return nil }
     return c.port
 }
 
@@ -99,7 +105,8 @@ public func localPort(_ address: String?) -> Int? {
 // name. Nil when the lines disagree: two servers on one port (one on
 // 127.0.0.1, one on ::) leave the project unknown rather than guessed.
 public func lsofField(_ output: String, _ field: Character) -> String? {
-    let values = Set(output.split(separator: "\n")
-        .filter { $0.first == field && $0.count > 1 }.map { String($0.dropFirst()) })
+    let values = Set(
+        output.split(separator: "\n")
+            .filter { $0.first == field && $0.count > 1 }.map { String($0.dropFirst()) })
     return values.count == 1 ? values.first : nil
 }

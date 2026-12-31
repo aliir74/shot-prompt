@@ -6,3 +6,5 @@ xcuserdata/
 *.xcuserstate
 DerivedData/
 Apps/iOS/Local.xcconfig
+coverage-summary.json
+__pycache__/

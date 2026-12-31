@@ -73,7 +73,7 @@ Context comes from the first capture's window; captures added later send only th
 - **App**: name and bundle ID.
 - **Window title**: the focused window's title.
 - **Page or file**: a browser tab's address (Chrome, Brave and other Chromium browsers), the page address of an Electron app (Slack, Notion), or the file open in a document app. Safari does not show its address to Accessibility, so Safari captures send none.
-- **UI element**: the accessibility element under the middle of the capture and its nearest named parent, for example `Button “Merge” #merge-btn in Group “Checks”`. A text field's content is never included. The capture's place on screen comes from the drag that made it, so window and fullscreen captures have no element.
+- **UI element**: the accessibility element under the middle of the capture and its nearest named parent, for example `Button “Merge” #merge-btn in Group “Checks”`. Shot Prompt skips field values. It reads titles, descriptions and static text only if it reaches the same app’s window or application within eight nodes, every node reports a role and Accessibility reports no editor along the path. The capture's place on screen comes from the drag that made it, so window and fullscreen captures have no element.
 - **Whole window** (off by default): a second image of the whole window the capture came from, with the capture outlined in red. It sends what you cropped out, and it needs Screen Recording (macOS asks when you turn it on). It is skipped when the capture already is the whole window. Click its chip to see the image, with a Remove button.
 - **Project**: the picker starts on the T3 project the window belongs to: a path in the title or the open file, a GitHub or GitLab repository with that folder name, the folder of the server behind a `localhost` page, or a title part that names a project. Two candidates mean no pick. This runs on your Mac only and adds nothing to the prompt. Picking a target by hand wins, and so does the last target while it is remembered; the detected project still leads the popup's project list.
 
@@ -108,6 +108,7 @@ The [iPhone companion and Share Extension](ios/README.md) send screenshots, stil
 | `Apps/iOS` | Xcode project, iPhone app, Share Extension and App Intent |
 | `Shared/ShotPromptKit` | Swift request types, receipts and model selection shared by both apps |
 | `Sources/ShotPromptCore` | Mac capture, routing, thread search and HTTP receiver |
+| `Sources/ShotPromptPresentation` | Mac panel styling and VoiceOver labels |
 | `ios` | Phone setup guide and signed legacy Shortcuts |
 
 Run `swift build` and `scripts/coverage.sh` from the root. Open `Apps/iOS/ShotPrompt.xcodeproj` in Xcode to build the phone targets.
@@ -171,20 +172,22 @@ Uninstall: `launchctl bootout gui/$(id -u)/io.github.aliir74.shot-prompt`, then 
 
 ```sh
 swift test               # run the tests
-scripts/coverage.sh      # run them with coverage; fails below 100% of lines
+scripts/coverage.sh      # run them with coverage; fails if Core, Kit or Presentation is below 100% of lines
 ```
 
 The [Mac benchmark](scripts/mac-bench/README.md) times capture, typing, search and dispatch in offscreen AppKit panels with synthetic data.
 
-The Swift package builds the Mac app from three targets.
+The Swift package builds the Mac app from four targets.
 
 - `Shared/ShotPromptKit` holds shared request and response types, link handling and model selection. Both iOS targets compile these sources.
 
 - `Sources/ShotPromptCore`: everything that decides something. Capture detection (the screen-capture tag, the folders, the native capture's on-screen rect) and the wait for the file to be fully written, the T3 project list from SQLite (ordering, archived/deleted and missing-folder filtering), the picker list (default project first, parent folder on duplicate titles, T3 projects merged with your other folders), the Send to targets (which ones take a project or a thread) and their terminal scripts, the open threads and their time-ago label, the search popup's rows, word search, selection and keys, the add-folder row, the remembered target and its expiry, the target chip and its layout, the send confirmation, what Esc, Cmd/Ctrl, Tab, Enter and app switches do, panel and prompt sizing, the scroll fade, running the dispatch command, for the paste into T3: which app a capture was taken in, finding T3's composer in its accessibility tree, and the capture as PNG; and the reply mirror: the thread id from the dispatch output, the reply snapshot read from SQLite, the status line, the markdown blocks and inline spans, the reply layout and the scroll follow. `scripts/coverage.sh` requires every line here to be covered.
 Core also holds the capture context: the settings and their defaults, URL and title cleaning, the `<capture-context>` block, the chips and their layout, the project match, the capture's place from the drag, the element description, the window pick and the red outline, and the `Images:` line. Core also holds the iPhone receiver: HTTP and multipart parsing, the `/projects` and `/shot` routes, the `@project` prefix, and the loopback listener (tested over real sockets).
-- `Apps/macOS/Sources/main.swift`: the AppKit shell, excluded from the threshold. It holds the panel and view subclasses, the window setup and teardown in `Controller`, the key monitor, timers, notification observers, the Accessibility calls (Cmd+V for the paste into T3, and reading the captured window), the chips, the target chip and the search popup window, the reply view, its poller and the copy buttons, the settings menu, and the run loop. Each of these needs a window server and real AppKit events, so it calls into Core for every decision and only applies the result to windows and views.
+- `Sources/ShotPromptPresentation` draws keycaps, status messages and destination labels. Its tests run without opening the panel.
+- `Apps/macOS/Sources/Launch.swift`: the app's instances and launch order (single copy, pruning, first launch, phone receiver).
+- `Apps/macOS/Sources/main.swift`: the AppKit shell, included in the full quality gate. It holds the panel and view subclasses, the window setup and teardown in `Controller`, the key monitor, timers, notification observers, the Accessibility calls (Cmd+V for the paste into T3, and reading the captured window), the chips, the target chip and the search popup window, the reply view, its poller and the copy buttons, the settings menu, and the run loop. Each of these needs a window server and real AppKit events, so it calls into Core for every decision and only applies the result to windows and views.
 
-CI (`.github/workflows/tests.yml`) runs `scripts/coverage.sh`, builds both apps and runs the `PhoneTests` scheme on an iPhone simulator. In Xcode, select that scheme and use Product → Test to exercise the composer and Share Extension inputs.
+CI (`.github/workflows/tests.yml`) checks the Mac and iOS apps for complete coverage before release. It runs `scripts/coverage.sh`, builds both apps and runs the `PhoneTests` scheme on an iPhone simulator. In Xcode, select that scheme and use Product → Test to exercise the composer and Share Extension inputs.
 
 ## Support This Project
 

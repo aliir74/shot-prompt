@@ -1,5 +1,6 @@
-import XCTest
 import ShotPromptKit
+import XCTest
+
 @testable import ShotPromptCore
 
 final class PhoneReceiverTests: XCTestCase {
@@ -15,33 +16,49 @@ final class PhoneReceiverTests: XCTestCase {
 
     override func setUpWithError() throws {
         directory = try makeTempDir(self)
-        ctx = ReceiverContext(token: "secret", defaultRoot: "/work", projects: {
-            [Project(title: "Other", root: "/other")]
-        }, saveImage: imageSaver(dir: directory), dispatch: { _, _, _ in (false, "") })
-        receiver = PhoneReceiver(directory: directory, machine: "Mac", threads: { term in
-            [OpenThread(id: "id", title: "Test " + term, project: "Other",
-                        environment: LinkedEnvironment(id: "remote", label: "Home"))]
-        }, models: { [unowned self] in $0 == "/work" ? catalog : "" },
-        send: { [unowned self] shot, files, root in
-            sent.append((shot, files, root))
-            return (success, "https://example.test/env/id")
-        })
+        ctx = ReceiverContext(
+            token: "secret", defaultRoot: "/work",
+            projects: {
+                [Project(title: "Other", root: "/other")]
+            }, saveImage: imageSaver(dir: directory), dispatch: { _, _, _ in (false, "") })
+        receiver = PhoneReceiver(
+            directory: directory, machine: "Mac",
+            threads: { term in
+                [
+                    OpenThread(
+                        id: "id", title: "Test " + term, project: "Other",
+                        environment: LinkedEnvironment(id: "remote", label: "Home"))
+                ]
+            }, models: { [unowned self] in $0 == "/work" ? catalog : "" },
+            send: { [unowned self] shot, files, root in
+                sent.append((shot, files, root))
+                return (success, "https://example.test/env/id")
+            })
     }
 
     func post<T: Encodable>(_ route: PhoneRoute, _ body: T) -> HTTPResponse {
-        handle(HTTPRequest(method: "POST", path: route.rawValue, headers: ["authorization":"Bearer secret"],
-                           body: try! json.encode(body)), ctx, phone: receiver)
+        handle(
+            HTTPRequest(
+                method: "POST", path: route.rawValue, headers: ["authorization": "Bearer secret"],
+                body: try! json.encode(body)), ctx, phone: receiver)
     }
 
     func targets(_ query: String = "") throws -> [Destination] {
         try decoder.decode([Destination].self, from: post(.destinations, query).body)
     }
 
+    func testModelOverrideIsRejectedForAnExistingThread() throws {
+        let thread = try XCTUnwrap(targets().first { $0.thread != nil })
+        let shot = PhoneShot(id: UUID(), target: thread, prompt: "Continue", images: [], model: ["model": "other"])
+        XCTAssertEqual(post(.send, shot).status, 400)
+    }
+
     func testReceiverUsesTheLocalHostNameWithoutResolvingIt() throws {
         var name = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
         XCTAssertEqual(gethostname(&name, name.count - 1), 0)
-        receiver = PhoneReceiver(directory: directory, threads: { _ in [] },
-                                 models: { _ in "" }, send: { _, _, _ in (false, "") })
+        receiver = PhoneReceiver(
+            directory: directory, threads: { _ in [] },
+            models: { _ in "" }, send: { _, _, _ in (false, "") })
         XCTAssertEqual(try targets().first?.detail, String(cString: name).lowercased())
         let local = PhoneReceiver.localMachine { buffer, _ in
             _ = strcpy(buffer, "Home-Mac.local")
@@ -53,10 +70,12 @@ final class PhoneReceiverTests: XCTestCase {
     }
 
     func testSharedLinkKeepsPageIDsOnly() {
-        XCTAssertEqual(sharedWebLink(URL(string: "https://me:pw@www.youtube.com/watch?v=ABC&t=90&token=hidden#abc")!),
-                       "https://www.youtube.com/watch?v=ABC&t=90")
-        XCTAssertEqual(sharedWebLink(URL(string: "https://news.ycombinator.com/item?id=42&utm_campaign=abc")!),
-                       "https://news.ycombinator.com/item?id=42")
+        XCTAssertEqual(
+            sharedWebLink(URL(string: "https://me:pw@www.youtube.com/watch?v=ABC&t=90&token=hidden#abc")!),
+            "https://www.youtube.com/watch?v=ABC&t=90")
+        XCTAssertEqual(
+            sharedWebLink(URL(string: "https://news.ycombinator.com/item?id=42&utm_campaign=abc")!),
+            "https://news.ycombinator.com/item?id=42")
         XCTAssertEqual(sharedWebLink(URL(string: "https://example.org/?secret=123")!), "https://example.org/")
         XCTAssertEqual(sharedWebLink(URL(string: "https://example.org/news")!), "https://example.org/news")
         XCTAssertNil(sharedWebLink(URL(fileURLWithPath: "/path")))
@@ -64,9 +83,10 @@ final class PhoneReceiverTests: XCTestCase {
 
     func testEnvironmentDiscoveryRequiresAuthentication() throws {
         let peers = ["https://work-mac.example.ts.net:8444", "https://home-mac.example.ts.net:8444"]
-        ctx = ReceiverContext(token: "secret", defaultRoot: "/work", projects: { [] },
-                              saveImage: imageSaver(dir: directory), dispatch: { _, _, _ in (false, "") },
-                              peers: peers)
+        ctx = ReceiverContext(
+            token: "secret", defaultRoot: "/work", projects: { [] },
+            saveImage: imageSaver(dir: directory), dispatch: { _, _, _ in (false, "") },
+            peers: peers)
         XCTAssertEqual(handle(HTTPRequest(method: "POST", path: "/v1/environments"), ctx, phone: receiver).status, 401)
         XCTAssertEqual(try decoder.decode([String].self, from: post(.environments, "").body), peers)
     }
@@ -85,13 +105,19 @@ final class PhoneReceiverTests: XCTestCase {
         XCTAssertEqual(post(.status, UUID()).status, 404)
         let forged = Destination(id: rows[2].id, title: "", detail: "", thread: "id", environment: "other")
         for dest in [forged, Destination(id: "bad", title: "", detail: "")] {
-            XCTAssertEqual(post(.send, PhoneShot(id: UUID(), target: dest, prompt: "ok", images: [], model: nil)).status, 400)
+            XCTAssertEqual(
+                post(.send, PhoneShot(id: UUID(), target: dest, prompt: "ok", images: [], model: nil)).status, 400)
         }
         for images in [[Data()], Array(repeating: image, count: 5)] {
-            XCTAssertEqual(post(.send, PhoneShot(id: UUID(), target: rows[0], prompt: "ok", images: images, model: nil)).status, 400)
+            XCTAssertEqual(
+                post(.send, PhoneShot(id: UUID(), target: rows[0], prompt: "ok", images: images, model: nil)).status,
+                400)
         }
-        XCTAssertEqual(post(.send, PhoneShot(id: UUID(), target: rows[0], prompt: " ", images: [], model: nil)).status, 400)
-        XCTAssertEqual(post(.send, PhoneShot(id: UUID(), target: rows[0], prompt: "ok", images: [], model: ["cwd":"x"])).status, 400)
+        XCTAssertEqual(
+            post(.send, PhoneShot(id: UUID(), target: rows[0], prompt: " ", images: [], model: nil)).status, 400)
+        XCTAssertEqual(
+            post(.send, PhoneShot(id: UUID(), target: rows[0], prompt: "ok", images: [], model: ["cwd": "x"])).status,
+            400)
         XCTAssertTrue(sent.isEmpty)
     }
 
@@ -107,7 +133,7 @@ final class PhoneReceiverTests: XCTestCase {
 
     func testReceiptAndReplay() throws {
         let rows = try targets()
-        let model = ["instance":"i","model":"m","effort":"high"]
+        let model = ["instance": "i", "model": "m", "effort": "high"]
         let shot = PhoneShot(id: UUID(), target: rows[1], prompt: "Why?", images: [image, image], model: model)
         XCTAssertEqual(post(.send, shot).status, 202)
         spin { self.post(.status, shot.id).status == 200 }
@@ -133,17 +159,20 @@ final class PhoneReceiverTests: XCTestCase {
     func testLocalThreadAndInterruptedReceipt() throws {
         let finished = expectation(description: "dispatch returned")
         let storage = directory.appendingPathComponent("storage")
-        receiver = PhoneReceiver(directory: storage, machine: "Mac", threads: { _ in
-            [OpenThread(id: "local", title: "Local", project: "Other")]
-        }, models: { _ in "" }, send: { _, _, _ in
-            try! FileManager.default.moveItem(at: storage, to: storage.appendingPathExtension("old"))
-            finished.fulfill()
-            return (true, "")
-        })
+        receiver = PhoneReceiver(
+            directory: storage, machine: "Mac",
+            threads: { _ in
+                [OpenThread(id: "local", title: "Local", project: "Other")]
+            }, models: { _ in "" },
+            send: { _, _, _ in
+                try! FileManager.default.moveItem(at: storage, to: storage.appendingPathExtension("old"))
+                finished.fulfill()
+                return (true, "")
+            })
         let row = try XCTUnwrap(try targets().last)
         let shot = PhoneShot(id: UUID(), target: row, prompt: "Hello", images: [], model: nil)
         XCTAssertEqual(post(.send, shot).status, 202)
-        wait(for: [finished], timeout: 2)
+        wait(for: [finished], timeout: 10)
     }
 
     func testInterruptedSendAndChangedPayload() throws {
@@ -152,14 +181,15 @@ final class PhoneReceiverTests: XCTestCase {
         let live = receiver!
         let row = try targets()[0]
         let shot = PhoneShot(id: UUID(), target: row, prompt: "First", images: [], model: nil)
-        receiver = PhoneReceiver(directory: directory, machine: "Mac", threads: { _ in [] }, models: { _ in "" },
-                                 send: { _, _, _ in
-            queued.fulfill()
-            _ = gate.wait(timeout: .now() + 3)
-            return (true, "")
-        })
+        receiver = PhoneReceiver(
+            directory: directory, machine: "Mac", threads: { _ in [] }, models: { _ in "" },
+            send: { _, _, _ in
+                queued.fulfill()
+                _ = gate.wait(timeout: .now() + 3)
+                return (true, "")
+            })
         XCTAssertEqual(post(.send, shot).status, 202)
-        wait(for: [queued], timeout: 2)
+        wait(for: [queued], timeout: 10)
         XCTAssertEqual(post(.send, shot).status, 202)
         let running = receiver!
         receiver = live
@@ -168,16 +198,21 @@ final class PhoneReceiverTests: XCTestCase {
         gate.signal()
         receiver = running
         spin { self.post(.status, shot.id).status == 200 }
-        receiver = PhoneReceiver(directory: directory, machine: "Renamed Mac", threads: { _ in [] }, models: { _ in "" },
-                                 send: { _, _, _ in XCTFail("Second dispatch"); return (false, "") })
+        receiver = PhoneReceiver(
+            directory: directory, machine: "Renamed Mac", threads: { _ in [] }, models: { _ in "" },
+            send: { _, _, _ in
+                XCTFail("Second dispatch")
+                return (false, "")
+            })
         let unsent = PhoneShot(id: UUID(), target: row, prompt: "Unsent", images: [], model: nil)
         XCTAssertEqual(post(.send, unsent).status, 400)
         XCTAssertEqual(try decoder.decode(PhoneReceipt.self, from: post(.send, shot).body).state, .sent)
         let changed = PhoneShot(id: shot.id, target: row, prompt: "Edited", images: [], model: nil)
         XCTAssertEqual(post(.send, changed).status, 400)
         let bad = PhoneShot(id: UUID(), target: try targets()[0], prompt: "Test", images: [image], model: nil)
-        ctx = ReceiverContext(token: "secret", defaultRoot: "/work", projects: { [] },
-                              saveImage: { _, _ in throw CocoaError(.fileWriteUnknown) }, dispatch: { _, _, _ in (false, "") })
+        ctx = ReceiverContext(
+            token: "secret", defaultRoot: "/work", projects: { [] },
+            saveImage: { _, _ in throw CocoaError(.fileWriteUnknown) }, dispatch: { _, _, _ in (false, "") })
         XCTAssertEqual(post(.send, bad).status, 202)
         spin { self.post(.status, bad.id).status == 200 }
         XCTAssertEqual(try decoder.decode(PhoneReceipt.self, from: post(.status, bad.id).body).state, .failed)

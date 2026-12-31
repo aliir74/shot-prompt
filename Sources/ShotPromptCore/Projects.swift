@@ -62,7 +62,8 @@ public func pickerEntries(projects: [Project], defaultRoot: String) -> [PickerEn
     } else {
         list.insert(Project(title: (start as NSString).lastPathComponent, root: start), at: 0)
     }
-    var seen = Set<String>(), shared = Set<String>()
+    var seen = Set<String>()
+    var shared = Set<String>()
     for p in list where !seen.insert(p.title).inserted { shared.insert(p.title) }
     return list.map { p in
         let parent = ((p.root as NSString).deletingLastPathComponent as NSString).lastPathComponent
@@ -86,8 +87,10 @@ public struct OpenThread: Equatable {
     // The other Mac it is on (a T3 environment linked to this one); nil for this Mac.
     public let environment: LinkedEnvironment?
 
-    public init(id: String, title: String, project: String, updatedAt: Date? = nil,
-                environment: LinkedEnvironment? = nil, state: ThreadState = .active) {
+    public init(
+        id: String, title: String, project: String, updatedAt: Date? = nil,
+        environment: LinkedEnvironment? = nil, state: ThreadState = .active
+    ) {
         self.state = state
         self.id = id
         self.title = title
@@ -142,9 +145,10 @@ public func linkedSearchResponse(_ dispatchOutput: String) -> [OpenThread]? {
         guard let rows = try? JSONDecoder().decode([Row].self, from: Data(line.utf8)) else { continue }
         guard rows.allSatisfy({ !$0.id.isEmpty && !$0.environmentId.isEmpty }) else { return nil }
         return rows.map {
-            OpenThread(id: $0.id, title: $0.title, project: $0.project, updatedAt: parseT3Date($0.updatedAt),
-                       environment: LinkedEnvironment(id: $0.environmentId, label: $0.environment),
-                       state: ThreadState(rawValue: $0.state ?? "") ?? .active)
+            OpenThread(
+                id: $0.id, title: $0.title, project: $0.project, updatedAt: parseT3Date($0.updatedAt),
+                environment: LinkedEnvironment(id: $0.environmentId, label: $0.environment),
+                state: ThreadState(rawValue: $0.state ?? "") ?? .active)
         }
     }
     return nil
@@ -164,7 +168,7 @@ public func recentDestinations(local: [OpenThread], linked: [OpenThread]) -> [Op
     let all = local + linked.filter { seen.insert($0.target).inserted }
     return all.enumerated().sorted { a, b in
         switch (a.element.updatedAt, b.element.updatedAt) {
-        case let (x?, y?) where x != y: return x > y
+        case (let x?, let y?) where x != y: return x > y
         case (_?, nil): return true
         case (nil, _?): return false
         default: return a.offset < b.offset
@@ -204,15 +208,20 @@ public let maxLoadedThreads = 2000
 
 // Include the selected thread even when settled or beyond the recent list.
 // Refresh it from the same catalog so an old title cannot mask a rename.
-public func loadThreads(databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false,
-                        including selectedID: String? = nil) -> [OpenThread] {
-    readCatalogThreads(databasePath: databasePath, limit: limit, includeSettled: includeSettled, including: selectedID) ?? []
+public func loadThreads(
+    databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false,
+    including selectedID: String? = nil
+) -> [OpenThread] {
+    readCatalogThreads(databasePath: databasePath, limit: limit, includeSettled: includeSettled, including: selectedID)
+        ?? []
 }
 
 // An unavailable catalog must leave the open picker untouched. Only a
 // completed read can establish that a selected thread is no longer visible.
-public func readCatalogThreads(databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false,
-                               including selectedID: String? = nil) -> [OpenThread]? {
+public func readCatalogThreads(
+    databasePath: String, limit: Int = maxLoadedThreads, includeSettled: Bool = false,
+    including selectedID: String? = nil
+) -> [OpenThread]? {
     guard let db = openCatalog(databasePath) else { return nil }
     defer { sqlite3_close(db) }
     guard var rows = readThreads(db, limit: limit, includeSettled: includeSettled) else { return nil }
@@ -271,8 +280,10 @@ private func readThreads(_ db: OpaquePointer, limit: Int, includeSettled: Bool, 
     while status == SQLITE_ROW {
         let settled = sqlite3_column_int(stmt, 4) != 0
         let snoozed = sqlite3_column_int(stmt, 5) != 0
-        rows.append(OpenThread(id: text(0), title: text(1), project: text(2), updatedAt: parseT3Date(text(3)),
-                               state: settled ? .settled : snoozed ? .snoozed : .active))
+        rows.append(
+            OpenThread(
+                id: text(0), title: text(1), project: text(2), updatedAt: parseT3Date(text(3)),
+                state: settled ? .settled : snoozed ? .snoozed : .active))
         status = sqlite3_step(stmt)
     }
     return status == SQLITE_DONE ? rows : nil
@@ -303,7 +314,8 @@ public final class ThreadCatalog {
     public func index() -> ThreadSearchIndex? {
         var moved: Int32 = 0
         if let db = connection,
-           sqlite3_file_control(db, "main", SQLITE_FCNTL_HAS_MOVED, &moved) != SQLITE_OK || moved != 0 {
+            sqlite3_file_control(db, "main", SQLITE_FCNTL_HAS_MOVED, &moved) != SQLITE_OK || moved != 0
+        {
             sqlite3_close(db)
             connection = nil
             cached = nil
@@ -313,7 +325,8 @@ public final class ThreadCatalog {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "PRAGMA data_version", -1, &statement, nil) == SQLITE_OK,
-              sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            sqlite3_step(statement) == SQLITE_ROW
+        else { return nil }
         let version = sqlite3_column_int64(statement, 0)
         sqlite3_reset(statement)
         if let cached, cached.version == version { return cached.index }

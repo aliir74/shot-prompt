@@ -3,8 +3,9 @@ import Foundation
 
 // Keeps a window of this size inside the visible screen, margin points from each edge.
 public func clamp(origin: CGPoint, size: CGSize, in visible: CGRect, margin: CGFloat = 8) -> CGPoint {
-    CGPoint(x: min(max(origin.x, visible.minX + margin), visible.maxX - size.width - margin),
-            y: min(max(origin.y, visible.minY + margin), visible.maxY - size.height - margin))
+    CGPoint(
+        x: min(max(origin.x, visible.minX + margin), visible.maxX - size.width - margin),
+        y: min(max(origin.y, visible.minY + margin), visible.maxY - size.height - margin))
 }
 
 public let iconSize: CGFloat = 64
@@ -13,7 +14,8 @@ public let iconSize: CGFloat = 64
 // y up). Without the capture's region, it sits just past the mouse, which is
 // where the capture region ended.
 public func iconOrigin(capture: CGRect?, mouse: CGPoint, visible: CGRect) -> CGPoint {
-    let origin = capture.map { CGPoint(x: $0.minX + 8, y: $0.maxY - iconSize - 8) }
+    let origin =
+        capture.map { CGPoint(x: $0.minX + 8, y: $0.maxY - iconSize - 8) }
         ?? CGPoint(x: mouse.x + 8, y: mouse.y - iconSize - 8)
     return clamp(origin: origin, size: CGSize(width: iconSize, height: iconSize), in: visible)
 }
@@ -51,8 +53,9 @@ public func thumbFrame(image: CGSize, in box: CGRect, alignTop: Bool, minSide: C
 
 // The panel opens with its top edge where the icon's top edge was.
 public func panelOrigin(iconFrame: CGRect, panelHeight: CGFloat, visible: CGRect) -> CGPoint {
-    clamp(origin: CGPoint(x: iconFrame.minX, y: iconFrame.maxY - panelHeight),
-          size: CGSize(width: PanelMetrics.width, height: panelHeight), in: visible)
+    clamp(
+        origin: CGPoint(x: iconFrame.minX, y: iconFrame.maxY - panelHeight),
+        size: CGSize(width: PanelMetrics.width, height: panelHeight), in: visible)
 }
 
 public struct PromptFit: Equatable {
@@ -68,9 +71,13 @@ public struct PromptFit: Equatable {
 
 // The prompt grows to fit the text, at least one line and at most maxLines;
 // past that it scrolls. `chips` is the height of the context chips under it.
-public func fitPrompt(usedHeight: CGFloat, lineHeight: CGFloat, maxLines: CGFloat,
-                      chips: CGFloat = 0, destinationRow: CGFloat = 0) -> PromptFit {
-    let line = ceil(lineHeight), used = ceil(usedHeight), cap = line * maxLines
+public func fitPrompt(
+    usedHeight: CGFloat, lineHeight: CGFloat, maxLines: CGFloat,
+    chips: CGFloat = 0, destinationRow: CGFloat = 0
+) -> PromptFit {
+    let line = ceil(lineHeight)
+    let used = ceil(usedHeight)
+    let cap = line * maxLines
     let h = min(max(used, line), cap)
     let height = max(PanelMetrics.minHeight, PanelMetrics.composeBottom + chips + h + PanelMetrics.top)
     return PromptFit(height: h, scrolls: used > cap, panelHeight: height + destinationRow)
@@ -135,14 +142,17 @@ public struct TargetLayout: Equatable {
 // The target chip sits at the right edge of the status row, as wide as its
 // label; the hint keeps its full width first, so a long message shrinks the
 // chip, down to minWidth. The hint gets what is left, never less than 0.
-public func targetLayout(containerWidth: CGFloat, labelWidth: CGFloat, hintMinX: CGFloat,
-                         hintWidth: CGFloat) -> TargetLayout {
+public func targetLayout(
+    containerWidth: CGFloat, labelWidth: CGFloat, hintMinX: CGFloat,
+    hintWidth: CGFloat
+) -> TargetLayout {
     let right = containerWidth - 12
     let want = ceil(labelWidth) + TargetChipMetrics.padding
     let room = right - hintMinX - ceil(hintWidth) - TargetChipMetrics.gap
     let w = min(want, max(room, TargetChipMetrics.minWidth))
-    return TargetLayout(chipFrame: CGRect(x: right - w, y: 10, width: w, height: TargetChipMetrics.height),
-                        hintWidth: max(right - w - hintMinX - TargetChipMetrics.gap, 0))
+    return TargetLayout(
+        chipFrame: CGRect(x: right - w, y: 10, width: w, height: TargetChipMetrics.height),
+        hintWidth: max(right - w - hintMinX - TargetChipMetrics.gap, 0))
 }
 
 public struct Fade: Equatable {
@@ -156,9 +166,10 @@ public struct Fade: Equatable {
 
 // Once the prompt scrolls, the text fades into whichever edge hides more.
 public func fade(visible: CGRect, documentHeight: CGFloat, scrolls: Bool) -> Fade {
-    Fade(top: scrolls && visible.minY > 0.5,
-         bottom: scrolls && visible.maxY < documentHeight - 0.5,
-         edge: Double(min(24 / max(visible.height, 1), 0.5)))
+    Fade(
+        top: scrolls && visible.minY > 0.5,
+        bottom: scrolls && visible.maxY < documentHeight - 0.5,
+        edge: Double(min(24 / max(visible.height, 1), 0.5)))
 }
 
 public enum ChipMetrics {
@@ -179,11 +190,16 @@ public struct ChipLayout: Equatable {
 // as wide as its content, at most ChipMetrics.maxWidth.
 public func chipLayout(widths: [CGFloat], x: CGFloat, maxX: CGFloat) -> ChipLayout {
     var frames: [CGRect] = []
-    var cx = x, row: CGFloat = 0
+    var cx = x
+    var row: CGFloat = 0
     for raw in widths {
         let w = min(ceil(raw), ChipMetrics.maxWidth, maxX - x)
-        if cx > x && cx + w > maxX { cx = x; row += 1 }
-        frames.append(CGRect(x: cx, y: row * (ChipMetrics.height + ChipMetrics.gap), width: w, height: ChipMetrics.height))
+        if cx > x && cx + w > maxX {
+            cx = x
+            row += 1
+        }
+        frames.append(
+            CGRect(x: cx, y: row * (ChipMetrics.height + ChipMetrics.gap), width: w, height: ChipMetrics.height))
         cx += w + ChipMetrics.gap
     }
     let height = frames.isEmpty ? 0 : (row + 1) * (ChipMetrics.height + ChipMetrics.gap) + 2
@@ -218,14 +234,16 @@ public struct MirrorFit: Equatable {
 // A reply panel, bottom to top: the status row, the chips, the follow-up
 // prompt in its field, the reply, the thumbnail row. The reply grows to its content, from
 // minReply up to maxReply or what the screen has room for, then scrolls.
-public func fitMirror(replyContent: CGFloat, promptHeight: CGFloat, chips: CGFloat, visibleHeight: CGFloat) -> MirrorFit {
+public func fitMirror(replyContent: CGFloat, promptHeight: CGFloat, chips: CGFloat, visibleHeight: CGFloat) -> MirrorFit
+{
     let replyY = PanelMetrics.bottom + chips + promptHeight + 2 * MirrorMetrics.fieldInset + MirrorMetrics.gap
     let room = visibleHeight - 16 - replyY - MirrorMetrics.gap - MirrorMetrics.header
     let cap = max(MirrorMetrics.minReply, min(MirrorMetrics.maxReply, room))
     let content = ceil(replyContent)
     let height = min(max(content, MirrorMetrics.minReply), cap)
-    return MirrorFit(replyY: replyY, replyHeight: height, scrolls: content > cap,
-                     panelHeight: replyY + height + MirrorMetrics.gap + MirrorMetrics.header)
+    return MirrorFit(
+        replyY: replyY, replyHeight: height, scrolls: content > cap,
+        panelHeight: replyY + height + MirrorMetrics.gap + MirrorMetrics.header)
 }
 
 // New text keeps the reply scrolled to the bottom only while you are there;
@@ -238,11 +256,15 @@ public func followsBottom(visibleMaxY: CGFloat, documentHeight: CGFloat) -> Bool
 // `gap` between those that show; a hidden one gets nil. Returns the x where
 // the status line must end too.
 public func replyButtonsX(widths: [CGFloat], shown: [Bool], right: CGFloat, gap: CGFloat = 8)
-    -> (xs: [CGFloat?], statusRight: CGFloat) {
+    -> (xs: [CGFloat?], statusRight: CGFloat)
+{
     var edge = right
     var xs: [CGFloat?] = []
     for (w, show) in zip(widths, shown) {
-        guard show else { xs.append(nil); continue }
+        guard show else {
+            xs.append(nil)
+            continue
+        }
         xs.append(edge - w)
         edge -= w + gap
     }

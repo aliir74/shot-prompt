@@ -27,9 +27,11 @@ public final class PhoneReceiver {
         return String(cString: name).lowercased()
     }
 
-    public init(directory: URL, machine: String? = nil, threads: @escaping (String) -> [OpenThread],
-                models: @escaping (String) -> String,
-                send: @escaping (PhoneShot, [URL], String) -> (ok: Bool, output: String)) {
+    public init(
+        directory: URL, machine: String? = nil, threads: @escaping (String) -> [OpenThread],
+        models: @escaping (String) -> String,
+        send: @escaping (PhoneShot, [URL], String) -> (ok: Bool, output: String)
+    ) {
         self.directory = directory
         self.machine = machine ?? Self.localMachine()
         self.threads = threads
@@ -58,7 +60,8 @@ public final class PhoneReceiver {
             return HTTPResponse(status: 400, message: "This request ID belongs to a different prompt. Check T3 first.")
         }
         if record.receipt.state == .pending && !inFlight.contains(id) {
-            return response(PhoneReceipt(.failed, "The Mac stopped before confirming the send. Check T3 before retrying."))
+            return response(
+                PhoneReceipt(.failed, "The Mac stopped before confirming the send. Check T3 before retrying."))
         }
         return response(record.receipt)
     }
@@ -72,8 +75,9 @@ public final class PhoneReceiver {
         defer { lock.unlock() }
         if FileManager.default.fileExists(atPath: file.path) { return try receipt(shot.id, digest: digest) }
         guard let root else { return HTTPResponse(status: 400, message: "Select the destination again.") }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         let pending = PhoneReceipt(.pending, "Waiting for T3")
         try encoder.encode(Record(digest: digest, receipt: pending)).write(to: file, options: .atomic)
         inFlight.insert(shot.id)
@@ -89,9 +93,11 @@ public final class PhoneReceiver {
             do {
                 for image in shot.images { images.append(try context.saveImage(image, imageExtension(image)!)) }
                 let result = send(shot, images, root)
-                reply = result.ok
-                    ? PhoneReceipt(.sent, shot.target.thread == nil ? "Thread started" : "Added to thread",
-                                   appLink: threadLinks(result.output)?.app)
+                reply =
+                    result.ok
+                    ? PhoneReceipt(
+                        .sent, shot.target.thread == nil ? "Thread started" : "Added to thread",
+                        appLink: threadLinks(result.output)?.app)
                     : PhoneReceipt(.failed, "T3 could not confirm the send. Check the thread before retrying.")
             } catch {
                 reply = PhoneReceipt(.failed, "Could not save images on the Mac.")
@@ -118,17 +124,20 @@ public final class PhoneReceiver {
             return HTTPResponse(status: 200, json: try! JSONEncoder().encode(ctx.peers))
         case .destinations:
             guard let query = try? decoder.decode(String.self, from: body),
-                  query.unicodeScalars.count <= 200, !query.contains("\0") else { return invalid }
+                query.unicodeScalars.count <= 200, !query.contains("\0")
+            else { return invalid }
             let projects = entries().map { Destination(id: projectID($0), title: $0.name, detail: machine) }
             let rows = threads(query).prefix(50).map {
-                Destination(id: threadID($0.id, $0.environment?.id), title: $0.title,
-                            detail: threadDetail($0, now: Date()), thread: $0.id, environment: $0.environment?.id)
+                Destination(
+                    id: threadID($0.id, $0.environment?.id), title: $0.title,
+                    detail: threadDetail($0, now: Date()), thread: $0.id, environment: $0.environment?.id)
             }
             let matches = rankedMatches(projects, query: query) { [$0.title] }
             return HTTPResponse(status: 200, json: try! JSONEncoder().encode(matches + rows))
         case .models:
             guard let id = try? decoder.decode(String.self, from: body),
-                  let project = entries().first(where: { projectID($0) == id }) else { return invalid }
+                let project = entries().first(where: { projectID($0) == id })
+            else { return invalid }
             let data = Data(models(project.root).utf8)
             guard (try? decoder.decode(ThreadModels.self, from: data)) != nil else {
                 return HTTPResponse(status: 503, message: "Model list unavailable. You can use the project default.")
@@ -142,10 +151,11 @@ public final class PhoneReceiver {
                 ?? HTTPResponse(status: 404, message: "No receipt yet. Check the connection and retry this send.")
         case .send:
             guard let shot = try? decoder.decode(PhoneShot.self, from: body),
-                  PhoneShot.hasContent(prompt: shot.prompt, images: shot.images),
-                  shot.prompt.utf8.count <= PhoneShot.maxText,
-                  !shot.prompt.contains("\0"), shot.images.count <= PhoneShot.maxImages,
-                  shot.images.allSatisfy({ imageExtension($0) != nil }) else { return invalid }
+                PhoneShot.hasContent(prompt: shot.prompt, images: shot.images),
+                shot.prompt.utf8.count <= PhoneShot.maxText,
+                !shot.prompt.contains("\0"), shot.images.count <= PhoneShot.maxImages,
+                shot.images.allSatisfy({ imageExtension($0) != nil })
+            else { return invalid }
             let target = shot.target
             let root: String?
             if let id = target.thread {
@@ -153,12 +163,16 @@ public final class PhoneReceiver {
                 root = threadID(id, target.environment) == target.id ? ctx.defaultRoot : nil
             } else {
                 guard target.environment == nil,
-                      (shot.model ?? [:]).allSatisfy({ ["instance", "model", "effort"].contains($0.key)
-                          && $0.value.utf8.count <= 512 }) else { return invalid }
+                    (shot.model ?? [:]).allSatisfy({
+                        ["instance", "model", "effort"].contains($0.key)
+                            && $0.value.utf8.count <= 512
+                    })
+                else { return invalid }
                 root = entries().first(where: { projectID($0) == target.id })?.root
             }
-            do { return try start(shot, root: root, context: ctx) }
-            catch { return HTTPResponse(status: 502, message: "Could not save the request on the Mac.") }
+            do { return try start(shot, root: root, context: ctx) } catch {
+                return HTTPResponse(status: 502, message: "Could not save the request on the Mac.")
+            }
         }
     }
 }

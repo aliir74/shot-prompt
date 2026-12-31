@@ -66,14 +66,16 @@ public enum PhoneRoute: String, CaseIterable {
 // fragments, tracking and unknown parameters (which can contain secrets).
 public func sharedWebLink(_ url: URL) -> String? {
     guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-          ["https", "http"].contains(parts.scheme?.lowercased()),
-          let host = parts.host, !host.isEmpty else { return nil }
+        ["https", "http"].contains(parts.scheme?.lowercased()),
+        let host = parts.host, !host.isEmpty
+    else { return nil }
     parts.user = nil
     parts.password = nil
     parts.fragment = nil
     var keys: Set<String> = ["id", "page"]
     if host.lowercased() == "youtube.com" || host.lowercased().hasSuffix(".youtube.com")
-        || host.lowercased() == "youtu.be" {
+        || host.lowercased() == "youtu.be"
+    {
         keys.formUnion(["v", "list", "t", "index", "start"])
     }
     let items = parts.queryItems?.filter { keys.contains($0.name) } ?? []

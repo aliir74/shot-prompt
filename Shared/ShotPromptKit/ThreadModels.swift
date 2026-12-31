@@ -30,9 +30,11 @@ public struct ThreadModels: Decodable {
     }
 
     public mutating func restore(_ choice: [String: String]?) {
-        guard let choice, let model = models.first(where: {
-            $0.instance == choice["instance"] && $0.id == choice["model"]
-        }) else { return }
+        guard let choice,
+            let model = models.first(where: {
+                $0.instance == choice["instance"] && $0.id == choice["model"]
+            })
+        else { return }
         chooseModel(model)
         chooseEffort(choice["effort"])
     }
