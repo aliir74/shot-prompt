@@ -1,0 +1,536 @@
+import AppIntents
+import Network
+import PhotosUI
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+import XCTest
+
+// Shows a view in the test app and uses it the way VoiceOver does: find a control by
+// its label, then activate it.
+@MainActor final class Screen {
+    let window: UIWindow
+
+    init(_ view: some View) throws {
+        // SwiftUI builds its accessibility tree only when an assistive or test tool asks for it.
+        let library = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let enable = try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled"))
+        unsafeBitCast(enable, to: (@convention(c) (Int32) -> Void).self)(1)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+    }
+
+    func close() {
+        window.rootViewController?.dismiss(animated: false)
+        window.isHidden = true
+    }
+
+    var sheet: UIViewController? { window.rootViewController?.presentedViewController }
+
+    // Every element on screen, the frontmost last.
+    var elements: [NSObject] {
+        var seen = Set<ObjectIdentifier>()
+        var found: [NSObject] = []
+        func visit(_ object: NSObject) {
+            guard seen.insert(ObjectIdentifier(object)).inserted, (object as? UIView)?.isHidden != true else { return }
+            found.append(object)
+            for case let child as NSObject in (object.accessibilityElements ?? []) + (object.automationElements ?? []) {
+                visit(child)
+            }
+            if let view = object as? UIView { view.subviews.forEach(visit) }
+        }
+        for window in window.windowScene?.windows ?? [] where !window.isHidden { visit(window) }
+        return found
+    }
+
+    var labels: [String] { elements.compactMap(\.accessibilityLabel) }
+
+    func views<T: UIView>(_ type: T.Type) -> [T] { elements.compactMap { $0 as? T } }
+
+    func wait(
+        _ what: String, file: StaticString = #filePath, line: UInt = #line, until ready: () -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(30)
+        var turns = 0
+        while !ready() {
+            guard turns < 50 || ContinuousClock.now < deadline else {
+                XCTFail("Waited for \(what). On screen: \(labels)", file: file, line: line)
+                throw CancellationError()
+            }
+            turns += 1
+            try await Task.sleep(for: .milliseconds(25))
+            window.layoutIfNeeded()
+        }
+    }
+
+    // Opens a menu, then selects one of its items through the list that shows them.
+    func choose(
+        _ item: String, from menu: String, file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        try await press(menu, file: file, line: line)
+        try await wait(item, file: file, line: line) {
+            for case let menu as UIContextMenuInteraction in views(UIView.self).flatMap(\.interactions) {
+                var action: UIAction?
+                func find(_ element: UIMenuElement) {
+                    if let match = element as? UIAction, match.title == item { action = match }
+                    (element as? UIMenu)?.children.forEach(find)
+                }
+                menu.updateVisibleMenu {
+                    find($0)
+                    return $0
+                }
+                guard let action else { continue }
+                action.performWithSender(nil, target: nil)
+                menu.dismissMenu()
+                return true
+            }
+            return false
+        }
+    }
+
+    // Activates the frontmost enabled control with this label, once it is on screen.
+    func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await wait(label, file: file, line: line) {
+            elements.reversed().contains {
+                $0.accessibilityLabel == label && !$0.accessibilityTraits.contains(.notEnabled)
+                    && $0.accessibilityActivate()
+            }
+        }
+    }
+}
+
+final class ControlTests: XCTestCase {
+    private static let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 40)).pngData { _ in }
+    private let project = Destination(id: "p", title: "Project", detail: "Work")
+    private let thread = Destination(id: "t", title: "Review", detail: "Project", thread: "t")
+
+    @MainActor private func composer(
+        connected: Bool = true, peers: [String] = [], failing: Set<PhoneRoute> = []
+    ) throws -> (Composer, URL) {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        addTeardownBlock {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        var receiver = try Receiver(address: "work-mac.fixture.ts.net", token: "fixture")
+        receiver.peers = peers
+        let rows = [thread, project]
+        let result = Composer(defaults: defaults, connection: connected ? receiver : nil, draftFolder: folder) {
+            request in
+            let url = try XCTUnwrap(request.url)
+            let route = try XCTUnwrap(PhoneRoute(rawValue: url.path))
+            if failing.contains(route) { throw URLError(.badServerResponse) }
+            let data: Data
+            switch route {
+            case .destinations:
+                let query = try JSONDecoder().decode(String.self, from: XCTUnwrap(request.httpBody))
+                data = try JSONEncoder().encode(rows.filter { query.isEmpty || $0.title == query })
+            case .models:
+                data = Data(
+                    """
+                    {"instance":"local","model":"one","models":[
+                      {"instance":"local","provider":"Stub","id":"one","name":"First",
+                       "efforts":[{"id":"high","label":"High"},{"id":"low","label":"Low"}],"effort":"high"},
+                      {"instance":"local","provider":"Stub","id":"two","name":"Second","efforts":[],"effort":null}]}
+                    """.utf8)
+            default: data = try JSONEncoder().encode(PhoneReceipt(.sent, "Delivered", appLink: "t3code://fixture"))
+            }
+            return (
+                data, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            )
+        }
+        return (result, folder)
+    }
+
+    @MainActor private func show(_ view: some View) throws -> Screen {
+        let screen = try Screen(view)
+        addTeardownBlock { @MainActor in screen.close() }
+        return screen
+    }
+
+    @MainActor func testSetupHeaderAndSavedButtonsOpenTheirSheets() async throws {
+        let (composer, _) = try composer(connected: false)
+        let screen = try show(ComposerView(composer: composer))
+        for (button, title) in [("Set up connection", "Mac receiver"), ("Settings", "Mac receiver")] {
+            try await screen.press(button)
+            try await screen.wait(title) { screen.labels.contains { $0.caseInsensitiveCompare(title) == .orderedSame } }
+            try await screen.press("Done")
+            try await screen.wait("closed sheet") { screen.sheet == nil }
+        }
+        try await screen.press("Saved")
+        try await screen.wait("empty list") { screen.labels.contains("No saved prompts") }
+        try await screen.press("Done")
+        try await screen.wait("closed sheet") { screen.sheet == nil }
+    }
+
+    @MainActor func testGalleryPreviewsAndRemovesTheVisibleImage() async throws {
+        let (composer, _) = try composer(connected: false)
+        composer.draft.images = [Self.image, Self.image]
+        let screen = try show(ComposerView(composer: composer))
+        for button in ["Preview image 1 of 2", "Expand"] {
+            try await screen.press(button)
+            try await screen.wait("preview") { screen.labels.contains("Image 1 of 2") }
+            try await screen.press("Done")
+            try await screen.wait("closed preview") { screen.sheet == nil }
+        }
+        try await screen.press("Remove image 1")
+        XCTAssertEqual(composer.draft.images.count, 1)
+    }
+
+    @MainActor func testExtractsTextFromTheVisibleImage() async throws {
+        let (composer, _) = try composer(connected: false)
+        composer.draft.images = [
+            UIGraphicsImageRenderer(size: CGSize(width: 900, height: 300)).pngData { drawing in
+                UIColor.white.setFill()
+                drawing.fill(CGRect(x: 0, y: 0, width: 900, height: 300))
+                ("ORCHID" as NSString).draw(
+                    at: CGPoint(x: 120, y: 60), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 140)])
+            }
+        ]
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.press("Extract text from image 1")
+        try await screen.wait("recognized text") { !composer.importing && !composer.draft.context.isEmpty }
+        XCTAssertEqual(composer.draft.context, ["ORCHID"])
+        try await screen.press("Remove shared text 1")
+        XCTAssertTrue(composer.draft.context.isEmpty)
+    }
+
+    @MainActor func testDestinationSheetSearchesAndSelects() async throws {
+        let (composer, _) = try composer()
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.wait("project") { composer.draft.target == project && composer.models != nil }
+        try await screen.press("New in Project")
+        try await screen.press("Cancel")
+        try await screen.wait("closed sheet") { screen.sheet == nil }
+        try await screen.press("New in Project")
+        try await screen.wait("search field") { !screen.views(UISearchTextField.self).isEmpty }
+        let field = try XCTUnwrap(screen.views(UISearchTextField.self).last)
+        field.becomeFirstResponder()
+        field.insertText("Review")
+        func row() -> NSObject? {
+            screen.elements.last {
+                $0.accessibilityLabel?.contains("Review") == true && $0.accessibilityTraits.contains(.button)
+            }
+        }
+        try await screen.wait("search result") {
+            row() != nil && !screen.labels.contains { $0.contains("Project, Work") }
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(row()?.accessibilityActivate(), true)
+        try await screen.wait("selected thread") { composer.draft.target == thread && screen.sheet == nil }
+    }
+
+    @MainActor func testSearchShowsAReceiverError() async throws {
+        let (composer, _) = try composer(failing: [.destinations])
+        composer.receiver = composer.connection
+        let screen = try show(TargetSheet(composer: composer))
+        try await screen.wait("search field") { !screen.views(UISearchTextField.self).isEmpty }
+        let field = try XCTUnwrap(screen.views(UISearchTextField.self).last)
+        field.becomeFirstResponder()
+        field.insertText("Review")
+        let message = URLError(.badServerResponse).localizedDescription
+        try await screen.wait("error") { screen.labels.contains(message) }
+    }
+
+    @MainActor func testReloadsDestinationsAndModelsAfterFailures() async throws {
+        let (composer, _) = try composer(failing: [.destinations, .models])
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.wait("error") { composer.error != nil }
+        try await screen.press("Reload destinations")
+        try await screen.wait("second error") { composer.error != nil && !composer.loading }
+        composer.select(project)
+        try await screen.wait("model error") { composer.modelError != nil }
+        let error = try XCTUnwrap(composer.modelError)
+        composer.modelError = error
+        try await screen.press(error + " Retry")
+        try await screen.wait("second model error") { composer.modelError != nil }
+    }
+
+    @MainActor func testMenusChooseEnvironmentModelAndEffort() async throws {
+        let (composer, _) = try composer(peers: ["https://home-mac.fixture.ts.net"])
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.wait("models") { composer.models != nil && composer.environments.count == 2 }
+        try await screen.choose("Stub · Second", from: "First")
+        try await screen.wait("second model") { composer.draft.model?["model"] == "two" }
+        try await screen.choose("Project default", from: "Second")
+        try await screen.wait("project default") { composer.draft.model == nil }
+        try await screen.choose("Low", from: "High")
+        try await screen.wait("effort") { composer.draft.model?["effort"] == "low" }
+        try await screen.choose("Default", from: "Low")
+        try await screen.wait("default effort") { composer.draft.model == [:] }
+        composer.models = try JSONDecoder().decode(
+            ThreadModels.self, from: Data(#"{"instance":"local","model":"gone","models":[]}"#.utf8))
+        try await screen.wait("unknown model") { screen.labels.contains("Project default") }
+        try await screen.choose("Home Mac", from: "Work Mac")
+        try await screen.wait("environment") { composer.receiver?.name == "Home Mac" }
+        try await screen.choose("Settings", from: "Home Mac")
+        try await screen.wait("settings") { screen.sheet != nil }
+    }
+
+    @MainActor func testTypingSavingAndSendingFromTheApp() async throws {
+        let (composer, folder) = try composer()
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.wait("project") { composer.draft.target == project && composer.models != nil }
+        let editor = try XCTUnwrap(screen.views(UITextView.self).first)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        editor.insertText("Hello")
+        try await screen.press("Hide keyboard")
+        try await screen.wait("hidden keyboard") { !editor.isFirstResponder }
+        try await screen.press("Save for later")
+        XCTAssertEqual(composer.notice, "Draft saved on this iPhone.")
+        XCTAssertEqual(try Draft.saved(in: folder).count, 1)
+        composer.draft.prompt = "Second"
+        try await screen.wait("project") { composer.draft.target == project }
+        try await screen.press("Start thread")
+        try await screen.wait("receipt") { composer.receipt?.state == .sent }
+        try await screen.press("New prompt")
+        XCTAssertNil(composer.receipt)
+        composer.draft.prompt = "Third"
+        composer.draft.submittedTo = composer.receiver?.url
+        try await screen.press("Compose another")
+        XCTAssertTrue(composer.draft.prompt.isEmpty)
+    }
+
+    @MainActor func testReceiptOpensT3OrExplainsWhatIsMissing() async throws {
+        let (composer, _) = try composer(connected: false)
+        composer.receipt = PhoneReceipt(.sent, "Delivered", appLink: "t3code://fixture")
+        var opened: [URL] = []
+        let screen = try show(
+            ComposerView(composer: composer).environment(
+                \.openURL,
+                OpenURLAction { url in
+                    opened.append(url)
+                    return .discarded
+                }))
+        try await screen.press("Open in T3")
+        XCTAssertEqual(opened.map(\.absoluteString), ["t3code://fixture"])
+        try await screen.wait("explanation") { composer.error?.hasPrefix("Install T3 Code") == true }
+    }
+
+    @MainActor func testShareSheetSavesAndCloses() async throws {
+        let (composer, folder) = try composer(connected: false)
+        composer.draft.prompt = "Later"
+        var closed = 0
+        let screen = try show(ComposerView(composer: composer) { closed += 1 })
+        try await screen.press("Save for later")
+        XCTAssertEqual(closed, 1)
+        XCTAssertEqual(try Draft.saved(in: folder).count, 1)
+        composer.receipt = PhoneReceipt(.sent, "Delivered")
+        try await screen.press("Done")
+        XCTAssertEqual(closed, 2)
+    }
+
+    @MainActor func testSavedSheetOpensAndDeletesDrafts() async throws {
+        let (composer, folder) = try composer(connected: false)
+        var first = Draft()
+        first.prompt = "Keep"
+        try first.save(in: folder)
+        var second = Draft()
+        second.prompt = "Discard"
+        try second.save(in: folder)
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.press("Saved")
+        func row(_ title: String) -> NSObject? {
+            screen.elements.last {
+                $0.accessibilityLabel?.hasPrefix(title) == true && $0.accessibilityTraits.contains(.button)
+            }
+        }
+        try await screen.wait("rows") { row("Keep") != nil && row("Discard") != nil }
+        let actions = screen.elements.filter { $0.accessibilityCustomActions?.isEmpty == false }
+        let delete = try XCTUnwrap(
+            actions.first { $0.accessibilityLabel?.hasPrefix("Discard") == true }?.accessibilityCustomActions?.first)
+        if let handler = delete.actionHandler {
+            _ = handler(delete)
+        } else {
+            _ = (delete.target as? NSObject)?.perform(delete.selector, with: delete)
+        }
+        try await screen.wait("deleted row") { composer.files.count == 1 }
+        XCTAssertEqual(row("Keep")?.accessibilityActivate(), true)
+        try await screen.wait("loaded draft") { composer.draft.id == first.id && screen.sheet == nil }
+    }
+
+    @MainActor func testConnectionSheetConnectsSwitchesDefaultAndDisconnects() async throws {
+        try Receiver.forget()
+        addTeardownBlock { try? Receiver.forget() }
+        let (composer, _) = try composer(peers: ["https://home-mac.fixture.ts.net"])
+        await composer.discover()
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.press("Settings")
+        try await screen.wait("address") { screen.views(UITextField.self).count == 2 }
+        try await screen.choose("Home Mac", from: "Default environment, Work Mac")
+        try await screen.wait("default environment") { composer.defaultReceiver?.name == "Home Mac" }
+        try await screen.press("Test and connect")
+        try await screen.wait("saved connection") { screen.sheet == nil }
+        XCTAssertEqual(Receiver.load()?.url, composer.connection?.url)
+        try await screen.press("Settings")
+        try await screen.press("Disconnect")
+        try await screen.wait("disconnected") { composer.connection == nil && screen.sheet == nil }
+        XCTAssertNil(Receiver.load())
+    }
+
+    @MainActor func testConnectionSheetExplainsAFailedCheck() async throws {
+        let (composer, _) = try composer(failing: [.destinations])
+        let connection = composer.connection
+        let screen = try show(ConnectionSheet(composer: composer))
+        try await screen.press("Test and connect")
+        let message = URLError(.badServerResponse).localizedDescription
+        try await screen.wait("problem") { screen.labels.contains(message) }
+        XCTAssertEqual(composer.connection, connection)
+    }
+
+    private struct Picked: PickedMedia {
+        let supportedContentTypes: [UTType]
+        let media: Any
+        func loadTransferable<T: Transferable>(type: T.Type) async throws -> T? { media as? T }
+    }
+
+    @MainActor func testPickedPhotosAndRecordingsBecomeImages() async throws {
+        let (composer, _) = try composer(connected: false)
+        XCTAssertNil(composer.importPhotos([Picked]()))
+        let movie = try XCTUnwrap(Bundle(for: ControlTests.self).url(forResource: "levels", withExtension: "mp4"))
+        await composer.importPhotos([
+            Picked(supportedContentTypes: [.png], media: Self.image),
+            Picked(supportedContentTypes: [.mpeg4Movie], media: try Recording.copy(movie)),
+        ])?.value
+        XCTAssertNil(composer.error)
+        XCTAssertEqual(composer.draft.images.count, PhoneShot.maxImages)
+
+        let screen = try show(ComposerView(composer: composer))
+        // SwiftUI reports a change only after it has recorded a first value, so keep changing it.
+        try await screen.wait("import") {
+            composer.picked = [PhotosPickerItem(itemIdentifier: UUID().uuidString)]
+            return composer.importing || composer.error != nil
+        }
+    }
+
+    @MainActor func testAppUsesTheSharedDraftsAndOpensOnlyWhileActive() async throws {
+        let app = ShotPromptApp()
+        _ = app.body
+        let scene = app.content()
+        XCTAssertNil(scene.connection())
+        let pending = Draft.defaults.string(forKey: "capture")
+        defer { Draft.defaults.set(pending, forKey: "capture") }
+        Draft.defaults.set(UUID().uuidString, forKey: "capture")
+        scene.consume()
+        try await waitUntilActive()
+        let opened = await scene.open(try XCTUnwrap(URL(string: "shot-prompt-missing://x")))
+        XCTAssertFalse(opened)
+        _ = Composer(connection: nil).store()
+        _ = try? CaptureIntent.folder()
+        #if compiler(>=6.2)
+            if #available(iOS 26, *) { XCTAssertTrue(CaptureIntent.supportedModes.contains(.background)) }
+        #endif
+        let intent = CaptureIntent()
+        intent.screenshot = IntentFile(data: Self.image, filename: "shot.png", type: .png)
+        do {
+            _ = try await intent.perform()
+            XCTFail("Only Shortcuts can bring the app forward")
+        } catch { XCTAssertNil(CaptureIntent.source) }
+    }
+
+    @MainActor func testConfirmedCaptureIsSavedForTheApp() async throws {
+        let (confirm, shared) = (CaptureIntent.confirm, CaptureIntent.folder)
+        let pending = Draft.defaults.string(forKey: "capture")
+        defer {
+            (CaptureIntent.confirm, CaptureIntent.folder) = (confirm, shared)
+            Draft.defaults.set(pending, forKey: "capture")
+        }
+        let (_, folder) = try composer(connected: false)
+        CaptureIntent.confirm = { _, _ in }
+        CaptureIntent.folder = { folder }
+        let intent = CaptureIntent()
+        intent.screenshot = IntentFile(data: Self.image, filename: "shot.png", type: .png)
+        _ = try await intent.perform()
+        let saved = try Draft.saved(in: folder)
+        XCTAssertEqual(saved.map(\.lastPathComponent), [Draft.defaults.string(forKey: "capture")])
+        intent.screenshot = IntentFile(data: Data("movie".utf8), filename: "clip.mov")
+        do {
+            _ = try await intent.perform()
+            XCTFail("Accepted an invalid recording")
+        } catch { XCTAssertEqual(try Draft.saved(in: folder), saved) }
+    }
+
+    @MainActor private func waitUntilActive() async throws {
+        for _ in 0..<200 where UIApplication.shared.applicationState != .active {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(UIApplication.shared.applicationState, .active)
+    }
+
+    @MainActor func testShareControllerWithoutItemsStaysEmpty() async throws {
+        let controller = ShareController()
+        controller.loadViewIfNeeded()
+        for _ in 0..<200 where controller.composer.importing { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertFalse(controller.composer.importing)
+        XCTAssertTrue(controller.composer.draft.isEmpty)
+        XCTAssertThrowsError(try ShareController.copy(nil, URLError(.cancelled))) {
+            XCTAssertEqual(($0 as? URLError)?.code, .cancelled)
+        }
+        XCTAssertThrowsError(try ShareController.copy(nil, nil)) {
+            XCTAssertEqual($0.localizedDescription, "Could not load recording.")
+        }
+    }
+
+    // A real loopback server, because only URLSession can report a redirect.
+    func testLiveTransportNeverFollowsRedirects() async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
+                let reply = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n"
+                connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        let ready = expectation(description: "listening")
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+        await fulfillment(of: [ready], timeout: 20)
+        let port = try XCTUnwrap(listener.port).rawValue
+        let receiver = try Receiver(address: "http://127.0.0.1:\(port)", token: "fixture")
+        do {
+            let _: [Destination] = try await receiver.call(.destinations, "")
+            XCTFail("Followed a redirect")
+        } catch { XCTAssertEqual(error.localizedDescription, "Receiver error (302).") }
+        let message = await { @MainActor in
+            let composer = Composer(connection: nil)
+            composer.receiver = receiver
+            await composer.refresh()
+            return composer.error
+        }()
+        XCTAssertEqual(message, "Receiver error (302).")
+    }
+
+    func testReceiverWithoutAHostHasNoNameOrPeers() throws {
+        let data = Data(#"{"url":"file:///nowhere","token":"fixture"}"#.utf8)
+        let receiver = try JSONDecoder().decode(Receiver.self, from: data)
+        XCTAssertEqual(receiver.name, "")
+        XCTAssertEqual(receiver.environments(["https://work-mac.fixture.ts.net"]), [receiver])
+    }
+
+    @MainActor func testDiscoverySavesPeersWithTheStoredConnection() async throws {
+        try Receiver.forget()
+        addTeardownBlock { try? Receiver.forget() }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let receiver = try Receiver(address: "work-mac.fixture.ts.net", token: "fixture")
+        try receiver.save()
+        let peers = ["https://home-mac.fixture.ts.net"]
+        let composer = Composer(defaults: defaults, connection: receiver) { request in
+            let url = try XCTUnwrap(request.url)
+            return (
+                try JSONEncoder().encode(peers),
+                try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            )
+        }
+        await composer.discover()
+        XCTAssertEqual(composer.environments.count, 2)
+        XCTAssertEqual(Receiver.load()?.peers, peers)
+    }
+}

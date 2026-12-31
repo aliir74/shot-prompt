@@ -42,11 +42,8 @@ struct Draft: Codable, Identifiable {
 
     static let group = Bundle.main.object(forInfoDictionaryKey: "ShotGroup") as! String
     static let defaults = UserDefaults(suiteName: group)!
-    static var folder: URL {
-        get throws {
-            try prepareFolder(in: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group))
-        }
-    }
+    static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) }
+    static var folder: URL { get throws { try prepareFolder(in: container) } }
 
     static func prepareFolder(in base: URL?) throws -> URL {
         guard let base
@@ -80,7 +77,7 @@ struct Draft: Codable, Identifiable {
         guard unlink(file.path) != 0 else { return }
         let code = errno
         if allowMissing && code == ENOENT { return }
-        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
     }
 
     // Keep only file references in the list, not every full-size attachment.

@@ -20,6 +20,7 @@ if [[ -z "$simulator" ]]; then
   exit 1
 fi
 echo "Running PhoneTests on $simulator with the iOS $sdk SDK"
+xcrun simctl list runtimes
 xcodebuild -project Apps/iOS/ShotPrompt.xcodeproj -scheme PhoneTests \
   -derivedDataPath "$derived" -sdk iphonesimulator -destination "platform=iOS Simulator,id=$simulator" \
   SWIFT_TREAT_WARNINGS_AS_ERRORS=YES -parallel-testing-enabled NO -enableCodeCoverage YES \

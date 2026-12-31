@@ -37,17 +37,19 @@ class ShareController: UIViewController {
         }
     }
 
+    static func copy(_ recording: URL?, _ error: Error?) throws -> Recording {
+        if let recording { return try Recording.copy(recording) }
+        if let error { throw error }
+        throw Problem("Could not load recording.")
+    }
+
     static func read(_ item: NSItemProvider, reserving: Int, into composer: Composer) async throws {
         if item.hasItemConformingToTypeIdentifier(UTType.movie.identifier),
             !item.hasItemConformingToTypeIdentifier(UTType.livePhoto.identifier)
         {
             let recording: Recording = try await withCheckedThrowingContinuation { continuation in
                 item.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, error in
-                    guard let url else {
-                        continuation.resume(throwing: error ?? Problem("Could not load recording."))
-                        return
-                    }
-                    continuation.resume(with: Result { try Recording.copy(url) })
+                    continuation.resume(with: Result { try copy(url, error) })
                 }
             }
             let slots = Recording.slots(used: composer.draft.images.count, reserving: reserving)

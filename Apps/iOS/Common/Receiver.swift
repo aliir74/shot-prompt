@@ -82,7 +82,9 @@ struct Receiver: Codable, Equatable {
             ] as [String: Any]
         var status = update(Self.item as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {
-            status = add(Self.item.merging(attributes) { _, new in new } as CFDictionary, nil)
+            var item = Self.item
+            for (key, value) in attributes { item[key] = value }
+            status = add(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else {
             throw Problem("Keychain access failed (\(status)). Check the signing team.")

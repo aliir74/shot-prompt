@@ -720,6 +720,7 @@ extension PhoneTests {
 extension PhoneTests {
     @MainActor private func showSheet<Content: View>(_ content: Content) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene
         window.rootViewController = UIHostingController(rootView: content)
         window.isHidden = false
         return window

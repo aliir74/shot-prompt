@@ -52,6 +52,7 @@ final class Composer: ObservableObject {
     @Published var notice: String?
     @Published var importing = false
     @Published var files: [URL] = []
+    @Published var picked: [PhotosPickerItem] = []
 
     @Published private var modelGeneration = UUID()
 

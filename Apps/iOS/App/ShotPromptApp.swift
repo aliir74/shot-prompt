@@ -7,15 +7,19 @@ struct ShotPromptApp: App {
     @StateObject private var composer = Composer()
     @Environment(\.scenePhase) private var phase
 
-    var body: some Scene {
-        WindowGroup {
+    var body: some Scene { WindowGroup(makeContent: content) }
+
+    var content: () -> CaptureScene {
+        {
             CaptureScene(
                 composer: composer, phase: phase, connection: Receiver.load, consume: consumeCapture,
-                open: { url in
-                    guard UIApplication.shared.applicationState == .active else { return false }
-                    return await UIApplication.shared.open(url)
-                })
+                open: Self.open)
         }
+    }
+
+    @MainActor static func open(_ url: URL) async -> Bool {
+        guard UIApplication.shared.applicationState == .active else { return false }
+        return await UIApplication.shared.open(url)
     }
 
     @MainActor static func transition(
@@ -35,7 +39,7 @@ struct ShotPromptApp: App {
         }
     }
 
-    private func consumeCapture() {
+    func consumeCapture() {
         Self.consumeCapture(composer: composer, defaults: Draft.defaults, folder: { try Draft.folder })
     }
 
@@ -117,23 +121,28 @@ struct CaptureIntent: ForegroundContinuableIntent {
     // app with the draft or include it in the request sent to the Mac.
     @MainActor static var source: (id: UUID, bundleID: String)?
 
+    // Only Shortcuts can bring the app forward. Tests replace the question and the shared folder.
+    @MainActor static var confirm: (CaptureIntent, IntentDialog) async throws -> Void = { intent, question in
+        #if compiler(>=6.2)
+            if #available(iOS 26, *) {
+                try await intent.continueInForeground(question, alwaysConfirm: true)
+            } else {
+                try await intent.requestToContinueInForeground(question)
+            }
+        #else
+            try await intent.requestToContinueInForeground(question)
+        #endif
+    }
+    @MainActor static var folder: () throws -> URL = { try Draft.folder }
+
     @MainActor func perform() async throws -> some IntentResult {
         let movie = Recording.isMovie(type: screenshot.type, filename: screenshot.filename)
         let question: IntentDialog =
             movie
             ? "Open ShotPrompt and attach four still frames from this recording?"
             : "Open ShotPrompt and attach this screenshot to a prompt?"
-        #if compiler(>=6.2)
-            if #available(iOS 26, *) {
-                try await continueInForeground(question, alwaysConfirm: true)
-            } else {
-                try await requestToContinueInForeground(question)
-            }
-        #else
-            try await requestToContinueInForeground(question)
-        #endif
-        try await Self.importCapture(
-            screenshot, returnApp: returnApp, defaults: Draft.defaults, folder: { try Draft.folder })
+        try await Self.confirm(self, question)
+        try await Self.importCapture(screenshot, returnApp: returnApp, defaults: Draft.defaults, folder: Self.folder)
         NotificationCenter.default.post(name: .captureReady, object: nil)
         return .result()
     }

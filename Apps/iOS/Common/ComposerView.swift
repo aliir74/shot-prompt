@@ -8,20 +8,26 @@ private enum Sheet: String, Identifiable {
     var id: String { rawValue }
 }
 
+private let canvas = Color(red: 0.067, green: 0.071, blue: 0.075)
+private let lime = Color(red: 0.8, green: 0.984, blue: 0.376)
+
 struct ComposerView: View {
     @ObservedObject var composer: Composer
     var close: (() -> Void)?
     @Environment(\.openURL) var openURL
     @State private var sheet: Sheet?
-    @State private var photos: [PhotosPickerItem] = []
     @State private var page = 0
     @State private var typing = false
-    @ScaledMetric(relativeTo: .body) private var editorHeight = 86
+    @ScaledMetric private var editorHeight: CGFloat
+
+    init(composer: Composer, close: (() -> Void)? = nil) {
+        self.composer = composer
+        self.close = close
+        _editorHeight = ScaledMetric(wrappedValue: 86, relativeTo: .body)
+    }
 
     private var locked: Bool { composer.busy || composer.importing || composer.draft.submittedTo != nil }
     private var images: [Data] { composer.draft.images }
-    private let canvas = Color(red: 0.067, green: 0.071, blue: 0.075)
-    private let lime = Color(red: 0.8, green: 0.984, blue: 0.376)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -74,7 +80,7 @@ struct ComposerView: View {
         .onChange(of: composer.draft.gallery) { old, gallery in
             page = gallery.page(after: old, current: page)
         }
-        .onChange(of: photos) { _, items in importPhotos(items) }
+        .onChange(of: composer.picked) { _, items in composer.importPhotos(items) }
     }
 
     private var header: some View {
@@ -353,23 +359,11 @@ struct ComposerView: View {
 
     private func addPhotos(symbol: String) -> some View {
         PhotosPicker(
-            selection: $photos, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
+            selection: $composer.picked, maxSelectionCount: max(1, PhoneShot.maxImages - images.count),
             selectionBehavior: .ordered, matching: .any(of: [.images, .videos])
         ) {
             Label("Add photos or recordings", systemImage: symbol)
         }
-    }
-
-    private func importPhotos(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        composer.importMedia(
-            items.map { item in
-                MediaSelection(
-                    types: item.supportedContentTypes,
-                    photo: { try await item.loadTransferable(type: Data.self) },
-                    movie: { try await item.loadTransferable(type: Recording.self) })
-            }
-        ) { photos = [] }
     }
 
     private func extract(_ data: Data) {
@@ -377,8 +371,8 @@ struct ComposerView: View {
             try await Task.detached {
                 let request = VNRecognizeTextRequest()
                 try VNImageRequestHandler(data: data).perform([request])
-                return request.results?.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-                    ?? ""
+                guard let lines = request.results else { return "" }
+                return lines.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
             }.value
         }
     }
@@ -511,6 +505,14 @@ private struct PhotoPreview: View {
     }
 }
 
+// What the importer needs from a picked photo or recording.
+protocol PickedMedia {
+    var supportedContentTypes: [UTType] { get }
+    func loadTransferable<T: Transferable>(type: T.Type) async throws -> T?
+}
+
+extension PhotosPickerItem: PickedMedia {}
+
 struct MediaSelection {
     let types: [UTType]
     let photo: @MainActor () async throws -> Data?
@@ -538,6 +540,19 @@ extension Composer {
                 if draftID == draft.id { self.error = error.localizedDescription }
             }
         }
+    }
+
+    @discardableResult
+    func importPhotos(_ items: [some PickedMedia]) -> Task<Void, Never>? {
+        guard !items.isEmpty else { return nil }
+        return importMedia(
+            items.map { item in
+                MediaSelection(
+                    types: item.supportedContentTypes,
+                    photo: { try await item.loadTransferable(type: Data.self) },
+                    movie: { try await item.loadTransferable(type: Recording.self) })
+            }
+        ) { self.picked = [] }
     }
 
     @discardableResult

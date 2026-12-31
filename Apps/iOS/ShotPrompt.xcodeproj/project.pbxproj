@@ -139,9 +139,96 @@
 			path = "Tests/PhoneTests.swift";
 			sourceTree = "<group>";
 		};
+		FADE00000000000000000004 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Tests/ControlTests.swift";
+			sourceTree = "<group>";
+		};
+		FADE00000000000000000005 = {
+			isa = PBXBuildFile;
+			fileRef = FADE00000000000000000004;
+		};
+		FADE00000000000000000006 = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Tests/TestHost.swift";
+			sourceTree = "<group>";
+		};
+		FADE00000000000000000007 = {
+			isa = PBXBuildFile;
+			fileRef = FADE00000000000000000006;
+		};
+		FADE00000000000000000008 = {
+			isa = PBXSourcesBuildPhase;
+			files = (FADE00000000000000000007, );
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FADE00000000000000000009 = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.application";
+			path = "PhoneTestHost.app";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		FADE0000000000000000000A = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Tests/TestHost-Info.plist";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SHOT_BUNDLE).testhost";
+				SKIP_INSTALL = YES;
+			};
+		};
+		FADE0000000000000000000B = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Tests/TestHost-Info.plist";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SHOT_BUNDLE).testhost";
+				SKIP_INSTALL = YES;
+			};
+		};
+		FADE0000000000000000000C = {
+			isa = XCConfigurationList;
+			buildConfigurations = (FADE0000000000000000000A, FADE0000000000000000000B, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FADE0000000000000000000D = {
+			isa = PBXNativeTarget;
+			name = PhoneTestHost;
+			productName = PhoneTestHost;
+			productReference = FADE00000000000000000009;
+			productType = "com.apple.product-type.application";
+			buildPhases = (FADE00000000000000000008, );
+			buildRules = ();
+			dependencies = ();
+			buildConfigurationList = FADE0000000000000000000C;
+		};
+		FADE0000000000000000000E = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DC76E9F0C0006E8F919E0C51;
+			proxyType = 1;
+			remoteGlobalIDString = FADE0000000000000000000D;
+			remoteInfo = PhoneTestHost;
+		};
+		FADE0000000000000000000F = {
+			isa = PBXTargetDependency;
+			target = FADE0000000000000000000D;
+			targetProxy = FADE0000000000000000000E;
+		};
 		BC7EB76B251822782DA55566 = {
 			isa = PBXGroup;
-			children = (7FF2D06880602B141DE867DA, FADE00000000000000000001, );
+			children = (7FF2D06880602B141DE867DA, FADE00000000000000000004, FADE00000000000000000006, FADE00000000000000000001, );
 			name = Tests;
 			sourceTree = "<group>";
 		};
@@ -399,7 +486,7 @@
 		};
 		BB25B397FFB60B21EADEF581 = {
 			isa = PBXSourcesBuildPhase;
-			files = (868F947B5F334E2D89A5B0E7, F00D00000000000000000000, F00D00000000000000000001, F00D00000000000000000002, F00D00000000000000000003, 129AD8C93A4B281FEB21031C, 0A39DE57883342D4CC0DD45C, 426907BD37D755E903513489, CAB14B076974CF6AE2C27218, 9E42616F39289911FC5DC95E, CC4F76B9D6940BB59188727D, );
+			files = (868F947B5F334E2D89A5B0E7, FADE00000000000000000005, F00D00000000000000000000, F00D00000000000000000001, F00D00000000000000000002, F00D00000000000000000003, 129AD8C93A4B281FEB21031C, 0A39DE57883342D4CC0DD45C, 426907BD37D755E903513489, CAB14B076974CF6AE2C27218, 9E42616F39289911FC5DC95E, CC4F76B9D6940BB59188727D, );
 			buildActionMask = 2147483647;
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -410,6 +497,8 @@
 				CODE_SIGN_ENTITLEMENTS = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SHOT_BUNDLE).tests";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PhoneTestHost.app/PhoneTestHost";
+				BUNDLE_LOADER = "$(TEST_HOST)";
 				SKIP_INSTALL = YES;
 			};
 		};
@@ -420,6 +509,8 @@
 				CODE_SIGN_ENTITLEMENTS = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SHOT_BUNDLE).tests";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PhoneTestHost.app/PhoneTestHost";
+				BUNDLE_LOADER = "$(TEST_HOST)";
 				SKIP_INSTALL = YES;
 			};
 		};
@@ -437,12 +528,12 @@
 			productType = "com.apple.product-type.bundle.unit-test";
 			buildPhases = (BB25B397FFB60B21EADEF581, FADE00000000000000000003, );
 			buildRules = ();
-			dependencies = ();
+			dependencies = (FADE0000000000000000000F, );
 			buildConfigurationList = A0AEF324D75C28B8B04D51A4;
 		};
 		D83A561CD747EDCF660E3076 = {
 			isa = PBXGroup;
-			children = (2AB32B6672D69B66A0CB4A10, B550101932A106D660B97DAC, E9EF4BBC41A5A0151958F2DF, );
+			children = (2AB32B6672D69B66A0CB4A10, B550101932A106D660B97DAC, E9EF4BBC41A5A0151958F2DF, FADE00000000000000000009, );
 			name = Products;
 			sourceTree = "<group>";
 		};
@@ -491,7 +582,7 @@
 			productRefGroup = D83A561CD747EDCF660E3076;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (DB63F459AFF0F2C3A391D3BC, F94E0DD872148C05C80CF6F3, B2C021A003B237CA7B0F60E5, );
+			targets = (DB63F459AFF0F2C3A391D3BC, F94E0DD872148C05C80CF6F3, B2C021A003B237CA7B0F60E5, FADE0000000000000000000D, );
 		};
 	};
 	rootObject = DC76E9F0C0006E8F919E0C51;
