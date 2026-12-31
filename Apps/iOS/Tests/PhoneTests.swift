@@ -15,7 +15,7 @@ final class PhoneTests: XCTestCase {
         // One second of four increasingly bright gray frames, 2048x160, rotated 90 degrees.
         let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
         for limit in [2, 4] {
-            let frames = try await Recording.frames(from: url, limit: limit)
+            let frames = try await Recording.prepare(from: url, limit: limit).frames
             XCTAssertEqual(frames.count, limit)
             var previous = -1
             for frame in frames {
@@ -33,6 +33,35 @@ final class PhoneTests: XCTestCase {
                 previous = value
             }
         }
+    }
+
+    func testLargeVideoStillOffersFrames() async throws {
+        let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        let copy = try Recording.copy(url)
+        let file = try FileHandle(forWritingTo: copy.url)
+        // The file alone fits. The first frame pushes the request past the cap.
+        let size = PhoneShot.maxBytes / 4 * 3 - 1024
+        XCTAssertTrue(Recording.fits(frames: [], videoSizes: [size]))
+        try file.truncate(atOffset: UInt64(size))
+        try file.close()
+        let result = try await copy.consume(limit: 1)
+        XCTAssertEqual(result.frames.count, 1)
+        XCTAssertNil(result.original)
+        XCTAssertFalse(result.unsupportedFormat)
+    }
+
+    func testOversizedUnsupportedVideoStillExplainsTheFormat() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("0000ftyp3gp40000".utf8).write(to: url)
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: UInt64(PhoneShot.maxBytes + 1))
+        try file.close()
+        let previews = [Data([1])]
+        let result = try Recording.prepared(frames: previews, from: url)
+        XCTAssertTrue(result.unsupportedFormat)
+        XCTAssertNil(result.original)
+        XCTAssertEqual(result.frames, previews)
     }
 
     func testRecordingReservesSpaceForLaterSelections() {
@@ -638,6 +667,8 @@ extension PhoneTests {
         let cases: [(PhoneRoute, Int, String, String, Bool)] = [
             (.send, 400, #"{"message":"missing project"}"#, "missing project", true),
             (.send, 400, "", "Select the destination again and check your attachments.", true),
+            (.sendVideo, 404, "", "Update ShotPrompt on the Mac or turn off video to send still frames.", true),
+            (.sendVideo, 400, "", "Select the destination again and check your attachments.", true),
             (.send, 401, "", "The Mac rejected the token. Check Settings.", false),
             (.models, 404, "", "Update ShotPrompt on the Mac and check that it uses t3-dispatch.", false),
             (.status, 404, #"{"message":"unknown shot"}"#, "unknown shot", false),
@@ -1037,6 +1068,74 @@ extension PhoneTests {
         )
     }
 
+    @MainActor func testLargeCombinationStaysEditableBeforeWritingOrSending() async throws {
+        let (composer, folder, _) = try sendingComposer { _ in
+            XCTFail("Sent oversized videos")
+            throw URLError(.badURL)
+        }
+        let clip = Recording.Import(frames: [Data([1])], original: Data(count: PhoneShot.maxBytes / 2))
+        for _ in 0..<2 {
+            composer.draft.append(clip)
+            composer.includeVideo(try XCTUnwrap(composer.draft.clips?.last?.id)).wrappedValue = true
+        }
+        await composer.send()
+        XCTAssertTrue(composer.error?.contains("25 MB") == true)
+        XCTAssertNil(composer.draft.submittedTo)
+        XCTAssertTrue(try Draft.saved(in: folder).isEmpty)
+    }
+
+    @MainActor func testOriginalRequiresConsentAndKeepsItsBytesOnRetry() async throws {
+        let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
+        let bytes = try Data(contentsOf: url)
+        var attempts: [UUID] = []
+        let (composer, folder, _) = try sendingComposer { request in
+            XCTAssertEqual(request.url?.path, "/v1/send-video")
+            let shot = try JSONDecoder().decode(PhoneShot.self, from: XCTUnwrap(request.httpBody))
+            XCTAssertEqual(shot.videos, [bytes])
+            XCTAssertEqual(shot.images.count, 2)
+            attempts.append(shot.id)
+            if attempts.count == 1 { throw URLError(.timedOut) }
+            return try Self.reply(request, .sent)
+        }
+        composer.draft.append(try await Recording.prepare(from: url, limit: 2))
+        XCTAssertNil(composer.draft.videos)
+        let toggle = composer.includeVideo(try XCTUnwrap(composer.draft.clips?.first?.id))
+        toggle.wrappedValue = true
+        XCTAssertTrue(toggle.wrappedValue)
+        await composer.send()
+        toggle.wrappedValue = false
+        let saved = try Draft.read(composer.draft.file(in: folder))
+        XCTAssertEqual(saved.videos, [bytes])
+        composer.draft = saved
+        await composer.send()
+        XCTAssertEqual(attempts, [saved.id, saved.id])
+        XCTAssertEqual(composer.receipt?.state, .sent)
+    }
+
+    @MainActor func testRemovingPreviewDropsOnlyItsOriginalAndStaleToggleCannotSelectAnother() throws {
+        let composer = Composer(connection: nil)
+        let a = Data([1])
+        let b = Data([2])
+        composer.draft.append(.init(frames: [a, a], original: a))
+        var next = Draft()
+        next.append(.init(frames: [b], original: b))
+        var textOnly = Draft(prompt: "typing")
+        textOnly.appendCapture(next)
+        XCTAssertEqual(textOnly.clips?.first?.frames, 0..<1)
+        composer.draft.appendCapture(next)
+        let old = composer.includeVideo(try XCTUnwrap(composer.draft.clips?.first?.id))
+        old.wrappedValue = true
+        XCTAssertEqual(composer.draft.videos, [a])
+        composer.draft.removeImage(b, at: 0)
+        XCTAssertEqual(composer.draft.images, [a, a, b])
+        composer.draft.removeImage(a, at: 0)
+        old.wrappedValue = true
+        XCTAssertFalse(old.wrappedValue)
+        XCTAssertNil(composer.draft.videos)
+        XCTAssertEqual(composer.draft.clips?.first?.frames, 1..<2)
+        XCTAssertEqual(composer.draft.clips?.first?.original, b)
+    }
+
     @MainActor func testLostReplyRetriesSavedShotAndPollsSameID() async throws {
         var sent: [UUID] = []
         let (composer, folder, defaults) = try sendingComposer { request in
@@ -1159,7 +1258,8 @@ extension PhoneTests {
             ], into: composer)
         XCTAssertFalse(composer.importing)
         XCTAssertEqual(composer.error, "Share UTF-8 text or an image.")
-        XCTAssertTrue(composer.notice?.contains("No video or audio") == true)
+        XCTAssertEqual(composer.draft.clips?.first?.original, try Data(contentsOf: url))
+        XCTAssertNil(composer.draft.videos)
         XCTAssertEqual(composer.draft.context.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, ["Page one"])
         XCTAssertEqual(composer.draft.images.count, 4)
         for (index, bytes) in composer.draft.images.enumerated() {
@@ -1193,7 +1293,7 @@ extension PhoneTests {
         XCTAssertEqual(composer.draft.prompt, "  Hello  ")
     }
 
-    @MainActor func testCaptureIntentSavesOnlyPreparedImagesAndConsumesSourceOnce() async throws {
+    @MainActor func testCaptureIntentKeepsOriginalOptionalAndConsumesSourceOnce() async throws {
         defer { CaptureIntent.source = nil }
         let url = try XCTUnwrap(Bundle(for: PhoneTests.self).url(forResource: "levels", withExtension: "mp4"))
         let png = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20)).pngData { _ in }
@@ -1212,6 +1312,8 @@ extension PhoneTests {
             XCTAssertNil(data.range(of: Data("md.obsidian".utf8)))
             let saved = try Draft.read(file)
             XCTAssertEqual(saved.images.count, index == 0 ? 1 : 4)
+            XCTAssertEqual(saved.clips?.first?.original, index == 0 ? nil : try Data(contentsOf: url))
+            XCTAssertNil(saved.videos)
             XCTAssertTrue(saved.images.allSatisfy { $0.starts(with: [0xff, 0xd8]) })
             ShotPromptApp.consumeCapture(composer: composer, defaults: defaults) { folder }
             XCTAssertNil(defaults.string(forKey: "capture"))
@@ -1257,6 +1359,7 @@ extension PhoneTests {
         draft.context = ["Shared page", "More context"]
         draft.images = [Data([1])]
         let file = draft.file(in: folder)
+        draft.append(.init(frames: [Data([2])], original: Data(count: 2_000_000)))
         try draft.save(in: folder)
         let first = SavedRow.summary(file)
         XCTAssertEqual(first.title, draft.prompt)
@@ -1644,7 +1747,8 @@ extension PhoneTests {
         XCTAssertEqual(finished, 1)
         XCTAssertEqual(composer.draft.images.count, 4)
         XCTAssertEqual(composer.draft.images.last, try Draft.jpeg(png))
-        XCTAssertTrue(composer.notice?.contains("No video or audio") == true)
+        XCTAssertEqual(composer.draft.clips?.first?.original, try Data(contentsOf: url))
+        XCTAssertNil(composer.draft.videos)
         XCTAssertFalse(FileManager.default.fileExists(atPath: recording.url.path))
     }
 
@@ -1870,14 +1974,20 @@ extension PhoneTests {
         let receiver = try Receiver(address: "fixture.invalid", token: "fixture")
         // Base64 and JSON quotes take the encoded body over the limit.
         let input = Data(count: PhoneShot.maxBytes * 3 / 4)
-        do {
-            let _: PhoneReceipt = try await receiver.call(.send, input) { _ in
-                XCTFail("Oversize body reached transport")
-                throw URLError(.badURL)
+        for route in [PhoneRoute.send, .sendVideo] {
+            do {
+                let _: PhoneReceipt = try await receiver.call(route, input) { _ in
+                    XCTFail("Oversize body reached transport")
+                    throw URLError(.badURL)
+                }
+                XCTFail("Expected a local rejection")
+            } catch let rejection as Rejection {
+                XCTAssertEqual(
+                    rejection.message,
+                    route == .send
+                        ? "Remove an attachment to fit the 25 MB request limit."
+                        : "Trim the video or turn it off to fit the 25 MB request limit.")
             }
-            XCTFail("Expected a local rejection")
-        } catch let rejection as Rejection {
-            XCTAssertEqual(rejection.message, "Remove an attachment to fit the 25 MB request limit.")
         }
     }
 }

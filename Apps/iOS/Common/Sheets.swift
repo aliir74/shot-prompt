@@ -244,8 +244,18 @@ struct SavedSheet: View {
 }
 
 struct SavedRow: View {
+    // Visible rows load concurrently. Don't decode full movies just to show a title.
+    private struct Summary: Decodable {
+        let prompt: String
+        let context: [String]
+        let submittedTo: URL?
+        let target: Destination?
+    }
+
     nonisolated static func summary(_ file: URL) -> (title: String, detail: String) {
-        guard let draft = try? Draft.read(file) else { return ("Unreadable draft", "") }
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
+            let draft = try? PropertyListDecoder().decode(Summary.self, from: data)
+        else { return ("Unreadable draft", "") }
         let title = draft.prompt.isEmpty ? draft.context.first ?? "Shared images" : draft.prompt
         let detail = [
             draft.submittedTo == nil ? "Draft" : "Check send", draft.target?.title,

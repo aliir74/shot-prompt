@@ -46,10 +46,14 @@ final class PhoneRoutingTests: XCTestCase {
         let target = Destination(id: "fixture", title: "New", detail: "Work", thread: "a", environment: "work")
         let shot = PhoneShot(id: UUID(), target: target, prompt: "-example", images: [], model: nil)
         let image = home.appendingPathComponent("image.png")
-        let result = phone.send(shot, [image], "/demo")
+        let movie = home.appendingPathComponent("clip.mov")
+        let result = phone.send(shot, [image, movie], "/demo")
         XCTAssertTrue(result.ok)
         XCTAssertEqual(
             result.output.components(separatedBy: "\n"),
-            ["--thread", "a", "--environment", "work", "--cwd", "/demo", "--image", image.path, "--", "-example"])
+            [
+                "--thread", "a", "--environment", "work", "--cwd", "/demo", "--image", image.path, "--media",
+                movie.path, "--", "-example",
+            ])
     }
 }

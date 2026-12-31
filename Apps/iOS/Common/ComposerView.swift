@@ -146,7 +146,7 @@ struct ComposerView: View {
         VStack(spacing: 14) {
             Image(systemName: "laptopcomputer").font(.largeTitle).foregroundStyle(lime)
             Text("Connect your Mac").font(.title2.bold())
-            Text("Send screenshots, recording frames, links and notes to a new or existing T3 thread.")
+            Text("Send screenshots, recordings, links and notes to a new or existing T3 thread.")
                 .foregroundStyle(.secondary)
             Button("Set up connection") { sheet = .connection }
                 .buttonStyle(.borderedProminent).foregroundStyle(.black)
@@ -177,7 +177,7 @@ struct ComposerView: View {
                 let data = images[index]
                 VStack(spacing: 10) {
                     Button("Remove image \(index + 1)", systemImage: "xmark") {
-                        composer.draft.images.remove(data, at: index)
+                        composer.draft.removeImage(data, at: index)
                     }.disabled(locked)
                     Spacer(minLength: 0)
                     Button("Expand", systemImage: "arrow.up.left.and.arrow.down.right") { sheet = .preview }
@@ -235,6 +235,31 @@ struct ComposerView: View {
                         composer.error = nil
                         await composer.refresh()
                     }
+                }
+            }
+        }
+        if let clips = composer.draft.clips {
+            ForEach(Array(clips.enumerated()), id: \.element.id) { index, clip in
+                if let video = clip.original {
+                    Toggle(isOn: composer.includeVideo(clip.id)) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(clips.count == 1 ? "Include original video" : "Include video \(index + 1)")
+                                .font(.subheadline.weight(.medium))
+                            Text(
+                                clip.include
+                                    ? "Includes audio and metadata · \(video.count.formatted(.byteCount(style: .file)))"
+                                    : "Still frames only · No audio"
+                            )
+                            .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.disabled(locked).padding(.horizontal, 8)
+                } else {
+                    Label(
+                        clip.unsupportedFormat
+                            ? "Still frames only. Export the video as a compatible MOV or MP4."
+                            : "Still frames only. Trim the video to fit the 25 MB limit.", systemImage: "film"
+                    )
+                    .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -672,10 +697,9 @@ extension Composer {
                 if !item.types.contains(.livePhoto), item.types.contains(where: { $0.conforms(to: .movie) }) {
                     let slots = Recording.slots(used: draft.images.count, reserving: items.count - index - 1)
                     guard let recording = try await item.movie() else { throw Problem("Could not load recording.") }
-                    let frames = try await recording.consume(limit: slots)
+                    let capture = try await recording.consume(limit: slots)
                     guard draftID == draft.id else { return }
-                    draft.images += frames
-                    notice = "Only still frames will be sent. No video or audio."
+                    draft.append(capture)
                 } else {
                     guard let data = try await item.photo() else { throw Problem("Could not load photo.") }
                     guard draftID == draft.id else { return }

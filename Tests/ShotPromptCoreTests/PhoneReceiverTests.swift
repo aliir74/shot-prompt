@@ -121,6 +121,38 @@ final class PhoneReceiverTests: XCTestCase {
         XCTAssertTrue(sent.isEmpty)
     }
 
+    func testVideoNeedsExplicitRouteAndSurvivesDispatchOnly() throws {
+        let target = try targets()[0]
+        let mp4 = Data("\0\0\0 ftypisom0000".utf8)
+        let mov = Data("\0\0\0 ftypqt  0000".utf8)
+        let id = UUID()
+        func request(_ videos: [Data]?) -> PhoneShot {
+            PhoneShot(id: id, target: target, prompt: "", images: [image, image], model: nil, videos: videos)
+        }
+        for invalid in [nil, [], [Data()], [Data("0000ftypheic0000".utf8)], [mp4, mov, mp4]] as [[Data]?] {
+            XCTAssertEqual(post(.sendVideo, request(invalid)).status, 400)
+        }
+        let shot = request([mp4, mov])
+        XCTAssertEqual(post(.send, shot).status, 400)
+        XCTAssertTrue(sent.isEmpty)
+        receiver = PhoneReceiver(
+            directory: directory, machine: "Mac", threads: { _ in [] }, models: { _ in "" },
+            send: { [unowned self] shot, files, root in
+                XCTAssertEqual(files.map(\.pathExtension).suffix(2), ["mp4", "mov"])
+                XCTAssertEqual(try? files.suffix(2).map { try Data(contentsOf: $0) }, [mp4, mov])
+                sent.append((shot, files, root))
+                return (true, "")
+            })
+        XCTAssertEqual(post(.sendVideo, shot).status, 202)
+        spin { self.post(.status, id).status == 200 }
+        XCTAssertEqual(post(.sendVideo, shot).status, 200)
+        XCTAssertEqual(post(.sendVideo, request([mov])).status, 400)
+        XCTAssertEqual(sent.count, 1)
+        let files = try XCTUnwrap(sent.first?.1)
+        spin { files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) } }
+        XCTAssertEqual(files.count, 4)
+    }
+
     func testImageWithoutCaption() throws {
         for target in try targets().suffix(2) {
             let shot = PhoneShot(id: UUID(), target: target, prompt: "", images: [image], model: nil)

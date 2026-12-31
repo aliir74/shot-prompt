@@ -119,15 +119,23 @@ struct Receiver: Codable, Equatable {
         request.httpMethod = "POST"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let data = try JSONEncoder().encode(input)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let data = try encoder.encode(input)
         guard data.count <= PhoneShot.maxBytes else {
-            throw Rejection(message: "Remove an attachment to fit the 25 MB request limit.")
+            throw Rejection(
+                message: route == .sendVideo
+                    ? "Trim the video or turn it off to fit the 25 MB request limit."
+                    : "Remove an attachment to fit the 25 MB request limit.")
         }
         request.httpBody = data
         let (body, response) = try await perform(request, transport: transport)
         guard let http = response as? HTTPURLResponse else { throw Problem("The receiver did not answer.") }
         guard (200...299).contains(http.statusCode) else {
-            if http.statusCode == 400 && route == .send {
+            if route == .sendVideo && http.statusCode == 404 {
+                throw Rejection(message: "Update ShotPrompt on the Mac or turn off video to send still frames.")
+            }
+            if http.statusCode == 400 && (route == .send || route == .sendVideo) {
                 throw Rejection(
                     message: (try? JSONDecoder().decode(Failure.self, from: body))?.message
                         ?? "Select the destination again and check your attachments.")

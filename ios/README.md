@@ -14,7 +14,11 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 SHOT_BUNDLE = com.example.shotprompt
 ```
 
-To use a screen recording, stop recording in Control Center, then share the clip from Photos or select it in the composer. ShotPrompt samples up to four still frames in order, reserving space for other selections. Review the frames before sending. Only the JPEGs reach T3. The clip and audio stay on the phone.
+To use a screen recording, stop recording in Control Center, then share the clip from Photos or select it in the composer. ShotPrompt samples up to four still frames in order, reserving space for other selections. Review the frames before sending. By default only the JPEGs reach T3.
+
+Turn on **Include original video** to also send the MOV or MP4 file, including any sound and metadata such as location. Each video has its own switch. Removing any frame discards the associated original from the draft. Share the clip again to restore it. Saved drafts keep available originals and your choices on this iPhone until you send or delete the draft.
+
+The 25 MB request limit includes the frames, video and base64 encoding. Trim larger recordings or leave the switch off. Video needs an updated Mac receiver and a `t3-dispatch` that accepts `--media` and uploads the file to T3. The selected agent may need a video tool to inspect it.
 
 The composer accepts up to four images, web URLs, UTF-8 text and selectable PDF text. It downsamples photos to at most 3000 pixels on the long side and sends JPEGs without location metadata. Swipe between images. Tap an image to expand it, the text icon to extract text on the device, or the × to remove the current image. Shared web links keep page IDs (`id` and `page`) and YouTube video, playlist and time parameters. They omit credentials, other query parameters and fragments. Shared plain text is sent as supplied. Review each item before sending. The prompt plus context is limited to 64 KB and the encoded request to 25 MB.
 
@@ -44,7 +48,7 @@ To recreate the helper, run `python3 scripts/make-shortcut.py --capture return -
 
 ### Receiver API
 
-All native endpoints use authenticated JSON POSTs. `/v1/environments` returns the configured receiver URLs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), and `/v1/status` takes its UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary images after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
+All native endpoints use authenticated JSON POSTs. `/v1/environments` returns the configured receiver URLs. `/v1/destinations` accepts a search string (empty for recent items), `/v1/models` takes a project ID, `/v1/send` takes a [PhoneShot](../Shared/ShotPromptKit/PhoneAPI.swift), `/v1/send-video` takes the same payload with an array of original videos, and `/v1/status` takes the request UUID. Receipt files under Application Support/ShotPrompt/Receipts store a digest of the request, the outcome and optional T3 link. The Mac removes temporary attachments after dispatch. It keeps receipts so an old draft cannot repeat a send. Keep the receiver token private. It authorizes thread searches and agent requests. Use HTTPS over the tailnet.
 
 ## Original Shortcut
 

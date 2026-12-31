@@ -23,7 +23,10 @@ public func dispatch(
     var arguments = modelArguments(modelChoice, thread: thread, executable: executable)
     arguments += threadArguments(thread: thread, environment: threadEnvironment)
     arguments += ["--cwd", cwd]
-    for image in images { arguments += ["--image", image.path] }
+    for file in images {
+        let video = ["mov", "mp4"].contains(file.pathExtension.lowercased())
+        arguments += [video ? "--media" : "--image", file.path]
+    }
     if prompt.hasPrefix("-") && listsLinkedThreads(dispatchBin: executable) {
         arguments.append("--")
     }

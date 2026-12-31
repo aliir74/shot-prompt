@@ -75,6 +75,17 @@ final class Composer: ObservableObject {
             && PhoneShot.hasContent(prompt: draft.prompt, images: draft.images)
     }
 
+    func includeVideo(_ id: UUID) -> Binding<Bool> {
+        Binding(
+            get: { self.draft.clips?.first { $0.id == id }?.include ?? false },
+            set: { value in
+                guard !self.busy, self.draft.submittedTo == nil,
+                    let index = self.draft.clips?.firstIndex(where: { $0.id == id })
+                else { return }
+                self.draft.clips?[index].include = value
+            })
+    }
+
     func connect(_ value: Receiver?) {
         let sameConnection = connection?.matches(value?.url) == true && connection?.token == value?.token
         connection = value
@@ -273,7 +284,7 @@ final class Composer: ObservableObject {
             return
         }
         var merged = draft
-        merged.images += incoming.images
+        merged.appendCapture(incoming)
         // Save the combined draft before retiring the intent's temporary copy.
         try merged.save(in: url.deletingLastPathComponent())
         draft = merged
@@ -348,7 +359,15 @@ final class Composer: ObservableObject {
         defer { busy = false }
         let shot = PhoneShot(
             id: draft.id, target: target, prompt: draft.message,
-            images: draft.images, model: draft.model)
+            images: draft.images, model: draft.model, videos: draft.videos)
+        // Reject oversized combinations before building a large plist and
+        // base64 request in the memory-constrained Share Extension.
+        if let videos = shot.videos,
+            !Recording.fits(frames: shot.images, videoSizes: videos.map(\.count))
+        {
+            error = "Trim the video or turn it off to fit the 25 MB request limit."
+            return
+        }
         let previous = draft.submittedTo
         draft.submittedTo = receiver.url
         guard store() else {
@@ -358,7 +377,8 @@ final class Composer: ObservableObject {
         let submitted = draft
         do {
             // Reuse the immutable submission and UUID after a lost response.
-            var result: PhoneReceipt = try await receiver.call(.send, shot, transport: transport)
+            var result: PhoneReceipt = try await receiver.call(
+                shot.videos == nil ? .send : .sendVideo, shot, transport: transport)
             for _ in 0..<10 where result.state == .pending {
                 try await Task.sleep(for: .milliseconds(600))
                 result = try await receiver.call(.status, shot.id, transport: transport)

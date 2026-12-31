@@ -140,7 +140,7 @@ struct CaptureIntent: ForegroundContinuableIntent {
         let movie = Recording.isMovie(type: screenshot.type, filename: screenshot.filename)
         let question: IntentDialog =
             movie
-            ? "Open ShotPrompt and attach four still frames from this recording?"
+            ? "Open ShotPrompt to choose still frames or include the original recording?"
             : "Open ShotPrompt and attach this screenshot to a prompt?"
         try await Self.confirm(self, question)
         try await Self.importCapture(screenshot, returnApp: returnApp, defaults: Draft.defaults, folder: Self.folder)
@@ -160,13 +160,13 @@ struct CaptureIntent: ForegroundContinuableIntent {
         defer { if !saved, Self.source?.id == draft.id { Self.source = nil } }
         if movie {
             if let url = screenshot.fileURL {
-                draft.images = try await Recording.frames(from: url, limit: PhoneShot.maxImages)
+                draft.append(try await Recording.prepare(from: url, limit: PhoneShot.maxImages))
             } else {
                 let ext = screenshot.type?.preferredFilenameExtension ?? (screenshot.filename as NSString).pathExtension
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                     .appendingPathExtension(ext.isEmpty ? "mov" : ext)
                 try screenshot.data.write(to: url, options: .atomic)
-                draft.images = try await Recording(url: url).consume(limit: PhoneShot.maxImages)
+                draft.append(try await Recording(url: url).consume(limit: PhoneShot.maxImages))
             }
         } else {
             try draft.addImage(screenshot.data)
