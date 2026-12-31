@@ -9,6 +9,48 @@ struct Draft: Codable, Identifiable {
     var id = UUID()
     var prompt = ""
     var images: [Data] = []
+    // Optional for drafts saved before video support. Keep consent on the
+    // individual clip, so adding a second movie never opts it in by accident.
+    struct Clip: Codable, Identifiable {
+        var id = UUID()
+        var frames: Range<Int>
+        let original: Data?
+        var include = false
+    }
+    var clips: [Clip]?
+    var videos: [Data]? {
+        let enabled = (clips ?? []).filter(\.include).compactMap(\.original)
+        return enabled.isEmpty ? nil : enabled
+    }
+
+    mutating func append(_ recording: Recording.Import) {
+        let start = images.count
+        images += recording.frames
+        clips = (clips ?? []) + [Clip(frames: start..<images.count, original: recording.original)]
+    }
+
+    mutating func appendCapture(_ incoming: Draft) {
+        for var clip in incoming.clips ?? [] {
+            clip.frames = (clip.frames.lowerBound + images.count)..<(clip.frames.upperBound + images.count)
+            clips = (clips ?? []) + [clip]
+        }
+        images += incoming.images
+    }
+
+    mutating func removeImage(_ data: Data, at index: Int) {
+        guard images.indices.contains(index), images[index] == data else { return }
+        images.remove(at: index)
+        // Removing even one preview must also exclude that moment from the upload.
+        clips = clips?.compactMap { clip in
+            if clip.frames.contains(index) { return nil }
+            var updated = clip
+            if index < clip.frames.lowerBound {
+                updated.frames = (clip.frames.lowerBound - 1)..<(clip.frames.upperBound - 1)
+            }
+            return updated
+        }
+    }
+
     var context: [String] = []
     var target: Destination?
     var model: [String: String]?
@@ -157,12 +199,17 @@ struct Recording: Transferable {
         return Recording(url: url)
     }
 
-    func consume(limit: Int) async throws -> [Data] {
-        defer { try? FileManager.default.removeItem(at: url) }
-        return try await Self.frames(from: url, limit: limit)
+    struct Import {
+        let frames: [Data]
+        let original: Data?
     }
 
-    static func frames(from url: URL, limit: Int) async throws -> [Data] {
+    func consume(limit: Int) async throws -> Import {
+        defer { try? FileManager.default.removeItem(at: url) }
+        return try await Self.prepare(from: url, limit: limit)
+    }
+
+    static func prepare(from url: URL, limit: Int) async throws -> Import {
         guard limit > 0 else { throw Problem("Remove an image to make room for recording frames.") }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -187,6 +234,12 @@ struct Recording: Transferable {
             guard CGImageDestinationFinalize(output) else { throw Problem("Could not prepare recording frames.") }
             frames.append(data as Data)
         }
-        return frames
+        // Larger movies cannot fit even before the JPEGs and JSON envelope.
+        // Never load an unbounded recording into the Share Extension.
+        guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            size <= PhoneShot.maxBytes / 4 * 3
+        else { return Import(frames: frames, original: nil) }
+        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+        return Import(frames: frames, original: PhoneShot.videoExtension(bytes) == nil ? nil : bytes)
     }
 }

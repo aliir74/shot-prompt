@@ -245,6 +245,17 @@ final class ControlTests: XCTestCase {
         try await screen.wait("closed sheet") { screen.sheet == nil }
     }
 
+    @MainActor func testVideoChoicesPresentAudioAndUnavailableStates() async throws {
+        let (composer, _) = try composer(connected: false)
+        composer.draft.append(.init(frames: [Self.image], original: Data([1])))
+        let screen = try show(ComposerView(composer: composer))
+        try await screen.wait("video switch") { screen.labels.contains { $0.contains("Include original video") } }
+        composer.includeVideo(try XCTUnwrap(composer.draft.clips?.first?.id)).wrappedValue = true
+        try await screen.wait("audio warning") { screen.labels.contains { $0.contains("Includes audio") } }
+        composer.draft.append(.init(frames: [Self.image], original: nil))
+        try await screen.wait("size hint") { screen.labels.contains { $0.contains("shorter MOV") } }
+    }
+
     @MainActor func testGalleryPreviewsAndRemovesTheVisibleImage() async throws {
         let (composer, _) = try composer(connected: false)
         composer.draft.images = [Self.image, Self.image]

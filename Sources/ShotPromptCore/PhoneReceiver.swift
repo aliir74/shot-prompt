@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import ShotPromptKit
 
-// Hold only a receipt on disk. A lost HTTP reply, simultaneous retry or
+// After dispatch hold only a receipt on disk. A lost HTTP reply, simultaneous retry or
 // receiver restart must never start the same turn twice.
 public final class PhoneReceiver {
     let directory: URL
@@ -82,17 +82,20 @@ public final class PhoneReceiver {
         try encoder.encode(Record(digest: digest, receipt: pending)).write(to: file, options: .atomic)
         inFlight.insert(shot.id)
         DispatchQueue.global().async { [self] in
-            var images: [URL] = []
+            var files: [URL] = []
             defer {
-                for image in images { try? FileManager.default.removeItem(at: image) }
+                for file in files { try? FileManager.default.removeItem(at: file) }
                 lock.lock()
                 inFlight.remove(shot.id)
                 lock.unlock()
             }
             let reply: PhoneReceipt
             do {
-                for image in shot.images { images.append(try context.saveImage(image, imageExtension(image)!)) }
-                let result = send(shot, images, root)
+                for image in shot.images { files.append(try context.saveImage(image, imageExtension(image)!)) }
+                for video in shot.videos ?? [] {
+                    files.append(try context.saveImage(video, PhoneShot.videoExtension(video)!))
+                }
+                let result = send(shot, files, root)
                 reply =
                     result.ok
                     ? PhoneReceipt(
@@ -100,7 +103,7 @@ public final class PhoneReceiver {
                         appLink: threadLinks(result.output)?.app)
                     : PhoneReceipt(.failed, "T3 could not confirm the send. Check the thread before retrying.")
             } catch {
-                reply = PhoneReceipt(.failed, "Could not save images on the Mac.")
+                reply = PhoneReceipt(.failed, "Could not save attachments on the Mac.")
             }
             do {
                 try JSONEncoder().encode(Record(digest: digest, receipt: reply)).write(to: file, options: .atomic)
@@ -149,8 +152,13 @@ public final class PhoneReceiver {
             defer { lock.unlock() }
             return (try? receipt(id))
                 ?? HTTPResponse(status: 404, message: "No receipt yet. Check the connection and retry this send.")
-        case .send:
+        case .send, .sendVideo:
             guard let shot = try? decoder.decode(PhoneShot.self, from: body),
+                (route == .sendVideo) == (shot.videos != nil),
+                shot.videos.map({
+                    !$0.isEmpty && $0.count <= shot.images.count
+                        && $0.allSatisfy { PhoneShot.videoExtension($0) != nil }
+                }) ?? true,
                 PhoneShot.hasContent(prompt: shot.prompt, images: shot.images),
                 shot.prompt.utf8.count <= PhoneShot.maxText,
                 !shot.prompt.contains("\0"), shot.images.count <= PhoneShot.maxImages,

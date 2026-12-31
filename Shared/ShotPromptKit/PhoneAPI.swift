@@ -30,13 +30,28 @@ public struct PhoneShot: Codable {
     public let target: Destination
     public let prompt: String
     public let images: [Data]
+    // Nil keeps the encoded digest of pre-video submissions stable on retry.
+    public let videos: [Data]?
+
+    public static func videoExtension(_ data: Data) -> String? {
+        guard data.count >= 16, data.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8) else { return nil }
+        let brand = String(decoding: data.dropFirst(8).prefix(4), as: UTF8.self)
+        switch brand {
+        case "qt  ": return "mov"
+        case "isom", "iso2", "mp41", "mp42", "avc1", "M4V ", "iso5", "iso6": return "mp4"
+        default: return nil
+        }
+    }
     public let model: [String: String]?
 
-    public init(id: UUID, target: Destination, prompt: String, images: [Data], model: [String: String]?) {
+    public init(
+        id: UUID, target: Destination, prompt: String, images: [Data], model: [String: String]?, videos: [Data]? = nil
+    ) {
         self.id = id
         self.target = target
         self.prompt = prompt
         self.images = images
+        self.videos = videos
         self.model = model
     }
 }
@@ -59,6 +74,8 @@ public enum PhoneRoute: String, CaseIterable {
     case destinations = "/v1/destinations"
     case models = "/v1/models"
     case send = "/v1/send"
+    // Older receivers ignore unknown JSON fields. Never let them confirm a partial send.
+    case sendVideo = "/v1/send-video"
     case status = "/v1/status"
 }
 

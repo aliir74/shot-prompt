@@ -53,9 +53,8 @@ class ShareController: UIViewController {
                 }
             }
             let slots = Recording.slots(used: composer.draft.images.count, reserving: reserving)
-            let frames = try await recording.consume(limit: slots)
-            composer.draft.images += frames
-            composer.notice = "Only still frames will be sent. No video or audio."
+            let capture = try await recording.consume(limit: slots)
+            composer.draft.append(capture)
         } else if item.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             let image = try await SharePayload.load(item, .image)
             try composer.draft.addImage(image)
