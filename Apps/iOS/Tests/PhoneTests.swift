@@ -50,6 +50,20 @@ final class PhoneTests: XCTestCase {
         XCTAssertFalse(result.unsupportedFormat)
     }
 
+    func testOversizedUnsupportedVideoStillExplainsTheFormat() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("0000ftyp3gp40000".utf8).write(to: url)
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: UInt64(PhoneShot.maxBytes + 1))
+        try file.close()
+        let previews = [Data([1])]
+        let result = try Recording.prepared(frames: previews, from: url)
+        XCTAssertTrue(result.unsupportedFormat)
+        XCTAssertNil(result.original)
+        XCTAssertEqual(result.frames, previews)
+    }
+
     func testRecordingReservesSpaceForLaterSelections() {
         XCTAssertEqual(Recording.slots(used: 0, reserving: 0), 4)
         XCTAssertEqual(Recording.slots(used: 1, reserving: 2), 1)
@@ -1345,7 +1359,6 @@ extension PhoneTests {
         draft.context = ["Shared page", "More context"]
         draft.images = [Data([1])]
         let file = draft.file(in: folder)
-        try draft.save(in: folder)
         draft.append(.init(frames: [Data([2])], original: Data(count: 2_000_000)))
         try draft.save(in: folder)
         let first = SavedRow.summary(file)

@@ -217,13 +217,6 @@ struct Recording: Transferable {
         (frames.map(\.count) + videoSizes).reduce(0) { $0 + 4 * (($1 + 2) / 3) } < PhoneShot.maxBytes
     }
 
-    static func prepared(frames: [Data], bytes: Data) -> Import {
-        guard PhoneShot.videoExtension(bytes) != nil else {
-            return Import(frames: frames, original: nil, unsupportedFormat: true)
-        }
-        return Import(frames: frames, original: bytes)
-    }
-
     func consume(limit: Int) async throws -> Import {
         defer { try? FileManager.default.removeItem(at: url) }
         return try await Self.prepare(from: url, limit: limit)
@@ -254,12 +247,22 @@ struct Recording: Transferable {
             guard CGImageDestinationFinalize(output) else { throw Problem("Could not prepare recording frames.") }
             frames.append(data as Data)
         }
+        return try prepared(frames: frames, from: url)
+    }
+
+    static func prepared(frames: [Data], from url: URL) throws -> Import {
+        // Trimming an unsupported container won't make it sendable.
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        guard let header = try file.read(upToCount: 16), PhoneShot.videoExtension(header) != nil else {
+            return Import(frames: frames, original: nil, unsupportedFormat: true)
+        }
         // The clip always travels with its sampled frames.
         // Never load an unbounded recording into the Share Extension.
         guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
             size < PhoneShot.maxBytes, fits(frames: frames, videoSizes: [size])
         else { return Import(frames: frames, original: nil) }
         let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-        return prepared(frames: frames, bytes: bytes)
+        return Import(frames: frames, original: bytes)
     }
 }
