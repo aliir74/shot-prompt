@@ -77,34 +77,34 @@ final class TraceTests: XCTestCase {
     }
 }
 
-extension T3PasteTests {
-    private func isolatedDelivery(_ root: URL) -> Controller.DeliveryServices {
-        Controller.DeliveryServices(
-            configuration: Config(environment: ["SHOT_PROMPT_DISPATCH": "/bin/echo"], home: root),
-            staging: root.appendingPathComponent("staging"),
-            copy: { _, _ in
-                XCTFail("Unexpected clipboard access")
-                return false
-            },
-            canPaste: {
-                XCTFail("Unexpected permission check")
-                return false
-            },
-            application: { _ in
-                XCTFail("Unexpected app lookup")
-                return nil
-            },
-            paste: { _, _, _ in XCTFail("Unexpected chat paste") },
-            executable: { _ in
-                XCTFail("Unexpected CLI lookup")
-                return nil
-            },
-            openTerminal: { _ in
-                XCTFail("Unexpected terminal launch")
-                return false
-            })
-    }
+func isolatedDelivery(_ root: URL) -> Controller.DeliveryServices {
+    Controller.DeliveryServices(
+        configuration: Config(environment: ["SHOT_PROMPT_DISPATCH": "/bin/echo"], home: root),
+        staging: root.appendingPathComponent("staging"),
+        copy: { _, _ in
+            XCTFail("Unexpected clipboard access")
+            return false
+        },
+        canPaste: {
+            XCTFail("Unexpected permission check")
+            return false
+        },
+        application: { _ in
+            XCTFail("Unexpected app lookup")
+            return nil
+        },
+        paste: { _, _, _ in XCTFail("Unexpected chat paste") },
+        executable: { _ in
+            XCTFail("Unexpected CLI lookup")
+            return nil
+        },
+        openTerminal: { _ in
+            XCTFail("Unexpected terminal launch")
+            return false
+        })
+}
 
+extension T3PasteTests {
     @MainActor
     func testDirectDeliveryUsesOriginalCapturesAndNeverStages() throws {
         let root = try makeTempDir(self)

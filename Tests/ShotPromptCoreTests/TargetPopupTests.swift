@@ -359,7 +359,11 @@ extension ThreadTests {
         let script = """
             #!/bin/sh
             echo called > "$MARKER"
-            [ "$#" = 1 ] && [ "$1" = "--list-threads" ] || exit 1
+            case "$*" in
+              --search-threads=orchid) echo '["fresh"]'; exit 0 ;;
+              --list-threads|"--list-threads --search-threads=orchid") ;;
+              *) exit 1 ;;
+            esac
             echo '[{"environmentId":"peer","environment":"Other","id":"remote","title":"Orchid","project":"Demo","updatedAt":""}]'
             """
         try script.write(to: executable, atomically: true, encoding: .utf8)
@@ -417,5 +421,154 @@ extension ThreadTests {
         let listing = try XCTUnwrap(replies.first)
         XCTAssertFalse(listing.complete)
         XCTAssertTrue(listing.rows.isEmpty)
+    }
+}
+
+extension ThreadTests {
+    @MainActor
+    private func pickerFixture(
+        path: String, board: NSPasteboard,
+        choose: @escaping (UserDefaults) -> [String] = { _ in
+            XCTFail("Unexpected folder dialog")
+            return []
+        }
+    ) throws -> Controller {
+        _ = NSApplication.shared
+        let fixture = try listingFixture()
+        var environment = fixture.environment
+        environment["SHOT_PROMPT_T3_DB"] = path
+        let configuration = Config(environment: environment, home: fixture.home)
+        let suite = "ShotPromptTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let source = Controller.PickerSource(
+            configuration: { configuration }, defaults: defaults, frontmost: { nil }, choose: choose)
+        let folder = dir.path
+        let services = isolatedDelivery(dir)
+        return Controller(
+            captureDirs: [], initialFolder: folder, replyPasteboard: { board }, resetFolder: { folder },
+            pickerSource: source,
+            deliveryServices: {
+                XCTFail("Picker must not dispatch a prompt")
+                return services
+            })
+    }
+
+    @MainActor
+    private func openPickerDraft(_ owner: Controller, app: Target, cached: Bool) -> (PromptPanel, PromptTextView) {
+        let capture = dir.appendingPathComponent("picker.png")
+        return owner.buildPromptPanel(
+            capture: capture, anchor: NSRect(x: 600, y: 500, width: 40, height: 40),
+            visible: NSRect(x: 0, y: 0, width: 1440, height: 900), destination: app, modelConfiguration: nil
+        ) { field in
+            XCTAssertEqual(owner.loadPickerData(for: app, field: field), cached)
+        }
+    }
+
+    private func mutablePickerCatalog() throws -> String {
+        // The title index can still be reading when the fixture changes a thread.
+        try makeDB(["PRAGMA journal_mode=WAL"] + schema + [thread("old", "Garden", updated: "2026-01-01")])
+    }
+
+    @MainActor
+    func testPickerPrefetchRefreshAndSearchUseSameCatalog() throws {
+        let path = try mutablePickerCatalog()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = try pickerFixture(path: path, board: board)
+        defer { owner.closeMirror() }
+        let read = owner.prefetchPicker(for: .command)
+        spin(until: { read.data != nil })
+        XCTAssertEqual(read.data?.threads.map(\.id), ["old"])
+        _ = try makeDB([thread("fresh", "New notes", updated: "2026-01-02")])
+        let (panel, field) = openPickerDraft(owner, app: .command, cached: true)
+        XCTAssertEqual(owner.threads.map(\.id), ["old"])
+        field.string = "Keep my prompt"
+        let initial = owner.target
+        owner.refreshRecents()
+        spin(until: { owner.threads.count == 3 }, timeout: 5)
+        XCTAssertEqual(Set(owner.threads.map(\.id)), ["old", "fresh", "remote"])
+        let popup = try XCTUnwrap(owner.preparePopup())
+        XCTAssertEqual(popup.cachedLinked().map(\.id), ["remote"])
+        popup.search.stringValue = "orchid"
+        popup.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        spin(until: { popup.results?.count == 2 }, timeout: 5)
+        XCTAssertEqual(Set((popup.results ?? []).map(\.id)), ["fresh", "remote"])
+        XCTAssertEqual(owner.target, initial)
+        XCTAssertEqual(field.string, "Keep my prompt")
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(popup.window.isVisible)
+    }
+
+    @MainActor
+    func testPickerRejectsChangedThreadAtSendAndPreservesTypedDraft() throws {
+        let path = try mutablePickerCatalog()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let owner = try pickerFixture(path: path, board: board)
+        defer { owner.closeMirror() }
+        let read = owner.prefetchPicker(for: .codex)
+        spin(until: { read.data != nil })
+        XCTAssertNil(read.titles)
+        XCTAssertEqual(read.data?.threads, [])
+        let (panel, field) = openPickerDraft(owner, app: .command, cached: false)
+        spin(until: { owner.threads.count == 2 }, timeout: 5)
+        XCTAssertEqual(Set(owner.threads.map(\.id)), ["old", "remote"])
+        let choice = SendTarget.thread(id: "old")
+        let popup = try XCTUnwrap(owner.preparePopup())
+        popup.onPick(.target(choice))
+        XCTAssertEqual(owner.target, choice)
+        field.string = "Do not redirect"
+        _ = try makeDB(["UPDATE orchestration_v2_projection_threads SET title = 'Replacement'"])
+        owner.refreshRecents()
+        spin(until: { owner.threads.contains { $0.title == "Replacement" } })
+        XCTAssertTrue(owner.threads.contains { $0.title == "Replacement" })
+        XCTAssertTrue(owner.textView(field, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertTrue(field.isEditable)
+        XCTAssertEqual(field.string, "Do not redirect")
+        let labels = try XCTUnwrap(panel.contentView).subviews.compactMap { $0 as? NSTextField }
+        XCTAssertTrue(labels.contains { $0.stringValue.contains("Thread changed") })
+        XCTAssertEqual(owner.target, choice)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor
+    func testPickerFolderChoiceCancelAndReplacementStayWithOriginalEditor() throws {
+        let path = try makeDB(schema)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var selection: [URL] = []
+        var duringDialog: (() -> Void)?
+        let owner = try pickerFixture(path: path, board: board) { defaults in
+            duringDialog?()
+            return chooseProjectFolders(defaults: defaults) { _ in selection }
+        }
+        defer { owner.closeMirror() }
+        XCTAssertFalse(owner.addFolderToOpenPanel())
+        let (panel, field) = openPickerDraft(owner, app: .codex, cached: false)
+        let initial = owner.target
+        let popup = try XCTUnwrap(owner.preparePopup())
+        popup.onPick(.addFolder)
+        XCTAssertEqual(owner.target, initial)
+        XCTAssertTrue(owner.idleTimer?.isValid == true)
+        let folder = dir.appendingPathComponent("Chosen")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        selection = [folder]
+        field.string = "Keep this draft"
+        XCTAssertTrue(owner.addFolderToOpenPanel())
+        XCTAssertEqual(owner.target, .newThread(root: (folder.path as NSString).standardizingPath))
+        XCTAssertEqual(field.string, "Keep this draft")
+        XCTAssertFalse(panel.isVisible)
+        var replacement: PromptTextView?
+        duringDialog = {
+            owner.closeMirror()
+            replacement = self.openPickerDraft(owner, app: .codex, cached: false).1
+            replacement?.string = "New draft"
+        }
+        defer { duringDialog = nil }
+        XCTAssertTrue(owner.addFolderToOpenPanel())
+        XCTAssertTrue(owner.field === replacement)
+        XCTAssertEqual(owner.field?.string, "New draft")
+        XCTAssertEqual(owner.target, initial)
     }
 }

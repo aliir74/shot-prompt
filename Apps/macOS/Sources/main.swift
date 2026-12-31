@@ -768,7 +768,7 @@ final class TitleLookup {
     private let databasePath: String
     private(set) var catalog: ThreadCatalog
 
-    init(databasePath: String = config.t3Database) {
+    init(databasePath: String) {
         self.databasePath = databasePath
         catalog = ThreadCatalog(databasePath: databasePath)
         worker.async { [weak self] in _ = self?.index() }
@@ -840,14 +840,10 @@ final class TargetPopup: NSObject, NSTextFieldDelegate, NSTableViewDataSource, N
     // update this popup, whichever order the three sources complete in.
     func searchT3(
         _ query: String, recent: [OpenThread], lookup: TitleLookup,
-        supportsSearch: Bool = listsLinkedThreads(dispatchBin: config.dispatchBin),
+        supportsSearch: Bool,
         searchQueue: DispatchQueue = .global(qos: .userInitiated),
         searchTimeout: TimeInterval = 6,
-        fetch: @escaping @Sendable ([String], SearchRequest) -> (ok: Bool, output: String) = { args, request in
-            runDispatcher(
-                executable: config.dispatchBin, arguments: args,
-                environment: config.environment, home: config.home, search: request)
-        }
+        fetch: @escaping @Sendable ([String], SearchRequest) -> (ok: Bool, output: String)
     ) {
         cancelSearch()
         let request = generation
@@ -1159,6 +1155,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private let settleDispatch: SettleDispatch
     private let deliveryServices: () -> DeliveryServices
     private let validateLocalThread: (OpenThread) -> ThreadValidation
+    private let pickerSource: PickerSource
     private let resetFolder: () -> String
     private let replyWorkspace: ReplyWorkspace
     private let presentPreview: (NSPopover, NSView) -> Void
@@ -1167,10 +1164,9 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         captureDirs: [URL], initialFolder: String, replyPasteboard: @escaping () -> NSPasteboard,
         replyWorkspace: ReplyWorkspace = .system,
         resetFolder: @escaping () -> String = { defaultFolder() },
+        pickerSource: PickerSource = PickerSource(configuration: { config }, defaults: .standard),
         deliveryServices: @escaping () -> DeliveryServices = { .system },
-        validateLocalThread: @escaping (OpenThread) -> ThreadValidation = {
-            validateThread($0, databasePath: config.t3Database)
-        },
+        validateLocalThread: ((OpenThread) -> ThreadValidation)? = nil,
         presentPreview: @escaping (NSPopover, NSView) -> Void = { pop, view in
             pop.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
         },
@@ -1180,7 +1176,11 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         self.liveFn = liveFn
         self.settleDispatch = settleDispatch
         self.deliveryServices = deliveryServices
-        self.validateLocalThread = validateLocalThread
+        self.validateLocalThread =
+            validateLocalThread ?? {
+                validateThread($0, databasePath: pickerSource.configuration().t3Database)
+            }
+        self.pickerSource = pickerSource
         self.resetFolder = resetFolder
         self.replyWorkspace = replyWorkspace
         self.presentPreview = presentPreview
@@ -1480,24 +1480,45 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    private final class PickerPrefetch {
+    // The icon, editor, search and subsequent refreshes use the same catalog.
+    struct PickerSource {
+        let configuration: () -> Config
+        let defaults: UserDefaults
+        var frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+        var choose: (UserDefaults) -> [String] = { chooseProjectFolders(defaults: $0) }
+
+        func projects(for app: Target) -> [Project] {
+            app.usesProject ? allProjects(configuration: configuration(), defaults: defaults) : []
+        }
+
+        func initialRows(for app: Target) -> (projects: [Project], threads: [OpenThread]) {
+            (projects(for: app), pickerThreads(app: app) { loadThreads(databasePath: configuration().t3Database) })
+        }
+    }
+
+    final class PickerPrefetch {
         let app: Target
         let titles: TitleLookup?
-        var data: (projects: [Project], threads: [OpenThread])?
+        private(set) var data: (projects: [Project], threads: [OpenThread])?
 
-        init() {
-            let app = currentTarget()
+        init(app: Target, source: PickerSource) {
             self.app = app
-            titles = app.addsToThreads ? TitleLookup() : nil
+            titles = app.addsToThreads ? TitleLookup(databasePath: source.configuration().t3Database) : nil
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let projects = app.usesProject ? allProjects() : []
-                let threads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
+                let rows = source.initialRows(for: app)
                 DispatchQueue.main.async {
                     trace("prefetch arrived")
-                    self?.data = (projects, threads)
+                    self?.data = rows
                 }
             }
         }
+    }
+
+    @discardableResult
+    func prefetchPicker(for app: Target) -> PickerPrefetch {
+        let read = PickerPrefetch(app: app, source: pickerSource)
+        prefetch = read
+        return read
     }
 
     // The first panel after launch was three times slower than the next:
@@ -2498,7 +2519,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func showIcon(_ url: URL) {
         let typeToOpen = typeToOpenSetting(UserDefaults.standard.object(forKey: typeToOpenKey))
         let p = prepareIcon(url, typeToOpen: typeToOpen) { [weak self] in self?.expand() }
-        prefetch = PickerPrefetch()
+        prefetchPicker(for: currentTarget())
         let screen = positionIcon(p, for: url, mouse: NSEvent.mouseLocation)
         p.orderFrontRegardless()
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -2699,17 +2720,13 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         armIdle()
     }
 
-    private func loadPickerData(for app: Target, field f: PromptTextView) -> Bool {
-        if let pre = prefetch?.data, prefetch?.app == app {
-            projects = pre.projects
-            localThreads = pre.threads
-            // Read while the icon showed, up to 20 s ago: refresh once the panel exists.
-        } else {
-            projects = app.usesProject ? allProjects() : []
-            localThreads = pickerThreads(app: app) { loadThreads(databasePath: config.t3Database) }
-        }
-        let usedPrefetch = prefetch?.data != nil && prefetch?.app == app
-        titles = app.addsToThreads ? prefetch?.titles ?? TitleLookup() : nil
+    func loadPickerData(for app: Target, field f: PromptTextView) -> Bool {
+        let source = pickerSource
+        let cached = prefetch?.app == app ? prefetch : nil
+        let usedPrefetch = cached?.data != nil
+        (projects, localThreads) = cached?.data ?? source.initialRows(for: app)
+        titles =
+            app.addsToThreads ? cached?.titles ?? TitleLookup(databasePath: source.configuration().t3Database) : nil
         prefetch = nil
         threads = app.addsToThreads ? recentDestinations(local: localThreads, linked: linkedThreadCache) : []
         entries = pickerEntries(projects: projects, defaultRoot: resetFolder())
@@ -2719,7 +2736,7 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
             linkedRead += 1
             let request = linkedRead
             let prior = lastTarget
-            refreshLinkedThreads(configuration: config) { [weak self] listing in
+            refreshLinkedThreads(configuration: source.configuration()) { [weak self] listing in
                 guard let self, request == self.linkedRead else { return }
                 self.linkedThreadsArrived(listing, for: opened, lastAtStart: prior)
             }
@@ -3021,13 +3038,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         }
     }
 
-    private func refreshRecents() {
+    func refreshRecents() {
         guard let read = beginRecentRead() else { return }
+        let source = pickerSource
         DispatchQueue.global(qos: .userInitiated).async {
-            let projects = read.app.usesProject ? allProjects() : []
+            let projects = source.projects(for: read.app)
             guard
                 let threads = read.app.addsToThreads
-                    ? readCatalogThreads(databasePath: config.t3Database, including: read.selectedID) : []
+                    ? readCatalogThreads(databasePath: source.configuration().t3Database, including: read.selectedID)
+                    : []
             else { return }
             DispatchQueue.main.async { read.apply(projects, threads) }
         }
@@ -3049,7 +3068,15 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
         if let titles {
             pop.onSearch = { [weak pop] query in
                 guard let self = current() else { return }
-                pop?.searchT3(query, recent: self.threads, lookup: titles)
+                let configuration = self.pickerSource.configuration()
+                pop?.searchT3(
+                    query, recent: self.threads, lookup: titles,
+                    supportsSearch: listsLinkedThreads(dispatchBin: configuration.dispatchBin)
+                ) { args, request in
+                    runDispatcher(
+                        executable: configuration.dispatchBin, arguments: args,
+                        environment: configuration.environment, home: configuration.home, search: request)
+                }
             }
         }
         pop.rowsFor = { [weak self, weak pop] query in
@@ -3210,18 +3237,18 @@ final class Controller: NSObject, NSTextViewDelegate, NSPopoverDelegate {
     private func addFolder() {
         closePopup(refocus: false)
         let f = field
-        let front = NSWorkspace.shared.frontmostApplication
+        let front = pickerSource.frontmost()
         let back =
             appToReturnTo(
                 frontmostPID: front?.processIdentifier,
                 ownPID: ProcessInfo.processInfo.processIdentifier) == nil ? nil : front
         menuOpen = true
         idleTimer?.invalidate()
-        let added = chooseProjectFolders()
+        let added = pickerSource.choose(pickerSource.defaults)
         // A newer capture may have replaced the panel meanwhile: it is left as
         // it is, but still gets the front handed back.
         if let f, field === f {
-            projects = allProjects()
+            projects = allProjects(configuration: pickerSource.configuration(), defaults: pickerSource.defaults)
             entries = pickerEntries(projects: projects, defaultRoot: resetFolder())
             if let t = addedFolderTarget(added, entries: entries) { picked = t }
             retarget()
