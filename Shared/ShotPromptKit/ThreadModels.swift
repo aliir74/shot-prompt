@@ -30,13 +30,13 @@ public struct ThreadModels: Codable {
         overrideEffort = nil
     }
 
-    public mutating func restore(_ choice: [String: String]?) {
+    public mutating func restore(_ choice: [String: String]?, pin: Bool = false) {
         guard let choice,
             let model = models.first(where: {
                 $0.instance == choice["instance"] && $0.id == choice["model"]
             })
         else { return }
-        chooseModel(model, pin: true)
+        chooseModel(model, pin: pin)
         chooseEffort(choice["effort"])
     }
 

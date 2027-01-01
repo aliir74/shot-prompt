@@ -383,6 +383,9 @@ final class ControlTests: XCTestCase {
             try await screen.wait("dragged level") { effort() == "low" && screen.sheet != nil }
         }
         try await screen.wait("closed slider") { screen.sheet == nil }
+        await composer.loadModels()
+        XCTAssertNil(composer.models?.overrideModel)
+        XCTAssertEqual(effort(), "low")
 
         // A tap leaves the slider open, and a press on a level selects it.
         try await screen.touch([center])

@@ -61,6 +61,9 @@ struct Draft: Codable, Identifiable {
     var target: Destination?
     var needsDestination: Bool?
     var model: [String: String]?
+    // Effort also includes a model ID on the wire. Only a named model
+    // selection stays pinned when the user resets effort to Default.
+    var pickedModel: Bool?
     var selectedOn: URL?
     var submittedTo: URL?
     var isEmpty: Bool {

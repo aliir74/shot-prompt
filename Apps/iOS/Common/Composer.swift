@@ -238,15 +238,22 @@ final class Composer: ObservableObject {
         draft.target = target
         draft.selectedOn = receiver?.url
         draft.model = nil
+        draft.pickedModel = nil
         models = nil
         modelError = nil
+    }
+
+    func chooseModel(_ model: ThreadModels.Model?) {
+        models?.chooseModel(model, pin: true)
+        draft.pickedModel = model == nil ? nil : true
+        draft.model = model == nil ? nil : models?.selection
     }
 
     func loadModels() async {
         guard let request = modelRevision, let receiver, let target = draft.target else { return }
         modelError = nil
         if models == nil, var known = cache?.read(receiver).models[target.id] {
-            known.restore(draft.model)
+            known.restore(draft.model, pin: draft.pickedModel == true)
             cachedModels = true
             models = known
         }
@@ -254,7 +261,7 @@ final class Composer: ObservableObject {
             var catalog: ThreadModels = try await receiver.call(.models, target.id, transport: transport)
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
             cache?.update(receiver) { $0.models[target.id] = catalog }
-            catalog.restore(draft.model)
+            catalog.restore(draft.model, pin: draft.pickedModel == true)
             cachedModels = false
             models = catalog
             if !missingModel { draft.model = catalog.selection.isEmpty ? nil : catalog.selection }

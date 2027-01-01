@@ -408,14 +408,12 @@ struct ComposerView: View {
             HStack {
                 Menu {
                     Button("Project default") {
-                        composer.models?.chooseModel(nil)
-                        composer.draft.model = nil
+                        composer.chooseModel(nil)
                     }
                     ForEach(catalog.models.indices, id: \.self) { i in
                         let model = catalog.models[i]
                         Button("\(model.provider) · \(model.name)") {
-                            composer.models?.chooseModel(model, pin: true)
-                            composer.draft.model = composer.models?.selection
+                            composer.chooseModel(model)
                         }
                     }
                 } label: {
