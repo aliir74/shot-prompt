@@ -59,6 +59,7 @@ struct Draft: Codable, Identifiable {
 
     var context: [String] = []
     var target: Destination?
+    var needsDestination: Bool?
     var model: [String: String]?
     var selectedOn: URL?
     var submittedTo: URL?

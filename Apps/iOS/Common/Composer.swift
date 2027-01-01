@@ -11,6 +11,9 @@ final class Composer: ObservableObject {
     private let defaults: UserDefaults
 
     private let draftFolder: () throws -> URL
+    private var cache: PickerCache? { (try? draftFolder()).map { PickerCache(folder: $0) } }
+    private var refreshID = UUID()
+    @Published private(set) var refreshError: String?
     private let transport: Receiver.Transport
 
     init(
@@ -91,8 +94,12 @@ final class Composer: ObservableObject {
         connection = value
         discovery = UUID()
         if sameConnection { return }
+        for old in environments { cache?.clear(old) }
         environments = []
         receiver = nil
+        refreshID = UUID()
+        refreshError = nil
+        loading = false
         rows = []
         if draft.submittedTo == nil {
             select(nil)
@@ -132,6 +139,10 @@ final class Composer: ObservableObject {
         let next = match ?? defaultReceiver
         if next != receiver {
             rows = []
+            models = nil
+            loading = false
+            refreshID = UUID()
+            refreshError = nil
             modelGeneration = UUID()
         }
         receiver = next
@@ -143,7 +154,7 @@ final class Composer: ObservableObject {
     }
 
     private func suggestProject() {
-        guard draft.target == nil, let receiver else { return }
+        guard draft.needsDestination != true, draft.target == nil, let receiver else { return }
         // The Share Extension can change the suggestion while this app stays open.
         let recent = defaults.dictionary(forKey: "recent")
         let date = recent?["date"] as? Date ?? .distantPast
@@ -157,6 +168,9 @@ final class Composer: ObservableObject {
     func choose(_ value: Receiver) {
         guard draft.submittedTo == nil, !busy, value != receiver, environments.contains(value) else { return }
         receiver = value
+        refreshID = UUID()
+        refreshError = nil
+        loading = false
         rows = []
         error = nil
         select(nil)
@@ -167,21 +181,48 @@ final class Composer: ObservableObject {
         try await receiver.destinations(query, transport: transport)
     }
 
+    func projects(on receiver: Receiver) async throws -> [Destination] {
+        try await receiver.call(.projects, "", transport: transport)
+    }
+
     func refresh() async {
-        guard let receiver else { return }
+        guard let receiver, !Task.isCancelled else { return }
+        let id = UUID()
+        refreshID = id
+        refreshError = nil
         loading = true
-        defer { if receiver == self.receiver && !Task.isCancelled { loading = false } }
+        defer { if refreshID == id { loading = false } }
+        if rows.isEmpty {
+            rows = cache?.read(receiver).projects ?? []
+            suggestProject()
+        }
         do {
-            let results = try await destinations(on: receiver)
-            guard !Task.isCancelled, receiver == self.receiver else { return }
-            rows = results
+            let results = try await projects(on: receiver)
+            guard !Task.isCancelled, id == refreshID, receiver == self.receiver else { return }
+            rows = results.filter { $0.thread == nil }
+            cache?.update(receiver) { snapshot in
+                snapshot.projects = rows
+                let ids = Set(rows.map(\.id))
+                snapshot.models = snapshot.models.filter { ids.contains($0.key) }
+            }
+            // Don't silently reroute a prompt when a cached folder disappears.
+            if let target = draft.target, target.thread == nil, draft.submittedTo == nil,
+                !rows.contains(where: { $0.id == target.id })
+            {
+                select(nil)
+                draft.needsDestination = true
+            }
             suggestProject()
         } catch {
-            if !Task.isCancelled, receiver == self.receiver { self.error = error.localizedDescription }
+            if !Task.isCancelled, id == refreshID, receiver == self.receiver {
+                refreshError = error.localizedDescription
+                if self.error == nil { self.error = refreshError }
+            }
         }
     }
 
     func select(_ target: Destination?) {
+        if target != nil { draft.needsDestination = nil }
         guard target?.id != draft.target?.id else { return }
         modelGeneration = UUID()
         draft.target = target
@@ -194,9 +235,14 @@ final class Composer: ObservableObject {
     func loadModels() async {
         guard let request = modelRevision, let receiver, let target = draft.target else { return }
         modelError = nil
+        if models == nil, var known = cache?.read(receiver).models[target.id] {
+            known.restore(draft.model)
+            models = known
+        }
         do {
             var catalog: ThreadModels = try await receiver.call(.models, target.id, transport: transport)
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
+            cache?.update(receiver) { $0.models[target.id] = catalog }
             catalog.restore(draft.model)
             models = catalog
             draft.model = catalog.selection.isEmpty ? nil : catalog.selection

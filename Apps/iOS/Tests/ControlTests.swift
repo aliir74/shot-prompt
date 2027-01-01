@@ -204,7 +204,7 @@ final class ControlTests: XCTestCase {
             if failing.contains(route) { throw URLError(.badServerResponse) }
             let data: Data
             switch route {
-            case .destinations:
+            case .projects, .destinations:
                 let query = try JSONDecoder().decode(String.self, from: XCTUnwrap(request.httpBody))
                 data = try JSONEncoder().encode(rows.filter { query.isEmpty || $0.title == query })
             case .models:
@@ -330,12 +330,12 @@ final class ControlTests: XCTestCase {
 
     @MainActor func testReloadsDestinationsAndModelsAfterFailures() async throws {
         var calls: [PhoneRoute: Int] = [:]
-        let (composer, _) = try composer(failing: [.destinations, .models]) { calls[$0, default: 0] += 1 }
+        let (composer, _) = try composer(failing: [.projects, .models]) { calls[$0, default: 0] += 1 }
         let screen = try show(ComposerView(composer: composer))
         try await screen.wait("error") { composer.error != nil && !composer.loading }
-        let listed = calls[.destinations, default: 0]
+        let listed = calls[.projects, default: 0]
         try await screen.press("Reload destinations")
-        try await screen.wait("second listing") { calls[.destinations, default: 0] > listed && !composer.loading }
+        try await screen.wait("second listing") { calls[.projects, default: 0] > listed && !composer.loading }
         XCTAssertNotNil(composer.error)
         composer.select(project)
         try await screen.wait("model error") { composer.modelError != nil }
@@ -501,7 +501,7 @@ final class ControlTests: XCTestCase {
     }
 
     @MainActor func testConnectionSheetExplainsAFailedCheck() async throws {
-        let (composer, _) = try composer(failing: [.destinations])
+        let (composer, _) = try composer(failing: [.projects])
         let connection = composer.connection
         let screen = try show(ConnectionSheet(composer: composer))
         try await screen.press("Test and connect")

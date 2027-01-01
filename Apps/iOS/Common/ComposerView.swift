@@ -115,7 +115,8 @@ struct ComposerView: View {
                         if composer.loading {
                             ProgressView().controlSize(.small)
                         } else {
-                            Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7)
+                            Circle().fill(composer.rows.isEmpty || composer.refreshError != nil ? Color.gray : lime)
+                                .frame(width: 7, height: 7)
                         }
                         Text(current.name).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
@@ -229,7 +230,7 @@ struct ComposerView: View {
         if let error = composer.error {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                 .font(.callout).textSelection(.enabled)
-            if composer.draft.target == nil && composer.receiver != nil {
+            if (composer.draft.target == nil || composer.refreshError == error) && composer.receiver != nil {
                 Button("Reload destinations") {
                     Task {
                         composer.error = nil
@@ -432,9 +433,10 @@ struct ComposerView: View {
                             }))
                 }
             }.font(.subheadline)
-        } else if let modelError = composer.modelError {
+        }
+        if let modelError = composer.modelError {
             Button(modelError + " Retry") { Task { await composer.loadModels() } }.font(.footnote)
-        } else {
+        } else if composer.models == nil {
             HStack {
                 Text("Project default").foregroundStyle(.secondary)
                 Spacer()

@@ -125,11 +125,15 @@ public final class PhoneReceiver {
         switch route {
         case .environments:
             return HTTPResponse(status: 200, json: try! JSONEncoder().encode(ctx.peers))
-        case .destinations:
+        case .projects, .destinations:
             guard let query = try? decoder.decode(String.self, from: body),
                 query.unicodeScalars.count <= 200, !query.contains("\0")
             else { return invalid }
             let projects = entries().map { Destination(id: projectID($0), title: $0.name, detail: machine) }
+            // Folder selection and model lookup must not wait for linked environments.
+            if route == .projects {
+                return HTTPResponse(status: 200, json: try! JSONEncoder().encode(projects))
+            }
             let rows = threads(query).prefix(50).map {
                 Destination(
                     id: threadID($0.id, $0.environment?.id), title: $0.title,

@@ -67,7 +67,7 @@ struct ConnectionSheet: View {
                         defer { checking = false }
                         do {
                             let client = try Receiver(address: fields.address, token: fields.token)
-                            _ = try await composer.destinations(on: client)
+                            _ = try await composer.projects(on: client)
                             try client.save()
                             composer.connect(client)
                             dismiss()
@@ -145,7 +145,9 @@ struct TargetSheet: View {
             List {
                 if fetching { ProgressView("Searching…") }
                 if let problem { Text(problem).foregroundStyle(.red) }
-                let rows = query.isEmpty ? composer.rows : results
+                let rows =
+                    results.isEmpty && (query.isEmpty || fetching || problem != nil)
+                    ? localResults : results
                 if rows.isEmpty && !fetching && problem == nil {
                     ContentUnavailableView.search(text: query)
                 }
@@ -161,19 +163,23 @@ struct TargetSheet: View {
             .task(id: query) {
                 problem = nil
                 results = []
-                guard !query.isEmpty, let receiver = composer.receiver else {
+                guard let receiver = composer.receiver else {
                     fetching = false
                     return
                 }
                 fetching = true
                 defer { if !Task.isCancelled { fetching = false } }
                 do {
-                    try await Task.sleep(for: .milliseconds(300))
+                    if !query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
                     let matches = try await composer.destinations(on: receiver, query: query)
                     if !Task.isCancelled { results = matches }
                 } catch { if !Task.isCancelled { problem = error.localizedDescription } }
             }
         }
+    }
+
+    private var localResults: [Destination] {
+        composer.rows.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
     }
 
     @ViewBuilder func section(_ title: String, _ targets: [Destination]) -> some View {

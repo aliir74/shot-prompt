@@ -47,6 +47,19 @@ final class PhoneReceiverTests: XCTestCase {
         try decoder.decode([Destination].self, from: post(.destinations, query).body)
     }
 
+    func testProjectsReturnTheSameSignedIDsWithoutLookingUpThreads() throws {
+        let expected = try targets().filter { $0.thread == nil }
+        receiver = PhoneReceiver(
+            directory: directory, machine: "Mac",
+            threads: { _ in
+                XCTFail("A folder request must not start thread discovery")
+                return []
+            }, models: { _ in self.catalog }, send: { _, _, _ in (false, "") })
+        let projects = try decoder.decode([Destination].self, from: post(.projects, "").body)
+        XCTAssertEqual(projects, expected)
+        XCTAssertEqual(post(.models, try XCTUnwrap(projects.first).id).status, 200)
+    }
+
     func testModelOverrideIsRejectedForAnExistingThread() throws {
         let thread = try XCTUnwrap(targets().first { $0.thread != nil })
         let shot = PhoneShot(id: UUID(), target: thread, prompt: "Continue", images: [], model: ["model": "other"])

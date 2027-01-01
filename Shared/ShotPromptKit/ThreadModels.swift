@@ -1,8 +1,8 @@
 import Foundation
 
-public struct ThreadModels: Decodable {
-    public struct Model: Decodable {
-        public struct Effort: Decodable {
+public struct ThreadModels: Codable {
+    public struct Model: Codable {
+        public struct Effort: Codable {
             public let id, label: String
         }
         public let instance, provider, id, name: String
