@@ -350,6 +350,10 @@ final class ControlTests: XCTestCase {
         let (composer, _) = try composer(peers: ["https://home-mac.fixture.ts.net"])
         let screen = try show(ComposerView(composer: composer))
         try await screen.wait("models") { composer.models != nil && composer.environments.count == 2 }
+        try await screen.choose("Stub · First", from: "First")
+        try await screen.wait("explicit default model") { composer.draft.model?["model"] == "one" }
+        await composer.loadModels()
+        XCTAssertEqual(composer.draft.model?["model"], "one")
         try await screen.choose("Stub · Second", from: "First")
         try await screen.wait("second model") { composer.draft.model?["model"] == "two" }
         try await screen.choose("Project default", from: "Second")

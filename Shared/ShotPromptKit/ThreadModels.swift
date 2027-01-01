@@ -24,8 +24,9 @@ public struct ThreadModels: Codable {
         return current.efforts.first { $0.id == (overrideEffort ?? current.effort) }?.label ?? "Default"
     }
 
-    public mutating func chooseModel(_ model: Model?) {
-        overrideModel = model?.instance == instance && model?.id == self.model ? nil : model
+    public mutating func chooseModel(_ model: Model?, pin: Bool = false) {
+        // A named choice on the phone can refer to yesterday's project default.
+        overrideModel = !pin && model?.instance == instance && model?.id == self.model ? nil : model
         overrideEffort = nil
     }
 
@@ -35,7 +36,7 @@ public struct ThreadModels: Codable {
                 $0.instance == choice["instance"] && $0.id == choice["model"]
             })
         else { return }
-        chooseModel(model)
+        chooseModel(model, pin: true)
         chooseEffort(choice["effort"])
     }
 

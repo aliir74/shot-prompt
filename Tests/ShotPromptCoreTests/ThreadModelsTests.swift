@@ -33,6 +33,12 @@ final class ThreadModelsTests: XCTestCase {
         XCTAssertEqual(menu.selection, saved)
         menu.chooseModel(nil)
         XCTAssertEqual(menu.selection, [:])
+        menu.chooseModel(menu.models[0], pin: true)
+        let pinned = menu.selection
+        XCTAssertEqual(pinned, ["model": "x", "instance": "a"])
+        menu.chooseModel(nil)
+        menu.restore(pinned)
+        XCTAssertEqual(menu.selection, pinned)
         let empty = try JSONDecoder().decode(
             ThreadModels.self, from: Data(#"{"instance":"","model":"","models":[]}"#.utf8))
         XCTAssertEqual(empty.effortLabel, "Default")

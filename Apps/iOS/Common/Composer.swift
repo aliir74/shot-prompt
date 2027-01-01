@@ -47,6 +47,7 @@ final class Composer: ObservableObject {
     @Published var draft = Draft()
     @Published var rows: [Destination] = []
     @Published var models: ThreadModels?
+    @Published private(set) var cachedModels = false
     @Published var modelError: String?
     @Published var error: String?
     @Published var busy = false
@@ -73,8 +74,14 @@ final class Composer: ObservableObject {
         return ModelRevision(generation: modelGeneration, draftID: draft.id)
     }
 
+    var missingModel: Bool {
+        guard draft.submittedTo == nil, let id = draft.model?["model"], let models else { return false }
+        // Changing effort also pins the current model, even with no model override.
+        return models.current?.id != id || models.current?.instance != draft.model?["instance"]
+    }
+
     var canSend: Bool {
-        receiver != nil && draft.target != nil && !busy && !importing
+        !missingModel && receiver != nil && draft.target != nil && !busy && !importing
             && PhoneShot.hasContent(prompt: draft.prompt, images: draft.images)
     }
 
@@ -174,6 +181,9 @@ final class Composer: ObservableObject {
         rows = []
         error = nil
         select(nil)
+        // A deliberate Mac switch starts a new suggestion. An automatic
+        // restore of the same draft still requires a replacement folder.
+        draft.needsDestination = nil
         draft.selectedOn = value.url
     }
 
@@ -237,6 +247,7 @@ final class Composer: ObservableObject {
         modelError = nil
         if models == nil, var known = cache?.read(receiver).models[target.id] {
             known.restore(draft.model)
+            cachedModels = true
             models = known
         }
         do {
@@ -244,8 +255,9 @@ final class Composer: ObservableObject {
             guard !Task.isCancelled, request == modelRevision, self.receiver == receiver else { return }
             cache?.update(receiver) { $0.models[target.id] = catalog }
             catalog.restore(draft.model)
+            cachedModels = false
             models = catalog
-            draft.model = catalog.selection.isEmpty ? nil : catalog.selection
+            if !missingModel { draft.model = catalog.selection.isEmpty ? nil : catalog.selection }
         } catch {
             if !Task.isCancelled, request == modelRevision { modelError = error.localizedDescription }
         }

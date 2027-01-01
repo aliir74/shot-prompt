@@ -414,15 +414,20 @@ struct ComposerView: View {
                     ForEach(catalog.models.indices, id: \.self) { i in
                         let model = catalog.models[i]
                         Button("\(model.provider) · \(model.name)") {
-                            composer.models?.chooseModel(model)
+                            composer.models?.chooseModel(model, pin: true)
                             composer.draft.model = composer.models?.selection
                         }
                     }
                 } label: {
-                    Label(catalog.current?.name ?? "Project default", systemImage: "cpu").lineLimit(1)
+                    let name = catalog.current?.name ?? "Project default"
+                    let saved = composer.cachedModels && catalog.overrideModel == nil
+                    Label(
+                        composer.missingModel ? "Choose model" : (saved ? "Saved · " + name : name), systemImage: "cpu"
+                    )
+                    .lineLimit(1)
                 }
                 Spacer()
-                if !catalog.effortStops.isEmpty {
+                if !composer.missingModel && !catalog.effortStops.isEmpty {
                     EffortControl(
                         stops: catalog.effortStops, standard: catalog.defaultStop,
                         stop: Binding(

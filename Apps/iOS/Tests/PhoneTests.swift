@@ -2123,6 +2123,13 @@ extension PhoneTests {
         XCTAssertTrue(share.canSend)
         XCTAssertNotNil(share.error)
         XCTAssertNotNil(share.modelError)
+        XCTAssertTrue(share.cachedModels)
+        app.draft.model = ["instance": "local", "model": "gone"]
+        await app.loadModels()
+        XCTAssertFalse(app.cachedModels)
+        XCTAssertTrue(app.missingModel)
+        XCTAssertFalse(app.canSend)
+        XCTAssertEqual(app.draft.model?["model"], "gone")
         share.select(other)
         XCTAssertNil(share.models)
         share.connect(nil)
@@ -2159,7 +2166,12 @@ extension PhoneTests {
         await composer.refresh()
         XCTAssertNil(composer.draft.target)
         XCTAssertEqual(composer.draft.prompt, "Keep")
-        composer.select(new)
+        let alternative = try Receiver(address: "other.invalid", token: "fixture")
+        composer.environments = [mac, alternative]
+        composer.choose(alternative)
+        await composer.refresh()
+        XCTAssertEqual(composer.draft.target, new)
+        XCTAssertEqual(composer.draft.selectedOn, alternative.url)
         XCTAssertTrue(composer.canSend)
     }
 }
