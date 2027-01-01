@@ -115,7 +115,8 @@ struct ComposerView: View {
                         if composer.loading {
                             ProgressView().controlSize(.small)
                         } else {
-                            Circle().fill(composer.rows.isEmpty ? Color.gray : lime).frame(width: 7, height: 7)
+                            Circle().fill(composer.rows.isEmpty || composer.refreshError != nil ? Color.gray : lime)
+                                .frame(width: 7, height: 7)
                         }
                         Text(current.name).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
@@ -229,7 +230,7 @@ struct ComposerView: View {
         if let error = composer.error {
             Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
                 .font(.callout).textSelection(.enabled)
-            if composer.draft.target == nil && composer.receiver != nil {
+            if (composer.draft.target == nil || composer.refreshError == error) && composer.receiver != nil {
                 Button("Reload destinations") {
                     Task {
                         composer.error = nil
@@ -407,21 +408,24 @@ struct ComposerView: View {
             HStack {
                 Menu {
                     Button("Project default") {
-                        composer.models?.chooseModel(nil)
-                        composer.draft.model = nil
+                        composer.chooseModel(nil)
                     }
                     ForEach(catalog.models.indices, id: \.self) { i in
                         let model = catalog.models[i]
                         Button("\(model.provider) · \(model.name)") {
-                            composer.models?.chooseModel(model)
-                            composer.draft.model = composer.models?.selection
+                            composer.chooseModel(model)
                         }
                     }
                 } label: {
-                    Label(catalog.current?.name ?? "Project default", systemImage: "cpu").lineLimit(1)
+                    let name = catalog.current?.name ?? "Project default"
+                    let saved = composer.cachedModels && catalog.overrideModel == nil
+                    Label(
+                        composer.missingModel ? "Choose model" : (saved ? "Saved · " + name : name), systemImage: "cpu"
+                    )
+                    .lineLimit(1)
                 }
                 Spacer()
-                if !catalog.effortStops.isEmpty {
+                if !composer.missingModel && !catalog.effortStops.isEmpty {
                     EffortControl(
                         stops: catalog.effortStops, standard: catalog.defaultStop,
                         stop: Binding(
@@ -432,9 +436,10 @@ struct ComposerView: View {
                             }))
                 }
             }.font(.subheadline)
-        } else if let modelError = composer.modelError {
+        }
+        if let modelError = composer.modelError {
             Button(modelError + " Retry") { Task { await composer.loadModels() } }.font(.footnote)
-        } else {
+        } else if composer.models == nil {
             HStack {
                 Text("Project default").foregroundStyle(.secondary)
                 Spacer()

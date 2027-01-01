@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -132,6 +133,10 @@ struct Receiver: Codable, Equatable {
         let (body, response) = try await perform(request, transport: transport)
         guard let http = response as? HTTPURLResponse else { throw Problem("The receiver did not answer.") }
         guard (200...299).contains(http.statusCode) else {
+            if route == .projects && http.statusCode == 404 {
+                // Earlier Macs return projects and recent threads together.
+                return try await call(.destinations, "", transport: transport)
+            }
             if route == .sendVideo && http.statusCode == 404 {
                 throw Rejection(message: "Update ShotPrompt on the Mac or turn off video to send still frames.")
             }
@@ -209,5 +214,42 @@ extension Receiver {
     func preferred(in choices: [Receiver], saved: String?) -> Receiver {
         let endpoint = saved.flatMap { URL(string: $0) }
         return choices.first { $0.matches(endpoint) } ?? choices.first { $0.machine == "work-mac" } ?? self
+    }
+}
+
+// The app and Share Extension use the same protected, backup-excluded folder.
+// Each Mac has its own snapshot. A missed or concurrent write costs one refresh.
+struct PickerCache {
+    struct Snapshot: Codable {
+        let credential: Data
+        var projects: [Destination] = []
+        var models: [String: ThreadModels] = [:]
+    }
+
+    let folder: URL
+
+    private func file(_ receiver: Receiver) -> URL {
+        let name = SHA256.hash(data: Data(receiver.url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+        return folder.appendingPathComponent("picker-" + name + ".json")
+    }
+
+    func read(_ receiver: Receiver) -> Snapshot {
+        let credential = Data(SHA256.hash(data: Data(receiver.token.utf8)))
+        if let saved = try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file(receiver))),
+            saved.credential == credential
+        {
+            return saved
+        }
+        return Snapshot(credential: credential)
+    }
+
+    func update(_ receiver: Receiver, _ edit: (inout Snapshot) -> Void) {
+        var snapshot = read(receiver)
+        edit(&snapshot)
+        try? JSONEncoder().encode(snapshot).write(to: file(receiver), options: [.atomic, .completeFileProtection])
+    }
+
+    func clear(_ receiver: Receiver) {
+        try? FileManager.default.removeItem(at: file(receiver))
     }
 }

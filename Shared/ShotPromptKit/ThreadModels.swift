@@ -1,8 +1,8 @@
 import Foundation
 
-public struct ThreadModels: Decodable {
-    public struct Model: Decodable {
-        public struct Effort: Decodable {
+public struct ThreadModels: Codable {
+    public struct Model: Codable {
+        public struct Effort: Codable {
             public let id, label: String
         }
         public let instance, provider, id, name: String
@@ -24,18 +24,19 @@ public struct ThreadModels: Decodable {
         return current.efforts.first { $0.id == (overrideEffort ?? current.effort) }?.label ?? "Default"
     }
 
-    public mutating func chooseModel(_ model: Model?) {
-        overrideModel = model?.instance == instance && model?.id == self.model ? nil : model
+    public mutating func chooseModel(_ model: Model?, pin: Bool = false) {
+        // A named choice on the phone can refer to yesterday's project default.
+        overrideModel = !pin && model?.instance == instance && model?.id == self.model ? nil : model
         overrideEffort = nil
     }
 
-    public mutating func restore(_ choice: [String: String]?) {
+    public mutating func restore(_ choice: [String: String]?, pin: Bool = false) {
         guard let choice,
             let model = models.first(where: {
                 $0.instance == choice["instance"] && $0.id == choice["model"]
             })
         else { return }
-        chooseModel(model)
+        chooseModel(model, pin: pin)
         chooseEffort(choice["effort"])
     }
 

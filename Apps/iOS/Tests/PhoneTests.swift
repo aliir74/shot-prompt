@@ -890,7 +890,7 @@ extension PhoneTests {
             let input = try JSONDecoder().decode(String.self, from: XCTUnwrap(request.httpBody))
             let data: Data
             switch url.path {
-            case PhoneRoute.destinations.rawValue:
+            case PhoneRoute.projects.rawValue:
                 XCTAssertEqual(input, "")
                 data = try JSONEncoder().encode([thread, project])
             case PhoneRoute.models.rawValue:
@@ -947,7 +947,7 @@ extension PhoneTests {
                 let url = try XCTUnwrap(request.url)
                 let data: Data
                 switch url.path {
-                case PhoneRoute.destinations.rawValue:
+                case PhoneRoute.projects.rawValue:
                     await MainActor.run { [weak active] in active?.choose(second) }
                     data = try JSONEncoder().encode([old])
                 case PhoneRoute.models.rawValue:
@@ -983,7 +983,7 @@ extension PhoneTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let composer = Composer(defaults: defaults, connection: nil) { request in
             switch request.url?.path {
-            case PhoneRoute.destinations.rawValue: throw Problem("Directory unavailable")
+            case PhoneRoute.projects.rawValue: throw Problem("Directory unavailable")
             case PhoneRoute.models.rawValue: throw Problem("Catalog unavailable")
             default: throw URLError(.badURL)
             }
@@ -1014,7 +1014,7 @@ extension PhoneTests {
             let input = try JSONDecoder().decode(String.self, from: XCTUnwrap(request.httpBody))
             let rows: [Destination]
             switch url.absoluteString {
-            case "https://candidate.invalid:8443/v1/destinations":
+            case "https://candidate.invalid:8443/v1/projects":
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer candidate-fixture")
                 XCTAssertEqual(input, "")
                 rows = [project]
@@ -1029,7 +1029,7 @@ extension PhoneTests {
             return (try JSONEncoder().encode(rows), try XCTUnwrap(response))
         }
         composer.receiver = current
-        let probe = try await composer.destinations(on: candidate)
+        let probe = try await composer.projects(on: candidate)
         XCTAssertEqual(probe, [project])
         let matches = try await composer.destinations(on: current, query: "Review & notes")
         XCTAssertEqual(matches, [thread])
@@ -2081,5 +2081,97 @@ extension PhoneTests {
             XCTFail("Reactivation retained the inactive return")
             return false
         }
+    }
+}
+
+extension PhoneTests {
+    @MainActor func testWarmShareHasProjectsAndModelsBeforeEitherRequestCompletes() async throws {
+        let project = Destination(id: "one", title: "Project", detail: "Work")
+        let other = Destination(id: "two", title: "Other", detail: "Work")
+        let (app, folder, defaults) = try sendingComposer { request in
+            let url = try XCTUnwrap(request.url)
+            let data = try url.path == "/v1/projects" ? JSONEncoder().encode([project, other]) : Self.fixtureModels()
+            return (data, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        let mac = try XCTUnwrap(app.receiver)
+        app.select(nil)
+        await app.refresh()
+        await app.loadModels()
+        let cache = PickerCache(folder: folder)
+        XCTAssertEqual(cache.read(mac).projects, [project, other])
+        XCTAssertTrue(try Draft.saved(in: folder).isEmpty)
+        let rotated = try Receiver(address: mac.url.absoluteString, token: "new")
+        XCTAssertTrue(cache.read(rotated).projects.isEmpty)
+        XCTAssertTrue(try cache.read(Receiver(address: "elsewhere.invalid", token: mac.token)).models.isEmpty)
+        weak var active: Composer?
+        let share = Composer(defaults: defaults, connection: mac, draftFolder: folder) { request in
+            let url = try XCTUnwrap(request.url)
+            await MainActor.run { [weak active] in
+                XCTAssertEqual(active?.draft.target, project)
+                if url.path == "/v1/models" {
+                    XCTAssertEqual(active?.models?.current?.name, "Test model")
+                }
+            }
+            throw URLError(.timedOut)
+        }
+        active = share
+        share.environments = [mac]
+        share.choose(mac)
+        share.draft.prompt = "Keep this draft"
+        await share.refresh()
+        await share.loadModels()
+        XCTAssertTrue(share.canSend)
+        XCTAssertNotNil(share.error)
+        XCTAssertNotNil(share.modelError)
+        XCTAssertTrue(share.cachedModels)
+        app.draft.model = ["instance": "local", "model": "gone"]
+        await app.loadModels()
+        XCTAssertFalse(app.cachedModels)
+        XCTAssertTrue(app.missingModel)
+        XCTAssertFalse(app.canSend)
+        XCTAssertEqual(app.draft.model?["model"], "gone")
+        share.select(other)
+        XCTAssertNil(share.models)
+        share.connect(nil)
+        XCTAssertTrue(cache.read(mac).models.isEmpty)
+        XCTAssertTrue(cache.read(mac).projects.isEmpty)
+    }
+
+    @MainActor func testRemovedFolderDoesNotRedirectDraftAndOldMacFallsBack() async throws {
+        let old = Destination(id: "old", title: "Old", detail: "Work")
+        let new = Destination(id: "new", title: "New", detail: "Work")
+        let (composer, folder, _) = try sendingComposer { request in
+            let url = try XCTUnwrap(request.url)
+            let status = url.path == "/v1/projects" ? 404 : 200
+            if status == 200 { XCTAssertEqual(url.path, "/v1/destinations") }
+            return (
+                try JSONEncoder().encode([new]),
+                HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            )
+        }
+        let mac = try XCTUnwrap(composer.receiver)
+        let cache = PickerCache(folder: folder)
+        let models = try JSONDecoder().decode(ThreadModels.self, from: Self.fixtureModels())
+        cache.update(mac) {
+            $0.projects = [old]
+            $0.models[old.id] = models
+        }
+        composer.select(nil)
+        composer.draft.prompt = "Keep"
+        await composer.refresh()
+        XCTAssertNil(composer.draft.target)
+        XCTAssertFalse(composer.canSend)
+        XCTAssertEqual(composer.rows, [new])
+        XCTAssertTrue(cache.read(mac).models.isEmpty)
+        await composer.refresh()
+        XCTAssertNil(composer.draft.target)
+        XCTAssertEqual(composer.draft.prompt, "Keep")
+        let alternative = try Receiver(address: "other.invalid", token: "fixture")
+        composer.environments = [mac, alternative]
+        composer.choose(alternative)
+        await composer.refresh()
+        XCTAssertEqual(composer.draft.target, new)
+        XCTAssertEqual(composer.draft.selectedOn, alternative.url)
+        XCTAssertTrue(composer.canSend)
     }
 }

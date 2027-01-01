@@ -33,6 +33,12 @@ final class ThreadModelsTests: XCTestCase {
         XCTAssertEqual(menu.selection, saved)
         menu.chooseModel(nil)
         XCTAssertEqual(menu.selection, [:])
+        menu.chooseModel(menu.models[0], pin: true)
+        let pinned = menu.selection
+        XCTAssertEqual(pinned, ["model": "x", "instance": "a"])
+        menu.chooseModel(nil)
+        menu.restore(pinned, pin: true)
+        XCTAssertEqual(menu.selection, pinned)
         let empty = try JSONDecoder().decode(
             ThreadModels.self, from: Data(#"{"instance":"","model":"","models":[]}"#.utf8))
         XCTAssertEqual(empty.effortLabel, "Default")
@@ -51,6 +57,10 @@ final class ThreadModelsTests: XCTestCase {
         menu.chooseEffort(stop: 2)
         XCTAssertEqual(menu.effortStop, 2)
         XCTAssertEqual(menu.selection["effort"], "hi")
+        let effortOnly = menu.selection
+        menu.chooseModel(nil)
+        menu.restore(effortOnly)
+        XCTAssertNil(menu.overrideModel, "Restoring effort alone must not pin the default model")
         for stop in [-1, 3] { menu.chooseEffort(stop: stop) }
         XCTAssertEqual(menu.effortStop, 2)
         menu.chooseEffort(stop: 1)
